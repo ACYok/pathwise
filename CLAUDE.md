@@ -26,8 +26,8 @@
 | 后端 | FastAPI + Celery + Redis | 业务接口、Agent 编排、知识库构建、模型调用 |
 | 多智能体编排 | LangGraph | 多 Agent 状态流转与分支控制 |
 | 大模型 | DeepSeek | 画像抽取、知识整理、路径规划、资源生成 |
-| 文档解析 | MinerU | 教材 PDF/PPT 结构化抽取 |
-| 向量模型 | BGE-M3 | 教材 chunk 向量化 |
+| 文档解析 | MinerU API | 教材 PDF/PPT 结构化抽取（API Token 在 .env） |
+| 向量模型 | BGE-M3 (FlagEmbedding) | 本地加载 BAAI/bge-m3，模型存放 storage/models/bge-m3 |
 | 向量数据库 | ChromaDB | 向量索引与语义召回，进程内嵌入模式 |
 | 图数据库 | Neo4j | 课程知识节点与关系边存储 |
 | 多模态生成 | SeeDance / Markmap | 视频与导图生成 |

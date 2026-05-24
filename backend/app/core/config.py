@@ -36,6 +36,13 @@ class Settings(BaseSettings):
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
 
+    # HuggingFace
+    hf_endpoint: str = ""
+
+    # MinerU
+    mineru_api_token: str = ""
+    mineru_base_url: str = "https://api.mineru.com"
+
     @property
     def database_url(self) -> str:
         return (

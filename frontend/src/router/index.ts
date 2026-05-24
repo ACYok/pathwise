@@ -27,6 +27,11 @@ const router = createRouter({
           component: () => import("@/views/profile-card/ProfileCardView.vue"),
         },
         {
+          path: "knowledge",
+          name: "knowledge",
+          component: () => import("@/views/knowledge/KnowledgeView.vue"),
+        },
+        {
           path: "knowledge-graph",
           name: "knowledge-graph",
           component: () => import("@/views/knowledge-graph/KnowledgeGraphView.vue"),

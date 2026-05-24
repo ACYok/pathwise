@@ -23,8 +23,14 @@ httpx>=0.27.0
 # Vector DB
 chromadb>=0.4.0
 
+# Embedding — BGE-M3 本地加载
+FlagEmbedding>=1.2.0
+
 # Graph DB
 neo4j>=5.0.0
+
+# PDF Parsing
+PyPDF2>=3.0.0
 
 # Data Validation
 pydantic>=2.5.0
@@ -33,3 +39,4 @@ pydantic-settings>=2.1.0
 # Utils
 python-dotenv>=1.0.0
 aiofiles>=23.0.0
+requests>=2.31.0

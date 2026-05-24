@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
@@ -5,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
+from app.api.knowledge import router as knowledge_router
 from app.core.config import settings
 from app.core.database import Base, engine
 from app.core.exceptions import app_exception_handler, http_exception_handler
@@ -14,13 +16,27 @@ from app.models.student_profile import (  # noqa: F401
     StudentProfile,
     StudentProfileVersion,
 )
+from app.models.course_material import (  # noqa: F401
+    CourseKnowledgeBase,
+    CourseMaterial,
+    CourseMaterialChunk,
+)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # 启动时创建所有表
+    # 创建所有表
     Base.metadata.create_all(bind=engine)
+    # 预加载 BGE-M3 向量模型 + ChromaDB collection（避免首次请求超时）
+    loop = asyncio.get_event_loop()
+    await loop.run_in_executor(None, _preload_models)
     yield
+
+
+def _preload_models():
+    from app.core.chroma import get_or_create_collection
+
+    get_or_create_collection("course_chunks")
 
 
 app = FastAPI(
@@ -44,6 +60,7 @@ app.add_exception_handler(HTTPException, http_exception_handler)
 # Routers
 app.include_router(auth_router)
 app.include_router(chat_router)
+app.include_router(knowledge_router)
 
 
 @app.get("/api/health")

@@ -4,6 +4,7 @@ import { useRouter, useRoute } from "vue-router";
 import {
   FormOutlined,
   IdcardOutlined,
+  BookOutlined,
   BranchesOutlined,
   CustomerServiceOutlined,
   LogoutOutlined,
@@ -22,6 +23,7 @@ const currentKey = computed(() => {
   const p = route.path;
   if (p.startsWith("/profile/chat")) return "profile-chat";
   if (p.startsWith("/profile/card")) return "profile-card";
+  if (p.startsWith("/knowledge")) return "knowledge";
   if (p.startsWith("/knowledge-graph")) return "knowledge-graph";
   if (p.startsWith("/learning")) return "learning";
   if (p.startsWith("/tutor")) return "tutor";
@@ -31,6 +33,7 @@ const currentKey = computed(() => {
 const menuItems = [
   { key: "profile-chat", icon: () => FormOutlined, label: "画像采集", path: "/profile/chat" },
   { key: "profile-card", icon: () => IdcardOutlined, label: "学习画像", path: "/profile/card" },
+  { key: "knowledge", icon: () => BookOutlined, label: "课程知识库", path: "/knowledge" },
   { key: "knowledge-graph", icon: () => BranchesOutlined, label: "知识图谱", path: "/knowledge-graph" },
   { key: "tutor", icon: () => CustomerServiceOutlined, label: "智能辅导", path: "/tutor" },
 ];
