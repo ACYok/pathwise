@@ -47,49 +47,58 @@
 │   ├── src/
 │   │   ├── views/               # 页面视图（每个页面一个目录）
 │   │   │   ├── login/           # 登入/注册页面
-│   │   │   ├── profile/         # 学习画像页面
-│   │   │   ├── knowledge-graph/ # 知识图谱页面
-│   │   │   ├── learning/        # 学习页面（路径 + 节点 + 资源）
-│   │   │   └── tutor/           # 智能辅导页面
+│   │   │   ├── profile-chat/    # 画像采集对话页面
+│   │   │   ├── profile-card/    # 学习画像卡片页面
+│   │   │   ├── knowledge/       # 课程知识库管理页面
+│   │   │   ├── knowledge-graph/ # 知识图谱页面（骨架）
+│   │   │   ├── learning/        # 学习页面（骨架）
+│   │   │   └── tutor/           # 智能辅导页面（骨架）
 │   │   ├── components/          # 通用组件（跨页面复用）
 │   │   │   ├── chat/            # 对话组件
-│   │   │   ├── resource/        # 资源展示组件（文档/导图/视频/代码等）
-│   │   │   └── common/          # 基础组件（布局/Loading/Error 等）
-│   │   ├── api/                 # API 请求封装（一个模块一个文件，与后端接口一一对应）
-│   │   ├── stores/              # Pinia 状态管理（按业务域拆分）
+│   │   │   ├── resource/        # 资源展示组件
+│   │   │   └── common/          # 基础组件（AppLayout）
+│   │   ├── api/                 # API 请求封装（auth, chat, knowledge）
+│   │   ├── stores/              # Pinia 状态管理（auth, profile）
 │   │   ├── router/              # 路由配置
 │   │   ├── types/               # TypeScript 类型定义
 │   │   └── utils/               # 工具函数
 │   └── package.json
 ├── backend/                     # FastAPI 后端项目
 │   ├── app/
-│   │   ├── api/                 # API 路由（按业务域拆分文件）
-│   │   │   ├── chat.py          # 对话与画像相关接口
-│   │   │   ├── knowledge.py     # 知识库与知识图谱接口
-│   │   │   ├── learning.py      # 学习路径与节点接口
-│   │   │   ├── resource.py      # 资源生成与管理接口
-│   │   │   ├── auth.py          # 认证接口（注册/登入/登出）
-│   │   │   ├── tutor.py         # 智能辅导接口
-│   │   │   └── feedback.py      # 反馈与评估接口
-│   │   ├── agents/              # 各 Agent 定义（每个 Agent 一个文件）
+│   │   ├── api/                 # API 路由
+│   │   │   ├── auth.py          # 认证接口（注册/登入/刷新/me）
+│   │   │   ├── chat.py          # 画像对话 SSE 流式接口
+│   │   │   └── knowledge.py     # 知识库接口（上传/检索/列表）
 │   │   ├── core/                # 核心配置
 │   │   │   ├── config.py        # 配置读取（从 .env 加载）
 │   │   │   ├── database.py      # MySQL 连接管理
-│   │   │   ├── redis.py         # Redis 连接管理
 │   │   │   ├── chroma.py        # ChromaDB 客户端管理
-│   │   │   └── neo4j.py         # Neo4j 驱动管理
-│   │   ├── models/              # SQLAlchemy ORM 模型（每个业务域一个文件）
-│   │   ├── schemas/             # Pydantic 请求/响应模型（与 API 文件对应）
-│   │   ├── services/            # 业务逻辑（每个业务域一个文件）
-│   │   └── tasks/               # Celery 异步任务
-│   │       ├── resource.py      # 资源生成任务
-│   │       └── assessment.py    # 评估计算任务
+│   │   │   ├── security.py      # JWT + bcrypt
+│   │   │   └── exceptions.py    # 全局异常处理
+│   │   ├── models/              # SQLAlchemy ORM 模型
+│   │   │   ├── user.py          # 用户表
+│   │   │   ├── student_profile.py  # 画像/课程表
+│   │   │   └── course_material.py  # 知识库三张表
+│   │   ├── schemas/             # Pydantic 请求/响应模型
+│   │   │   ├── auth.py
+│   │   │   └── chat.py
+│   │   ├── services/            # 业务逻辑
+│   │   │   ├── auth.py          # 认证逻辑
+│   │   │   ├── chat.py          # 画像对话逻辑
+│   │   │   ├── knowledge.py     # 知识库逻辑（上传/解析/分块/检索）
+│   │   │   ├── llm.py           # DeepSeek 调用封装
+│   │   │   └── embedding.py     # BGE-M3 向量化
+│   │   ├── prompts/             # Prompt 模板
+│   │   │   └── profile.py       # 画像采集 Prompt
+│   │   ├── agents/              # 各 Agent 定义（待实现）
+│   │   └── tasks/               # Celery 异步任务（待实现）
+│   ├── storage/                 # 本地存储（不提交 git）
+│   │   ├── models/bge-m3/       # BGE-M3 模型文件（4.3GB）
+│   │   ├── materials/           # 上传的教材文件
+│   │   ├── chroma/              # ChromaDB 向量数据
+│   │   └── resources/           # 生成的资源文件
 │   ├── .env                     # 环境配置（不提交 git）
 │   └── requirements.txt
-├── storage/                     # 本地文件存储（不提交 git）
-│   ├── materials/               # 上传的教材文件
-│   ├── resources/               # 生成的资源文件
-│   └── exports/                 # 导出的文件
 └── docs/                        # 文档
 ```
 
@@ -107,21 +116,21 @@
 
 ## 4. 开发实现顺序（严格按阶段推进）
 
-### 第一阶段：基础框架 + 账号认证 + 学习画像
-1. 初始化前后端项目骨架
-2. 创建 MySQL 核心表（`user`, `student_profile`, `student_profile_version`, `course`）
-3. 实现用户注册/登入接口（JWT 认证）
-4. 实现对话接口 `POST /api/chat/stream`（SSE 流式）
-5. 实现 DeepSeek 调用层（统一封装，支持流式输出）
-6. 实现画像对话采集 → 特征抽取 → 画像固化全流程
-7. 前端登入/注册页面 + 画像卡片展示 + 对话界面
+### 第一阶段：基础框架 + 账号认证 + 学习画像 ✅
+1. 初始化前后端项目骨架 ✅
+2. 创建 MySQL 核心表（`user`, `student_profile`, `student_profile_version`, `course`） ✅
+3. 实现用户注册/登入接口（JWT 认证） ✅
+4. 实现对话接口 `POST /api/chat/stream`（SSE 流式） ✅
+5. 实现 DeepSeek 调用层（统一封装，支持流式输出） ✅
+6. 实现画像对话采集 → 特征抽取 → 画像固化全流程 ✅
+7. 前端登入/注册页面 + 画像卡片展示 + 对话界面 ✅
 
-### 第二阶段：课程知识库
-1. 创建知识库相关表（`course_material`, `course_material_chunk`, `course_knowledge_base`）
-2. 实现教材上传 → MinerU 解析 → 语义分块 → MySQL 存储
-3. 实现 BGE-M3 向量化 → ChromaDB 索引写入
-4. 实现知识检索接口（语义召回 + 关键词混合）
-5. 前端知识库管理界面
+### 第二阶段：课程知识库 ✅
+1. 创建知识库相关表（`course_material`, `course_material_chunk`, `course_knowledge_base`） ✅
+2. 实现教材上传 → MinerU API 解析 → 语义分块 → MySQL 存储 ✅
+3. 实现 BGE-M3 向量化 → ChromaDB 索引写入 ✅
+4. 实现知识检索接口（ChromaDB 语义召回 + MySQL 关键词混合） ✅
+5. 前端知识库管理界面（拖拽上传 + 文件列表 + 搜索） ✅
 
 ### 第三阶段：课程知识图谱 + Agent 编排框架
 1. 创建 Neo4j 节点定义（`knowledge_node`, `knowledge_edge`）
@@ -297,6 +306,9 @@ locked → active → evaluating → passed → completed
 | POST | `/api/chat/stream` | 对话入口（画像采集 + 答疑） | SSE 流式（需认证） |
 | GET | `/api/profile/me` | 查询当前学生画像 | REST（需认证） |
 | POST | `/api/profile/update` | 更新画像 | REST |
+| POST | `/api/knowledge/upload` | 上传教材 PDF | REST（需认证），后台异步处理 |
+| GET | `/api/knowledge/search?q=&top_k=` | 知识检索（语义+关键词） | REST（需认证） |
+| GET | `/api/knowledge/materials` | 查询材料列表 | REST（需认证） |
 | POST | `/api/knowledge-base/build` | 构建课程知识库 | REST，返回 task_id |
 | GET | `/api/knowledge-base` | 查询知识库概览 | REST |
 | GET | `/api/knowledge-graph` | 获取课程知识图谱数据 | REST |
@@ -356,15 +368,16 @@ locked → active → evaluating → passed → completed
 
 ### 9.3 路由设计
 - `/login` — 登入/注册页面
-- `/` — 首页/对话入口（需登入）
-- `/profile` — 学习画像卡片（需登入）
+- `/profile/chat` — 画像采集对话（需登入）
+- `/profile/card` — 学习画像卡片（需登入）
+- `/knowledge` — 课程知识库管理（需登入）
 - `/knowledge-graph` — 课程知识图谱浏览（需登入）
 - `/learning/:courseId` — 学习主页面（路径 + 节点 + 资源）（需登入）
 - `/tutor` — 智能辅导问答（需登入）
 
 ### 9.4 路由守卫
 - 未登入用户访问任何页面均重定向到 `/login`
-- 登入后根据是否有画像决定跳转到 `/` 或 `/profile`
+- 登入后自动跳转到 `/profile/chat`
 - 在 Pinia store 中维护 `user` 和 `token` 状态，页面刷新时从 localStorage 恢复
 
 ### 9.4 前端禁止行为
@@ -450,8 +463,17 @@ NEO4J_USER=neo4j
 NEO4J_PASSWORD=
 DEEPSEEK_API_KEY=REDACTED_DEEPSEEK_KEY
 DEEPSEEK_BASE_URL=https://api.deepseek.com
+MINERU_API_TOKEN=<your-mineru-token>
+MINERU_BASE_URL=https://mineru.net
+HF_ENDPOINT=https://hf-mirror.com
 CELERY_BROKER_URL=redis://localhost:6379/0
 CELERY_RESULT_BACKEND=redis://localhost:6379/0
+```
+
+BGE-M3 模型存放于 `backend/storage/models/bge-m3/`（约 4.3GB），首次需通过 ModelScope 下载：
+```python
+from modelscope import snapshot_download
+snapshot_download('BAAI/bge-m3', local_dir='backend/storage/models/bge-m3')
 ```
 
 ---
