@@ -29,6 +29,10 @@ FlagEmbedding>=1.2.0
 # Graph DB
 neo4j>=5.0.0
 
+# Agent Orchestration
+langgraph>=0.2.0
+langchain-core>=0.3.0
+
 # PDF Parsing
 PyPDF2>=3.0.0
 

@@ -23,8 +23,8 @@ const currentKey = computed(() => {
   const p = route.path;
   if (p.startsWith("/profile/chat")) return "profile-chat";
   if (p.startsWith("/profile/card")) return "profile-card";
-  if (p.startsWith("/knowledge")) return "knowledge";
   if (p.startsWith("/knowledge-graph")) return "knowledge-graph";
+  if (p.startsWith("/knowledge")) return "knowledge";
   if (p.startsWith("/learning")) return "learning";
   if (p.startsWith("/tutor")) return "tutor";
   return "profile-chat";
