@@ -1,10 +1,429 @@
 <script setup lang="ts">
+import { ref, computed, onMounted } from "vue";
 import { useRoute } from "vue-router";
+import {
+  ReadOutlined,
+  LockOutlined,
+  CheckCircleOutlined,
+  PlayCircleOutlined,
+  ReloadOutlined,
+  TrophyOutlined,
+} from "@ant-design/icons-vue";
+import { message } from "ant-design-vue";
+import {
+  planPath,
+  getCurrentPath,
+  completeNode,
+  getCourseProgress,
+  type LearningPath,
+  type PathNode,
+  type CourseProgress,
+} from "@/api/path";
+
 const route = useRoute();
+const courseId = computed(() => Number(route.params.courseId) || 1);
+
+const path = ref<LearningPath | null>(null);
+const progress = ref<CourseProgress | null>(null);
+const loading = ref(false);
+const completingNodeId = ref<number | null>(null);
+
+const categoryColors: Record<string, string> = {
+  concept: "blue",
+  technique: "cyan",
+  algorithm: "purple",
+  theory: "orange",
+  tool: "green",
+};
+
+const categoryLabels: Record<string, string> = {
+  concept: "概念",
+  technique: "技术",
+  algorithm: "算法",
+  theory: "理论",
+  tool: "工具",
+};
+
+const statusLabels: Record<string, string> = {
+  locked: "未解锁",
+  active: "学习中",
+  evaluating: "评估中",
+  passed: "已通过",
+  completed: "已完成",
+};
+
+const statusColors: Record<string, string> = {
+  locked: "default",
+  active: "processing",
+  evaluating: "warning",
+  passed: "success",
+  completed: "success",
+};
+
+const activeNode = computed(() => {
+  if (!path.value) return null;
+  return path.value.nodes.find((n) => n.status === "active") || null;
+});
+
+const completedCount = computed(() => {
+  if (!path.value) return 0;
+  return path.value.nodes.filter((n) => n.status === "passed" || n.status === "completed").length;
+});
+
+const totalCount = computed(() => path.value?.nodes.length || 0);
+
+const progressPercent = computed(() => {
+  if (totalCount.value === 0) return 0;
+  return Math.round((completedCount.value / totalCount.value) * 100);
+});
+
+const isAllCompleted = computed(() => {
+  return path.value?.status === "completed" || (totalCount.value > 0 && completedCount.value === totalCount.value);
+});
+
+async function fetchCurrentPath() {
+  loading.value = true;
+  try {
+    const { data: pathData } = await getCurrentPath(courseId.value);
+    if (pathData.code === 0) {
+      path.value = pathData.data;
+    }
+
+    const { data: progressData } = await getCourseProgress(courseId.value);
+    if (progressData.code === 0) {
+      progress.value = progressData.data;
+    }
+  } catch {
+    // ignore
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function handlePlanPath() {
+  loading.value = true;
+  try {
+    const { data } = await planPath(courseId.value);
+    if (data.code === 0 && data.data) {
+      path.value = data.data;
+      message.success("学习路径生成成功！");
+    } else {
+      message.error(data.message || "路径规划失败，请确认已完成画像采集和知识图谱构建");
+    }
+  } catch {
+    message.error("请求失败，请稍后重试");
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function handleCompleteNode(node: PathNode) {
+  completingNodeId.value = node.id;
+  try {
+    const { data } = await completeNode(node.id);
+    if (data.code === 0 && data.data) {
+      path.value = data.data;
+      if (data.data.status === "completed") {
+        message.success("恭喜！所有节点已完成！");
+      } else {
+        message.success("节点完成，下一节点已解锁");
+      }
+    } else {
+      message.error(data.message || "操作失败");
+    }
+  } catch {
+    message.error("请求失败，请稍后重试");
+  } finally {
+    completingNodeId.value = null;
+  }
+}
+
+function getNodeIcon(node: PathNode) {
+  if (node.status === "passed") return CheckCircleOutlined;
+  if (node.status === "completed") return TrophyOutlined;
+  if (node.status === "locked") return LockOutlined;
+  if (node.status === "active") return PlayCircleOutlined;
+  return ReadOutlined;
+}
+
+function getNodeColor(node: PathNode) {
+  if (node.status === "passed" || node.status === "completed") return "#52c41a";
+  if (node.status === "active") return "#1890ff";
+  if (node.status === "evaluating") return "#faad14";
+  return "#d9d9d9";
+}
+
+onMounted(() => {
+  fetchCurrentPath();
+});
 </script>
 
 <template>
-  <a-card :title="`课程学习 - ${route.params.courseId}`">
-    <a-empty description="学习模块开发中，敬请期待..." />
-  </a-card>
+  <div class="learning-root">
+    <!-- 工具栏 -->
+    <a-card class="toolbar-card" size="small">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <span class="course-title">课程学习 — 机器学习</span>
+          <a-tag v-if="path" color="blue">{{ path.nodes.length }} 个节点</a-tag>
+          <a-tag v-if="path && path.status === 'completed'" color="success">全部完成</a-tag>
+        </div>
+        <div class="toolbar-right">
+          <a-button v-if="!path" type="primary" :loading="loading" @click="handlePlanPath">
+            生成学习路径
+          </a-button>
+          <a-button v-else @click="fetchCurrentPath" :loading="loading">
+            <ReloadOutlined /> 刷新
+          </a-button>
+        </div>
+      </div>
+    </a-card>
+
+    <!-- 进度条 -->
+    <a-card v-if="path" class="progress-card" size="small">
+      <a-progress
+        :percent="progressPercent"
+        :format="() => `${completedCount} / ${totalCount}`"
+        :status="isAllCompleted ? 'success' : 'active'"
+      />
+    </a-card>
+
+    <!-- 路径节点列表 -->
+    <a-spin :spinning="loading" tip="加载中...">
+      <!-- 空状态：无路径 -->
+      <a-card v-if="!path && !loading" class="empty-card">
+        <a-empty description="尚未生成学习路径">
+          <a-button type="primary" @click="handlePlanPath">生成学习路径</a-button>
+        </a-empty>
+        <div class="empty-hint">
+          <p>生成学习路径需要：</p>
+          <ul>
+            <li>已完成 <strong>学习画像采集</strong></li>
+            <li>已上传教材并 <strong>构建知识图谱</strong></li>
+          </ul>
+        </div>
+      </a-card>
+
+      <!-- 路径摘要 -->
+      <a-alert
+        v-if="path && path.summary"
+        type="info"
+        :message="path.summary"
+        show-icon
+        class="summary-alert"
+      />
+
+      <!-- 节点时间轴 -->
+      <div v-if="path" class="timeline-container">
+        <div
+          v-for="(node, idx) in path.nodes"
+          :key="node.id"
+          class="timeline-item"
+          :class="{ 'is-active': node.status === 'active', 'is-passed': node.status === 'passed' || node.status === 'completed' }"
+        >
+          <!-- 连接线 -->
+          <div class="timeline-line">
+            <div class="line-dot" :style="{ backgroundColor: getNodeColor(node) }">
+              <component :is="getNodeIcon(node)" />
+            </div>
+            <div
+              v-if="idx < path.nodes.length - 1"
+              class="line-bar"
+              :style="{
+                backgroundColor: path.nodes[idx + 1].status !== 'locked' ? '#1890ff' : '#d9d9d9',
+              }"
+            />
+          </div>
+
+          <!-- 节点卡片 -->
+          <a-card
+            class="node-card"
+            size="small"
+            :class="{ 'node-active': node.status === 'active' }"
+          >
+            <div class="node-header">
+              <span class="node-order">#{{ node.order_index + 1 }}</span>
+              <span class="node-name">{{ node.knowledge_node_name }}</span>
+              <a-tag v-if="node.category" :color="categoryColors[node.category] || 'default'">
+                {{ categoryLabels[node.category] || node.category }}
+              </a-tag>
+              <a-tag :color="statusColors[node.status] || 'default'">
+                {{ statusLabels[node.status] || node.status }}
+              </a-tag>
+            </div>
+            <div class="node-body">
+              <p v-if="node.description" class="node-desc">{{ node.description }}</p>
+              <div class="node-meta">
+                <span>建议学习时长：{{ node.suggested_duration_minutes }} 分钟</span>
+              </div>
+            </div>
+            <div v-if="node.status === 'active'" class="node-actions">
+              <a-button
+                type="primary"
+                size="small"
+                :loading="completingNodeId === node.id"
+                @click="handleCompleteNode(node)"
+              >
+                完成学习
+              </a-button>
+            </div>
+            <div v-if="node.status === 'passed'" class="node-passed-info">
+              <span>完成于 {{ node.completed_at ? new Date(node.completed_at).toLocaleString() : '—' }}</span>
+            </div>
+          </a-card>
+        </div>
+      </div>
+    </a-spin>
+  </div>
 </template>
+
+<style scoped>
+.learning-root {
+  max-width: 800px;
+  margin: 0 auto;
+}
+
+.toolbar-card {
+  margin-bottom: 12px;
+  border-radius: 8px;
+}
+
+.toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.course-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.progress-card {
+  margin-bottom: 12px;
+  border-radius: 8px;
+}
+
+.empty-card {
+  border-radius: 8px;
+  text-align: center;
+}
+
+.empty-hint {
+  margin-top: 16px;
+  text-align: left;
+  color: #888;
+  font-size: 13px;
+}
+
+.empty-hint ul {
+  padding-left: 20px;
+}
+
+.empty-hint li {
+  margin: 4px 0;
+}
+
+.summary-alert {
+  margin-bottom: 16px;
+  border-radius: 8px;
+}
+
+.timeline-container {
+  display: flex;
+  flex-direction: column;
+}
+
+.timeline-item {
+  display: flex;
+  gap: 16px;
+}
+
+.timeline-line {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 40px;
+  flex-shrink: 0;
+}
+
+.line-dot {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 14px;
+  z-index: 1;
+  flex-shrink: 0;
+}
+
+.line-bar {
+  width: 2px;
+  flex: 1;
+  min-height: 24px;
+}
+
+.node-card {
+  flex: 1;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  transition: border-color 0.3s, box-shadow 0.3s;
+}
+
+.node-card.node-active {
+  border-color: #1890ff;
+  box-shadow: 0 0 0 2px rgba(24, 144, 255, 0.2);
+}
+
+.node-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.node-order {
+  font-weight: 600;
+  color: #888;
+  font-size: 13px;
+}
+
+.node-name {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.node-body {
+  margin-bottom: 8px;
+}
+
+.node-desc {
+  color: #555;
+  font-size: 13px;
+  margin: 0 0 4px 0;
+}
+
+.node-meta {
+  color: #999;
+  font-size: 12px;
+}
+
+.node-actions {
+  margin-top: 8px;
+}
+
+.node-passed-info {
+  color: #52c41a;
+  font-size: 12px;
+}
+</style>

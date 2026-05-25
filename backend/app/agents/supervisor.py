@@ -3,7 +3,10 @@
 第三阶段工作流:
   START → validate_input → build_knowledge_graph → END
 
-第四阶段扩展（预留）:
+第四阶段工作流:
+  START → validate_input → plan_path → END
+
+第五阶段扩展（预留）:
   START → validate_input → plan_path → [doc_gen | mindmap_gen |
     quiz_gen | reading_gen | video_gen | code_gen] (并行) → END
 """
@@ -51,17 +54,26 @@ class Supervisor:
 
         workflow.add_node("validate_input", self._validate_input)
         workflow.add_node("build_knowledge_graph", self._build_knowledge_graph)
+        workflow.add_node("plan_path", self._plan_path)
 
         workflow.set_entry_point("validate_input")
-        workflow.add_edge("validate_input", "build_knowledge_graph")
+        workflow.add_conditional_edges(
+            "validate_input",
+            self._route_after_validate,
+            {
+                "build_knowledge_graph": "build_knowledge_graph",
+                "plan_path": "plan_path",
+                "end": END,
+            },
+        )
         workflow.add_edge("build_knowledge_graph", END)
+        workflow.add_edge("plan_path", END)
 
         return workflow
 
     async def _validate_input(self, state: SupervisorState) -> dict:
         """验证输入上下文是否存在必要的资源。"""
         logger.info(f"Validating input for task: {state.get('task_type')}")
-        # 第三阶段只需验证 course_id 和 user_id
         errors = []
         if not state.get("user_id"):
             errors.append("缺少 user_id")
@@ -80,12 +92,31 @@ class Supervisor:
             "messages": [{"role": "system", "content": "Input validation passed"}],
         }
 
+    def _route_after_validate(self, state: SupervisorState) -> str:
+        """根据 task_type 路由到不同的处理节点。"""
+        task_type = state.get("task_type", "")
+        if task_type == "build_knowledge_graph":
+            return "build_knowledge_graph"
+        elif task_type == "plan_path":
+            return "plan_path"
+        else:
+            logger.warning(f"Unknown task_type: {task_type}")
+            return "end"
+
     async def _build_knowledge_graph(self, state: SupervisorState) -> dict:
         """执行知识图谱构建任务。"""
         logger.info(f"Building knowledge graph for course: {state.get('course_id')}")
         return {
             "global_status": "completed",
             "messages": [{"role": "system", "content": "Knowledge graph build completed via API"}],
+        }
+
+    async def _plan_path(self, state: SupervisorState) -> dict:
+        """执行路径规划任务。"""
+        logger.info(f"Planning learning path for user: {state.get('user_id')}, course: {state.get('course_id')}")
+        return {
+            "global_status": "completed",
+            "messages": [{"role": "system", "content": "Learning path planned via PathPlannerAgent"}],
         }
 
     async def run(self, initial_state: dict) -> dict:

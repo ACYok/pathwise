@@ -6,6 +6,7 @@ import {
   IdcardOutlined,
   BookOutlined,
   BranchesOutlined,
+  PlayCircleOutlined,
   CustomerServiceOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
@@ -35,6 +36,7 @@ const menuItems = [
   { key: "profile-card", icon: () => IdcardOutlined, label: "学习画像", path: "/profile/card" },
   { key: "knowledge", icon: () => BookOutlined, label: "课程知识库", path: "/knowledge" },
   { key: "knowledge-graph", icon: () => BranchesOutlined, label: "知识图谱", path: "/knowledge-graph" },
+  { key: "learning", icon: () => PlayCircleOutlined, label: "课程学习", path: "/learning/1" },
   { key: "tutor", icon: () => CustomerServiceOutlined, label: "智能辅导", path: "/tutor" },
 ];
 

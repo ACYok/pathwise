@@ -35,7 +35,7 @@ onMounted(async () => {
       </div>
       <div class="actions">
         <a-button @click="router.push('/profile/chat')">重新采集</a-button>
-        <a-button type="primary" @click="router.push('/knowledge-graph')">开始学习</a-button>
+        <a-button type="primary" @click="router.push('/learning/1')">开始学习</a-button>
       </div>
     </a-card>
 

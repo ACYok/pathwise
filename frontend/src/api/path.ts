@@ -1,0 +1,61 @@
+import client from "./client";
+import type { ApiResponse } from "@/types/auth";
+
+export interface PathNode {
+  id: number;
+  knowledge_node_id: string;
+  knowledge_node_name: string;
+  category: string;
+  description: string;
+  order_index: number;
+  status: string;
+  suggested_duration_minutes: number;
+  unlocked_at: string | null;
+  completed_at: string | null;
+}
+
+export interface LearningPath {
+  id: number;
+  user_id: number;
+  course_id: number;
+  status: string;
+  nodes: PathNode[];
+  summary: string;
+  created_at: string | null;
+}
+
+export interface CourseProgress {
+  course_id: number;
+  current_node_id: number | null;
+  completed_nodes_count: number;
+  total_nodes_count: number;
+  status: string;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+export function planPath(courseId: number = 1) {
+  return client.post<ApiResponse<LearningPath>>("/api/path/plan", {
+    course_id: courseId,
+  });
+}
+
+export function getCurrentPath(courseId: number = 1) {
+  return client.get<ApiResponse<LearningPath | null>>("/api/path/current", {
+    params: { course_id: courseId },
+  });
+}
+
+export function getPathDetail(pathId: number) {
+  return client.get<ApiResponse<LearningPath>>(`/api/path/${pathId}`);
+}
+
+export function completeNode(nodeId: number) {
+  return client.post<ApiResponse<LearningPath>>(`/api/path/node/${nodeId}/complete`);
+}
+
+export function getCourseProgress(courseId: number = 1) {
+  return client.get<ApiResponse<CourseProgress>>("/api/path/progress/course", {
+    params: { course_id: courseId },
+  });
+}
