@@ -12,6 +12,7 @@ export interface PathNode {
   suggested_duration_minutes: number;
   unlocked_at: string | null;
   completed_at: string | null;
+  branch_id: number | null;
 }
 
 export interface LearningPath {
@@ -52,6 +53,16 @@ export function getPathDetail(pathId: number) {
 
 export function completeNode(nodeId: number) {
   return client.post<ApiResponse<LearningPath>>(`/api/path/node/${nodeId}/complete`);
+}
+
+export function evaluateNode(nodeId: number, result: string) {
+  return client.post<ApiResponse<LearningPath>>(`/api/path/node/${nodeId}/evaluate`, {
+    result,
+  });
+}
+
+export function completeBranch(branchId: number) {
+  return client.post<ApiResponse<LearningPath>>(`/api/path/branch/${branchId}/complete`);
 }
 
 export function getCourseProgress(courseId: number = 1) {

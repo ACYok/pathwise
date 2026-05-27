@@ -19,6 +19,11 @@ class PathNodeData(BaseModel):
     suggested_duration_minutes: int = 30
     unlocked_at: datetime | None = None
     completed_at: datetime | None = None
+    branch_id: int | None = None
+
+
+class EvaluateNodeRequest(BaseModel):
+    result: str = Field(default="passed", description="评价结果: passed 或 need_reinforce")
 
 
 class PathData(BaseModel):

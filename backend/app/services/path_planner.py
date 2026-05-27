@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agents.path_planner import AgentInput, PathPlannerAgent
-from app.models.learning_path import LearningPath, LearningPathNode, StudentCourseProgress
+from app.models.learning_path import LearningPath, LearningPathNode, LearningPathBranch, StudentCourseProgress
 from app.models.student_profile import StudentProfile
 from app.services.knowledge_graph import get_graph_data
 from app.core.graph import query_node_detail, get_session as get_graph_session
@@ -189,27 +189,58 @@ def get_current_path(db: Session, user_id: int, course_id: int) -> dict | None:
     return _build_path_response(db, path, list(nodes), "")
 
 
-def complete_node(db: Session, user_id: int, node_id: int) -> dict:
-    """完成当前节点，解锁下一个。
+def evaluate_node(db: Session, user_id: int, node_id: int, result: str) -> dict:
+    """评价学习节点。
 
-    1. 验证节点属于当前用户的活跃路径
-    2. 标记节点为 passed
-    3. 解锁下一个 locked 节点
-    4. 更新进度
+    result = "passed": 节点通过，解锁下一个。
+    result = "need_reinforce": 节点不牢固，创建补强分支，状态变为 branching。
     """
     node = db.get(LearningPathNode, node_id)
     if not node:
         return {"error": "节点不存在", "status": "not_found"}
 
-    # 验证节点属于用户
     path = db.get(LearningPath, node.path_id)
     if not path or path.user_id != user_id:
         return {"error": "无权操作此节点", "status": "forbidden"}
 
     if node.status != "active":
-        return {"error": f"节点状态为 {node.status}，无法完成", "status": "invalid_status"}
+        return {"error": f"节点状态为 {node.status}，无法评价", "status": "invalid_status"}
 
-    # 标记当前节点
+    if result not in ("passed", "need_reinforce"):
+        return {"error": f"无效的评价结果: {result}", "status": "invalid_result"}
+
+    if result == "passed":
+        return _pass_node(db, user_id, node, path)
+    else:
+        return _reinforce_node(db, node, path)
+
+
+def complete_branch(db: Session, user_id: int, branch_id: int) -> dict:
+    """完成补强分支，将节点重置为 active 以便重新评价。"""
+    branch = db.get(LearningPathBranch, branch_id)
+    if not branch:
+        return {"error": "分支不存在", "status": "not_found"}
+
+    node = db.get(LearningPathNode, branch.node_id)
+    if not node:
+        return {"error": "关联节点不存在", "status": "not_found"}
+
+    path = db.get(LearningPath, node.path_id)
+    if not path or path.user_id != user_id:
+        return {"error": "无权操作此分支", "status": "forbidden"}
+
+    if node.status != "branching":
+        return {"error": f"节点状态为 {node.status}，不在补强中", "status": "invalid_status"}
+
+    branch.status = "completed"
+    node.status = "active"
+    db.commit()
+
+    return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
+
+
+def _pass_node(db: Session, user_id: int, node: LearningPathNode, path) -> dict:
+    """节点通过：标记 passed，解锁下一个，更新进度。"""
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     node.status = "passed"
@@ -228,13 +259,10 @@ def complete_node(db: Session, user_id: int, node_id: int) -> dict:
         next_node.status = "active"
         next_node.unlocked_at = now
     else:
-        # 所有节点完成
         path.status = "completed"
-
     db.flush()
 
     # 更新进度
-    from datetime import datetime, timezone
     progress = db.execute(
         select(StudentCourseProgress).where(
             StudentCourseProgress.user_id == user_id,
@@ -257,7 +285,20 @@ def complete_node(db: Session, user_id: int, node_id: int) -> dict:
             progress.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
     db.commit()
+    return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
 
+
+def _reinforce_node(db: Session, node: LearningPathNode, path) -> dict:
+    """节点不牢固，创建补强分支。"""
+    branch = LearningPathBranch(
+        node_id=node.id,
+        reason="",
+        status="pending",
+    )
+    db.add(branch)
+    node.status = "branching"
+    db.flush()
+    db.commit()
     return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
 
 
@@ -312,6 +353,7 @@ def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPa
         name = n.knowledge_node_id
         category = ""
         description = ""
+        branch_id = None
         # 从 Neo4j 获取节点详情
         try:
             with get_graph_session() as session:
@@ -322,6 +364,17 @@ def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPa
                     description = detail.get("description", "")
         except Exception:
             pass
+
+        # 检查是否有活跃的补强分支
+        if n.status == "branching":
+            branch = db.execute(
+                select(LearningPathBranch).where(
+                    LearningPathBranch.node_id == n.id,
+                    LearningPathBranch.status == "pending",
+                )
+            ).scalar_one_or_none()
+            if branch:
+                branch_id = branch.id
 
         node_list.append({
             "id": n.id,
@@ -334,6 +387,7 @@ def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPa
             "suggested_duration_minutes": n.suggested_duration_minutes,
             "unlocked_at": n.unlocked_at.isoformat() if n.unlocked_at else None,
             "completed_at": n.completed_at.isoformat() if n.completed_at else None,
+            "branch_id": branch_id,
         })
 
     return {
