@@ -31,6 +31,7 @@
 | 向量数据库 | ChromaDB | 向量索引与语义召回，进程内嵌入模式 |
 | 图数据库 | Neo4j | 课程知识节点与关系边存储 |
 | 多模态生成 | SeeDance / Markmap | 视频与导图生成 |
+| AI 互动课堂 | OpenMAIC (Next.js 16 + React 19) | 多智能体沉浸式互动课堂，iframe 嵌入学习页面，按知识节点自动生成 |
 | 关系数据库 | MySQL | 所有结构化业务数据 |
 | 缓存/队列 | Redis | 会话缓存 + Celery 任务队列 |
 | 认证 | JWT (python-jose + passlib) | 无状态认证，Access Token + Refresh Token |
@@ -99,8 +100,30 @@
 │   │   └── resources/           # 生成的资源文件
 │   ├── .env                     # 环境配置（不提交 git）
 │   └── requirements.txt
+├── OpenMAIC/                    # AI 互动课堂（Next.js 项目，独立部署）
+│   ├── app/                     # Next.js App Router（首页 + /classroom/[id] + API）
+│   ├── components/              # React UI 组件（Stage, Chat, Whiteboard 等）
+│   ├── lib/                     # 核心逻辑（生成管道、编排、存储、提供者配置）
+│   ├── .env.local               # 环境配置（DeepSeek API Key + 端口等，不提交 git）
+│   └── package.json
 └── docs/                        # 文档
 ```
+
+### OpenMAIC 集成架构
+
+OpenMAIC（THU-MAIC 开源项目）是一个基于多智能体的 AI 互动课堂平台，作为独立 Next.js 项目部署在端口 3000，通过 iframe 嵌入 Vue 学习页面。
+
+**嵌入方式：**
+- 学生在 NodeStudyView 进入某个学习节点时，前端自动调用 `POST /openmaic-api/generate-classroom`（Vite 代理到 OpenMAIC），传入当前知识节点名称作为 `requirement`
+- 后台异步生成完整课堂（1-3 分钟），前端每 5 秒轮询 `GET /openmaic-api/generate-classroom/{jobId}`
+- 生成完毕后 iframe 加载 `/classroom/{id}`，学生无需手动输入主题
+
+**代理配置（开发环境）：**
+- Vite 代理 `/openmaic-api` → `http://localhost:3000/api`（[vite.config.ts](frontend/vite.config.ts)）
+- OpenMAIC CSP 头 `ALLOWED_FRAME_ANCESTORS=http://localhost:5173`（[.env.local](OpenMAIC/.env.local)）
+- API 封装在 [frontend/src/api/openmaic.ts](frontend/src/api/openmaic.ts)
+
+**技术栈差异：** OpenMAIC 是 Next.js 16 + React 19 + TypeScript，与 Vue 3 前端独立运行，不共享构建系统。
 
 ### 文件命名规范
 
@@ -447,6 +470,7 @@ locked → active → evaluating → passed → completed
 | Redis | 7.x | 6379 | 缓存 + Celery broker |
 | ChromaDB | pip 包 | 进程内 | `pip install chromadb` |
 | Neo4j | 5.x 社区版 | 7687(Bolt) / 7474(HTTP) | 图数据库 |
+| OpenMAIC | Next.js 16 | 3000 | AI 互动课堂，iframe 嵌入学习页面 |
 
 配置通过 `backend/.env` 管理，模板如下：
 
@@ -491,6 +515,11 @@ celery -A app.tasks worker --loglevel=info -P solo
 cd frontend
 npm install
 npm run dev
+
+# AI 互动课堂 (OpenMAIC)
+cd OpenMAIC
+pnpm install
+pnpm dev
 
 # 测试
 cd backend && pytest -v

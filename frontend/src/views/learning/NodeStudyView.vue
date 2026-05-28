@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { ref, onMounted, onBeforeUnmount } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   ArrowLeftOutlined,
@@ -10,6 +10,7 @@ import {
   CodeOutlined,
   ClockCircleOutlined,
   BookOutlined,
+  ExperimentOutlined,
 } from "@ant-design/icons-vue";
 import { message } from "ant-design-vue";
 import {
@@ -17,6 +18,11 @@ import {
   evaluateNode,
   completeBranch,
 } from "@/api/path";
+import {
+  generateClassroom,
+  pollClassroomJob,
+  getClassroomUrl,
+} from "@/api/openmaic";
 import type { PathNode } from "@/api/path";
 
 const route = useRoute();
@@ -32,6 +38,63 @@ const loading = ref(false);
 const showEval = ref(false);
 const evaluating = ref(false);
 const completingBranch = ref(false);
+
+// AI 互动课堂 — 自动生成
+const classroomLoading = ref(false);
+const classroomUrl = ref<string | null>(null);
+const classroomError = ref(false);
+const classroomStatus = ref("");
+let pollingTimer: ReturnType<typeof setInterval> | null = null;
+
+/** 清除轮询定时器 */
+function clearClassroomPolling() {
+  if (pollingTimer) {
+    clearInterval(pollingTimer);
+    pollingTimer = null;
+  }
+}
+
+/** 触发课堂生成 + 轮询 */
+async function startClassroomGeneration(topic: string) {
+  classroomLoading.value = true;
+  classroomError.value = false;
+  classroomStatus.value = "正在创建课堂生成任务...";
+  try {
+    const { jobId } = await generateClassroom({ requirement: topic });
+    classroomStatus.value = "课堂生成中，预计 1-3 分钟...";
+    pollingTimer = setInterval(async () => {
+      try {
+        const job = await pollClassroomJob(jobId);
+        classroomStatus.value = job.message || `生成中... ${job.progress || 0}%`;
+        if (job.done) {
+          clearClassroomPolling();
+          if (job.status === "succeeded" && job.result) {
+            classroomUrl.value = getClassroomUrl(job.result.classroomId);
+            classroomLoading.value = false;
+          } else {
+            classroomError.value = true;
+            classroomLoading.value = false;
+          }
+        }
+      } catch {
+        clearClassroomPolling();
+        classroomError.value = true;
+        classroomLoading.value = false;
+      }
+    }, 5000);
+  } catch {
+    classroomError.value = true;
+    classroomLoading.value = false;
+  }
+}
+
+/** 重试课堂生成 */
+function retryClassroom() {
+  if (node.value) {
+    classroomUrl.value = null;
+    startClassroomGeneration(node.value.knowledge_node_name);
+  }
+}
 
 const categoryColors: Record<string, string> = {
   concept: "blue", technique: "cyan", algorithm: "purple", theory: "orange", tool: "green",
@@ -57,9 +120,15 @@ onMounted(async () => {
       if (found) {
         node.value = found;
         branchId.value = found.branch_id;
+        // 自动触发生成 AI 互动课堂
+        startClassroomGeneration(found.knowledge_node_name);
       }
     }
   } catch { /* ignore */ } finally { loading.value = false; }
+});
+
+onBeforeUnmount(() => {
+  clearClassroomPolling();
 });
 
 function goBack() {
@@ -143,6 +212,52 @@ async function handleCompleteBranch() {
             </a-card>
           </a-col>
         </a-row>
+      </div>
+
+      <!-- AI 互动课堂 (OpenMAIC) -->
+      <div v-if="node" class="classroom-section">
+        <h3 class="section-title">
+          <ExperimentOutlined style="margin-right: 6px; color: #722ed1;" />
+          AI 互动课堂
+        </h3>
+
+        <!-- 生成中 -->
+        <a-card v-if="classroomLoading" class="classroom-status-card">
+          <a-spin tip="AI 课堂生成中...">
+            <div class="classroom-generating">
+              <ExperimentOutlined style="font-size: 36px; color: #722ed1; margin-bottom: 16px;" />
+              <p class="generating-topic">主题：<strong>{{ node.knowledge_node_name }}</strong></p>
+              <p class="generating-status">{{ classroomStatus }}</p>
+              <a-progress :percent="undefined" status="active" style="max-width: 300px; margin: 12px auto;" />
+              <p class="generating-note">系统正在自动调用 AI 多智能体生成沉浸式互动课堂，请耐心等待...</p>
+            </div>
+          </a-spin>
+        </a-card>
+
+        <!-- 生成失败 -->
+        <a-card v-else-if="classroomError" class="classroom-status-card">
+          <div class="classroom-error">
+            <ExperimentOutlined style="font-size: 36px; color: #ff4d4f; margin-bottom: 12px;" />
+            <p>课堂生成失败，请重试</p>
+            <a-button type="primary" @click="retryClassroom" style="margin-top: 12px;">
+              重新生成
+            </a-button>
+          </div>
+        </a-card>
+
+        <!-- 课堂已就绪 -->
+        <div v-else-if="classroomUrl" class="classroom-iframe-wrap">
+          <div class="classroom-ready-bar">
+            <span style="color: #52c41a;">●</span> AI 互动课堂已就绪 — {{ node.knowledge_node_name }}
+          </div>
+          <iframe
+            :src="classroomUrl"
+            class="classroom-iframe"
+            title="AI 互动课堂"
+            allow="microphone; camera; autoplay"
+            allowfullscreen
+          />
+        </div>
       </div>
 
       <!-- 评价区（主干节点） -->
@@ -278,6 +393,66 @@ async function handleCompleteBranch() {
 .res-placeholder {
   font-size: 12px;
   color: #bbb;
+}
+
+/* AI 互动课堂 */
+.classroom-section {
+  margin-bottom: 24px;
+}
+.classroom-status-card {
+  border-radius: 10px;
+  text-align: center;
+  border: 1px solid #e8e8e8;
+}
+.classroom-generating {
+  padding: 32px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.generating-topic {
+  font-size: 15px;
+  color: #333;
+  margin: 0 0 8px 0;
+}
+.generating-status {
+  font-size: 13px;
+  color: #999;
+  margin: 0;
+}
+.generating-note {
+  font-size: 12px;
+  color: #bbb;
+  margin: 12px 0 0 0;
+}
+.classroom-error {
+  padding: 32px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.classroom-error p {
+  font-size: 14px;
+  color: #666;
+  margin: 0;
+}
+.classroom-iframe-wrap {
+  border: 1px solid #e8e8e8;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fafafa;
+}
+.classroom-ready-bar {
+  padding: 8px 16px;
+  font-size: 13px;
+  background: #f6ffed;
+  border-bottom: 1px solid #b7eb8f;
+}
+.classroom-iframe {
+  width: 100%;
+  height: 700px;
+  border: none;
+  display: block;
 }
 
 .eval-card {

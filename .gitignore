@@ -28,5 +28,8 @@ Thumbs.db
 uploads/
 storage/
 
+# 第三方项目（独立部署）
+OpenMAIC/
+
 # 日志
 *.log
