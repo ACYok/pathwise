@@ -1,0 +1,230 @@
+"""资源生成服务 — 为知识点并发生成学习资源。"""
+
+import asyncio
+import logging
+import threading
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.agents.resource_agents import (
+    DocGeneratorAgent,
+    QuizGeneratorAgent,
+    MindmapGeneratorAgent,
+    CodeGeneratorAgent,
+    VideoGeneratorAgent,
+)
+from app.agents.base import AgentInput
+from app.core.database import SessionLocal
+from app.models.resource import ResourceTask, ResourceItem
+from app.services.knowledge import search_knowledge
+
+logger = logging.getLogger(__name__)
+
+AGENT_CLASSES = {
+    "doc": DocGeneratorAgent,
+    "quiz": QuizGeneratorAgent,
+    "mindmap": MindmapGeneratorAgent,
+    "code": CodeGeneratorAgent,
+    "video": VideoGeneratorAgent,
+}
+
+
+def generate_resources_background(knowledge_node_id: str, course_id: int,
+                                   node_name: str, category: str, description: str,
+                                   profile_context: str = ""):
+    """后台并发生成文档和题库资源。"""
+    db = SessionLocal()
+    try:
+        # 1. 从知识库检索相关 chunks
+        chunk_results = search_knowledge(db, node_name, top_k=5)
+        chunk_context = "\n\n".join(
+            [f"---\n{c.get('content', '')}" for c in chunk_results]
+        ) if chunk_results else "暂无相关教材内容"
+
+        # 2. 为每种资源类型创建 task
+        tasks = {}
+        for res_type, agent_cls in AGENT_CLASSES.items():
+            task = ResourceTask(
+                knowledge_node_id=knowledge_node_id,
+                resource_type=res_type,
+                status="running",
+            )
+            db.add(task)
+            db.flush()
+            tasks[res_type] = task
+
+        db.commit()
+
+        # 3. 并发生成资源
+        for res_type, task in tasks.items():
+            agent_cls = AGENT_CLASSES[res_type]
+            try:
+                agent = agent_cls()
+                agent_input = AgentInput(
+                    task_data={
+                        "node_name": node_name,
+                        "category": category,
+                        "description": description,
+                        "chunk_context": chunk_context,
+                        "profile_context": profile_context,
+                        "difficulty": "medium",
+                    },
+                    context={"knowledge_node_id": knowledge_node_id, "course_id": course_id},
+                )
+                result = asyncio.run(agent.run(agent_input))
+
+                if result.status.value == "error":
+                    task.status = "error"
+                    task.error_msg = result.error or "未知错误"
+                    db.flush()
+                    continue
+
+                data = result.data or {}
+                title = data.get("title", f"{node_name} {res_type}")
+                content = data.get("content", "")
+
+                # 保存资源
+                item = ResourceItem(
+                    task_id=task.id,
+                    knowledge_node_id=knowledge_node_id,
+                    course_id=course_id,
+                    resource_type=res_type,
+                    title=title,
+                    content=content,
+                    status="published",
+                    version=1,
+                    source_model="deepseek-chat",
+                )
+                db.add(item)
+
+                task.status = "completed"
+                task.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                db.flush()
+                logger.info(f"Generated {res_type} for node {knowledge_node_id}")
+
+            except Exception as e:
+                logger.error(f"Failed to generate {res_type} for {knowledge_node_id}: {e}")
+                task.status = "error"
+                task.error_msg = str(e)
+                db.flush()
+
+        db.commit()
+    except Exception as e:
+        logger.error(f"Resource generation failed for {knowledge_node_id}: {e}")
+    finally:
+        db.close()
+
+
+def trigger_resource_generation(
+    db: Session,
+    knowledge_node_id: str,
+    course_id: int,
+    node_name: str = "",
+    category: str = "",
+    description: str = "",
+) -> dict:
+    """触发资源生成任务（后台线程执行）。
+
+    如果该节点已有已完成的资源，则跳过。
+    返回当前任务状态。
+    """
+    # 检查是否已有完成的任务
+    existing = db.execute(
+        select(ResourceTask).where(
+            ResourceTask.knowledge_node_id == knowledge_node_id,
+            ResourceTask.status == "completed",
+        )
+    ).scalars().all()
+
+    if existing:
+        return {
+            "knowledge_node_id": knowledge_node_id,
+            "status": "already_generated",
+            "message": "该节点资源已生成",
+        }
+
+    # 检查是否有运行中的任务
+    running = db.execute(
+        select(ResourceTask).where(
+            ResourceTask.knowledge_node_id == knowledge_node_id,
+            ResourceTask.status.in_(["pending", "running"]),
+        )
+    ).scalar_one_or_none()
+
+    if running:
+        return {
+            "knowledge_node_id": knowledge_node_id,
+            "status": "generating",
+            "message": "资源正在生成中",
+        }
+
+    # 创建 pending 任务标记
+    for res_type in AGENT_CLASSES:
+        task = ResourceTask(
+            knowledge_node_id=knowledge_node_id,
+            resource_type=res_type,
+            status="pending",
+        )
+        db.add(task)
+    db.commit()
+
+    # 后台线程执行
+    thread = threading.Thread(
+        target=generate_resources_background,
+        args=(knowledge_node_id, course_id, node_name, category, description, ""),
+        daemon=True,
+    )
+    thread.start()
+
+    return {
+        "knowledge_node_id": knowledge_node_id,
+        "status": "started",
+        "message": f"资源生成已启动，正在为 {node_name} 生成 doc, quiz",
+    }
+
+
+def get_node_resources(db: Session, knowledge_node_id: str) -> list[dict]:
+    """获取某个知识点已生成的资源列表。"""
+    items = db.execute(
+        select(ResourceItem).where(
+            ResourceItem.knowledge_node_id == knowledge_node_id,
+            ResourceItem.status == "published",
+        )
+    ).scalars().all()
+
+    return [
+        {
+            "id": item.id,
+            "knowledge_node_id": item.knowledge_node_id,
+            "resource_type": item.resource_type,
+            "title": item.title,
+            "content": item.content,
+            "difficulty": item.difficulty,
+            "created_at": item.created_at.isoformat() if item.created_at else None,
+        }
+        for item in items
+    ]
+
+
+def get_generation_status(db: Session, knowledge_node_id: str) -> dict:
+    """查询节点资源生成状态。"""
+    tasks = db.execute(
+        select(ResourceTask).where(
+            ResourceTask.knowledge_node_id == knowledge_node_id,
+        )
+    ).scalars().all()
+
+    if not tasks:
+        return {"knowledge_node_id": knowledge_node_id, "status": "not_started"}
+
+    statuses = {t.resource_type: t.status for t in tasks}
+    all_completed = all(s == "completed" for s in statuses.values())
+    has_error = any(s == "error" for s in statuses.values())
+
+    return {
+        "knowledge_node_id": knowledge_node_id,
+        "status": "completed" if all_completed else ("error" if has_error else "generating"),
+        "tasks": statuses,
+    }

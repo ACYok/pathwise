@@ -23,6 +23,12 @@ import {
   pollClassroomJob,
   getClassroomUrl,
 } from "@/api/openmaic";
+import {
+  generateResources,
+  getNodeResources,
+  getGenerationStatus,
+  type ResourceItem,
+} from "@/api/resource";
 import type { PathNode } from "@/api/path";
 
 const route = useRoute();
@@ -38,6 +44,11 @@ const loading = ref(false);
 const showEval = ref(false);
 const evaluating = ref(false);
 const completingBranch = ref(false);
+
+// 学习资源
+const resources = ref<ResourceItem[]>([]);
+const resourcesLoading = ref(false);
+const activeResourceTab = ref("doc");
 
 // AI 互动课堂 — 自动生成
 const classroomLoading = ref(false);
@@ -120,8 +131,10 @@ onMounted(async () => {
       if (found) {
         node.value = found;
         branchId.value = found.branch_id;
-        // 自动触发生成 AI 互动课堂
+        // 自动触发 AI 互动课堂
         startClassroomGeneration(found.knowledge_node_name);
+        // 自动触发资源生成 + 加载已有资源
+        fetchResources(found.knowledge_node_id);
       }
     }
   } catch { /* ignore */ } finally { loading.value = false; }
@@ -129,7 +142,81 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   clearClassroomPolling();
+  if (resourcePollTimer) {
+    clearInterval(resourcePollTimer);
+    resourcePollTimer = null;
+  }
 });
+
+let resourcePollTimer: ReturnType<typeof setInterval> | null = null;
+
+async function fetchResources(knowledgeNodeId: string) {
+  resourcesLoading.value = true;
+  try {
+    // 先尝试获取已有资源
+    const { data } = await getNodeResources(knowledgeNodeId);
+    if (data.code === 0 && data.data && data.data.resources.length > 0) {
+      resources.value = data.data.resources;
+      resourcesLoading.value = false;
+      return;
+    }
+    // 没有资源则触发生成 + 轮询
+    await generateResources(knowledgeNodeId, courseId);
+    resourcePollTimer = setInterval(async () => {
+      try {
+        const { data: statusData } = await getGenerationStatus(knowledgeNodeId);
+        if (statusData.code === 0 && statusData.data) {
+          if (statusData.data.status === "completed") {
+            clearInterval(resourcePollTimer!);
+            resourcePollTimer = null;
+            const { data: resData } = await getNodeResources(knowledgeNodeId);
+            if (resData.code === 0 && resData.data) {
+              resources.value = resData.data.resources;
+            }
+            resourcesLoading.value = false;
+          } else if (statusData.data.status === "error") {
+            clearInterval(resourcePollTimer!);
+            resourcePollTimer = null;
+            resourcesLoading.value = false;
+          }
+        }
+      } catch {
+        clearInterval(resourcePollTimer!);
+        resourcePollTimer = null;
+        resourcesLoading.value = false;
+      }
+    }, 5000);
+  } catch { resourcesLoading.value = false; }
+}
+
+function getResourceByType(type: string): ResourceItem | undefined {
+  return resources.value.find((r) => r.resource_type === type);
+}
+
+function renderedContent(res: ResourceItem): string {
+  if (!res.content) return "<p>暂无内容</p>";
+  if (res.resource_type === "quiz") {
+    try {
+      const quiz = JSON.parse(res.content);
+      const questions = quiz.questions || [];
+      return questions
+        .map(
+          (q: any, i: number) =>
+            `<div style="margin-bottom:16px;padding:12px;background:#fafafa;border-radius:8px;">
+              <p><strong>${i + 1}. [${q.type}] ${q.question}</strong></p>
+              ${q.options ? `<p>${q.options.join("<br>")}</p>` : ""}
+              <p style="color:#52c41a;">答案：${q.answer}</p>
+              <p style="color:#888;">解析：${q.explanation}</p>
+            </div>`,
+        )
+        .join("");
+    } catch {
+      return `<pre>${res.content}</pre>`;
+    }
+  }
+  // doc/reading: show as pre-formatted text
+  return `<pre style="white-space:pre-wrap;font-size:14px;line-height:1.8;">${res.content}</pre>`;
+}
 
 function goBack() {
   router.push(`/learning/${courseId}`);
@@ -201,18 +288,22 @@ async function handleCompleteBranch() {
       <!-- 学习资源 -->
       <div v-if="node" class="resource-section">
         <h3 class="section-title">学习资源</h3>
-        <a-row :gutter="[12, 12]">
-          <a-col v-for="res in resourceTypes" :key="res.key" :xs="12" :sm="8" :md="8">
-            <a-card class="resource-card" size="small" hoverable>
-              <div class="res-icon" :style="{ color: res.color }">
-                <component :is="res.icon" />
+        <a-card class="resource-panel" size="small">
+          <a-tabs v-model:activeKey="activeResourceTab" size="small">
+            <a-tab-pane v-for="res in resourceTypes" :key="res.key" :tab="res.label">
+              <div v-if="getResourceByType(res.key)" class="resource-body">
+                <div class="resource-content" v-html="renderedContent(getResourceByType(res.key)!)"></div>
               </div>
-              <div class="res-label">{{ res.label }}</div>
-              <div class="res-placeholder">资源生成中，敬请期待...</div>
-            </a-card>
-          </a-col>
-        </a-row>
+              <div v-else class="resource-empty">
+                <a-spin v-if="resourcesLoading" tip="资源生成中..." />
+                <a-empty v-else description="资源生成中，请稍候..." />
+              </div>
+            </a-tab-pane>
+          </a-tabs>
+        </a-card>
       </div>
+
+      <a-divider v-if="node" style="margin: 24px 0; border-color: #e8e8e8;" />
 
       <!-- AI 互动课堂 (OpenMAIC) -->
       <div v-if="node" class="classroom-section">
@@ -312,6 +403,7 @@ async function handleCompleteBranch() {
           </a-button>
         </div>
       </a-card>
+
     </a-spin>
   </div>
 </template>
@@ -366,33 +458,29 @@ async function handleCompleteBranch() {
 }
 
 .resource-section {
-  margin-bottom: 24px;
+  margin-bottom: 0;
 }
 
-.resource-card {
-  text-align: center;
-  border-radius: 8px;
-  transition: box-shadow 0.2s;
+.resource-panel {
+  border-radius: 10px;
 }
 
-.resource-card:hover {
-  box-shadow: 0 3px 12px rgba(0,0,0,0.08);
+.resource-body {
+  min-height: 200px;
+  max-height: 500px;
+  overflow-y: auto;
 }
 
-.res-icon {
-  font-size: 28px;
-  margin-bottom: 8px;
+.resource-empty {
+  min-height: 150px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.res-label {
+.resource-content {
   font-size: 14px;
-  font-weight: 500;
-  margin-bottom: 4px;
-}
-
-.res-placeholder {
-  font-size: 12px;
-  color: #bbb;
+  line-height: 1.8;
 }
 
 /* AI 互动课堂 */
