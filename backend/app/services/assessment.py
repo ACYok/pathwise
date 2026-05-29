@@ -1,0 +1,409 @@
+"""评估服务 — 节点评估、补强生成、课程评估。"""
+
+import asyncio
+import json
+import logging
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.agents.evaluator import (
+    CourseAssessmentAgent,
+    NodeEvaluationAgent,
+    ReinforcementAgent,
+)
+from app.agents.base import AgentInput
+from app.models.assessment import CourseLearningAssessment, FeedbackEvent, PathNodeResourceMap
+from app.models.learning_path import LearningPathBranch, LearningPathNode
+from app.models.resource import ResourceItem
+from app.models.student_profile import StudentProfile
+from app.services.knowledge import search_knowledge
+
+logger = logging.getLogger(__name__)
+
+
+def evaluate_node_with_llm(
+    db: Session,
+    user_id: int,
+    node_id: int,
+    quiz_results: list[dict],
+    study_duration_seconds: int = 0,
+) -> dict:
+    """使用 LLM 对学习节点进行多维评估。
+
+    Returns:
+        dict with: node_id, passed, score, dimension_scores, weak_points,
+                   recommendation, reinforcement_content, branch_id
+    """
+    from app.services.path_planner import _pass_node
+
+    node = db.get(LearningPathNode, node_id)
+    if not node:
+        return {"error": "节点不存在", "status": "not_found"}
+
+    # 查路径权限
+    from app.models.learning_path import LearningPath
+
+    path = db.get(LearningPath, node.path_id)
+    if not path or path.user_id != user_id:
+        return {"error": "无权操作此节点", "status": "forbidden"}
+
+    if node.status != "active":
+        return {"error": f"节点状态为 {node.status}，无法评价", "status": "invalid_status"}
+
+    # 查画像
+    profile = db.execute(
+        select(StudentProfile).where(StudentProfile.user_id == user_id)
+    ).scalar_one_or_none()
+
+    profile_context = _build_profile_context(profile)
+
+    # 从 Neo4j 获取节点详情
+    node_name = _get_node_name(node.knowledge_node_id)
+    node_description = ""
+
+    # RAG 召回教材内容
+    chunks = search_knowledge(db, node_name, top_k=3)
+    chunk_context = "\n\n".join(ch.get("content", "")[:1000] for ch in chunks)
+
+    # 调用评估 Agent
+    agent = NodeEvaluationAgent()
+    agent_input = AgentInput(
+        task_data={
+            "node_name": node_name,
+            "node_description": node_description,
+            "quiz_results": quiz_results,
+            "chunk_context": chunk_context,
+            "profile_context": profile_context,
+        },
+    )
+    result = asyncio.run(agent.run(agent_input))
+
+    if result.status.value == "error":
+        return {"error": result.error or "评估失败", "status": "agent_error"}
+
+    eval_data = result.data if result.data else {}
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    if eval_data.get("passed"):
+        # 通过 → 标记节点 + 增量更新画像
+        path_response = _pass_node(db, user_id, node, path)
+
+        _incremental_update_profile(db, user_id, node_name, eval_data)
+
+        _save_feedback(
+            db, user_id, path.course_id, "node_passed", node_id,
+            source_data={"score": eval_data.get("score"), "node_name": node_name},
+        )
+
+        return {
+            "node_id": node_id,
+            "passed": True,
+            "score": eval_data.get("score", 0),
+            "dimension_scores": eval_data.get("dimension_scores", {}),
+            "understanding_summary": eval_data.get("understanding_summary", ""),
+            "weak_points": eval_data.get("weak_points", []),
+            "recommendation": eval_data.get("recommendation", ""),
+            "reinforcement_content": None,
+            "branch_id": None,
+            "path": path_response,
+        }
+
+    else:
+        # 不通过 → 生成补强内容
+        reinf_agent = ReinforcementAgent()
+        reinf_input = AgentInput(
+            task_data={
+                "node_name": node_name,
+                "weak_points": eval_data.get("weak_points", []),
+                "recommendation": eval_data.get("recommendation", ""),
+                "chunk_context": chunk_context,
+            },
+        )
+        reinf_result = asyncio.run(reinf_agent.run(reinf_input))
+        reinforcement_content = ""
+        if reinf_result.status.value != "error" and reinf_result.data:
+            reinforcement_content = reinf_result.data.get("content", "")
+
+        # 创建补强分支（带内容）
+        reason_json = json.dumps({
+            "weak_points": eval_data.get("weak_points", []),
+            "recommendation": eval_data.get("recommendation", ""),
+            "reinforcement_content": reinforcement_content,
+        }, ensure_ascii=False)
+
+        branch = LearningPathBranch(
+            node_id=node.id,
+            reason=reason_json,
+            status="pending",
+        )
+        db.add(branch)
+        node.status = "branching"
+        db.flush()
+
+        # 将补强内容存为 resource_item
+        if reinforcement_content:
+            resource = ResourceItem(
+                knowledge_node_id=node.knowledge_node_id,
+                course_id=path.course_id,
+                resource_type="doc",
+                difficulty="medium",
+                title=f"{node_name} 补强学习材料",
+                content=reinforcement_content,
+                source_model="deepseek-chat",
+                status="completed",
+            )
+            db.add(resource)
+            db.flush()
+
+            mapping = PathNodeResourceMap(
+                path_node_id=node.id,
+                resource_item_id=resource.id,
+                resource_type="doc",
+            )
+            db.add(mapping)
+
+        db.commit()
+
+        _save_feedback(
+            db, user_id, path.course_id, "node_reinforced", node_id,
+            source_data={
+                "score": eval_data.get("score"),
+                "weak_points": eval_data.get("weak_points", []),
+                "node_name": node_name,
+            },
+        )
+
+        return {
+            "node_id": node_id,
+            "passed": False,
+            "score": eval_data.get("score", 0),
+            "dimension_scores": eval_data.get("dimension_scores", {}),
+            "understanding_summary": eval_data.get("understanding_summary", ""),
+            "weak_points": eval_data.get("weak_points", []),
+            "recommendation": eval_data.get("recommendation", ""),
+            "reinforcement_content": reinforcement_content,
+            "branch_id": branch.id,
+        }
+
+
+def assess_course(db: Session, user_id: int, course_id: int) -> dict:
+    """课程级综合评估。"""
+    from app.models.learning_path import LearningPath, LearningPathNode
+
+    profile = db.execute(
+        select(StudentProfile).where(StudentProfile.user_id == user_id)
+    ).scalar_one_or_none()
+
+    if not profile:
+        return {"error": "未找到学生画像", "status": "no_profile"}
+
+    # 获取最新完成/活跃路径
+    path = db.execute(
+        select(LearningPath).where(
+            LearningPath.user_id == user_id,
+            LearningPath.course_id == course_id,
+        ).order_by(LearningPath.id.desc())
+    ).scalar_one_or_none()
+
+    # 获取所有节点的评价反馈
+    node_results = []
+    if path:
+        events = db.execute(
+            select(FeedbackEvent).where(
+                FeedbackEvent.user_id == user_id,
+                FeedbackEvent.course_id == course_id,
+                FeedbackEvent.event_type == "node_passed",
+            ).order_by(FeedbackEvent.created_at)
+        ).scalars().all()
+
+        for evt in events:
+            node_name = ""
+            if evt.node_id:
+                node = db.get(LearningPathNode, evt.node_id)
+                if node:
+                    node_name = _get_node_name(node.knowledge_node_id)
+
+            source = {}
+            if evt.source_data_json:
+                try:
+                    source = json.loads(evt.source_data_json)
+                except json.JSONDecodeError:
+                    pass
+
+            node_results.append({
+                "node_name": node_name,
+                "score": source.get("score", 0),
+                "passed": True,
+                "weak_points": source.get("weak_points", []),
+            })
+
+    profile_data = {
+        "major": profile.major,
+        "grade": profile.grade,
+        "knowledge_base": profile.knowledge_base,
+        "learning_goal": profile.learning_goal,
+        "learning_pace": profile.learning_pace,
+        "weak_points": profile.weak_points,
+    }
+
+    course_name = "机器学习"
+
+    agent = CourseAssessmentAgent()
+    agent_input = AgentInput(
+        task_data={
+            "profile": profile_data,
+            "node_results": node_results,
+            "course_name": course_name,
+        },
+    )
+    result = asyncio.run(agent.run(agent_input))
+
+    if result.status.value == "error":
+        return {"error": result.error or "课程评估失败", "status": "agent_error"}
+
+    data = result.data if result.data else {}
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    assessment = CourseLearningAssessment(
+        user_id=user_id,
+        course_id=course_id,
+        path_id=path.id if path else None,
+        overall_score=data.get("overall_score", 0),
+        dimension_scores_json=json.dumps(data.get("dimension_scores", {}), ensure_ascii=False),
+        strength_areas_text=json.dumps(data.get("strength_areas", []), ensure_ascii=False),
+        weakness_areas_text=json.dumps(data.get("weakness_areas", []), ensure_ascii=False),
+        recommendation_text=data.get("recommendation", ""),
+        assessed_at=now,
+    )
+    db.add(assessment)
+    db.commit()
+
+    _save_feedback(
+        db, user_id, course_id, "course_completed",
+        node_id=None,
+        source_data={"overall_score": data.get("overall_score")},
+    )
+
+    # 全量更新画像
+    from app.services.feedback import apply_feedback_to_profile
+    apply_feedback_to_profile(db, user_id, course_id)
+
+    return {
+        "id": assessment.id,
+        "overall_score": data.get("overall_score", 0),
+        "dimension_scores": data.get("dimension_scores", {}),
+        "strength_areas": data.get("strength_areas", []),
+        "weakness_areas": data.get("weakness_areas", []),
+        "recommendation": data.get("recommendation", ""),
+        "assessed_at": now.isoformat() if now else None,
+    }
+
+
+def get_course_assessment(db: Session, user_id: int, course_id: int) -> dict | None:
+    """获取最新课程评估。"""
+    assessment = db.execute(
+        select(CourseLearningAssessment).where(
+            CourseLearningAssessment.user_id == user_id,
+            CourseLearningAssessment.course_id == course_id,
+        ).order_by(CourseLearningAssessment.id.desc())
+    ).scalar_one_or_none()
+
+    if not assessment:
+        return None
+
+    return {
+        "id": assessment.id,
+        "overall_score": assessment.overall_score,
+        "dimension_scores": json.loads(assessment.dimension_scores_json) if assessment.dimension_scores_json else {},
+        "strength_areas": json.loads(assessment.strength_areas_text) if assessment.strength_areas_text else [],
+        "weakness_areas": json.loads(assessment.weakness_areas_text) if assessment.weakness_areas_text else [],
+        "recommendation": assessment.recommendation_text or "",
+        "assessed_at": assessment.assessed_at.isoformat() if assessment.assessed_at else None,
+    }
+
+
+# ---- 内部函数 ----
+
+def _build_profile_context(profile: StudentProfile | None) -> str:
+    if not profile:
+        return "暂无画像信息"
+    parts = []
+    if profile.major:
+        parts.append(f"专业: {profile.major}")
+    if profile.grade:
+        parts.append(f"年级: {profile.grade}")
+    if profile.knowledge_base:
+        parts.append(f"知识基础: {profile.knowledge_base}")
+    if profile.weak_points:
+        parts.append(f"薄弱点: {profile.weak_points}")
+    if profile.learning_goal:
+        parts.append(f"学习目标: {profile.learning_goal}")
+    return "\n".join(parts) if parts else "暂无画像信息"
+
+
+def _get_node_name(knowledge_node_id: str) -> str:
+    try:
+        from app.core.graph import get_session as get_graph_session, query_node_detail
+        with get_graph_session() as session:
+            detail = query_node_detail(session, knowledge_node_id)
+            if detail:
+                return detail.get("name", knowledge_node_id)
+    except Exception:
+        pass
+    return knowledge_node_id
+
+
+def _save_feedback(
+    db: Session,
+    user_id: int,
+    course_id: int,
+    event_type: str,
+    node_id: int | None,
+    source_data: dict | None = None,
+    result_data: dict | None = None,
+):
+    event = FeedbackEvent(
+        user_id=user_id,
+        course_id=course_id,
+        event_type=event_type,
+        node_id=node_id,
+        source_data_json=json.dumps(source_data, ensure_ascii=False) if source_data else None,
+        result_data_json=json.dumps(result_data, ensure_ascii=False) if result_data else None,
+    )
+    db.add(event)
+    db.commit()
+
+
+def _incremental_update_profile(
+    db: Session,
+    user_id: int,
+    node_name: str,
+    eval_data: dict,
+):
+    """节点通过后增量更新画像的 knowledge_base。"""
+    profile = db.execute(
+        select(StudentProfile).where(StudentProfile.user_id == user_id)
+    ).scalar_one_or_none()
+
+    if not profile:
+        return
+
+    current_kb = profile.knowledge_base or ""
+    if node_name not in current_kb:
+        new_kb = f"{current_kb}\n- 已掌握：{node_name}" if current_kb else f"已掌握：{node_name}"
+        profile.knowledge_base = new_kb
+
+    # 移除该节点相关的薄弱点
+    if profile.weak_points:
+        weak_points = profile.weak_points
+        eval_weak = eval_data.get("weak_points", [])
+        if isinstance(eval_weak, list):
+            for wp in eval_weak:
+                if wp in weak_points:
+                    weak_points = weak_points.replace(wp, "").replace("\n\n", "\n").strip()
+            profile.weak_points = weak_points
+
+    db.commit()

@@ -6,9 +6,12 @@
 第四阶段工作流:
   START → validate_input → plan_path → END
 
-第五阶段扩展（预留）:
-  START → validate_input → plan_path → [doc_gen | mindmap_gen |
-    quiz_gen | reading_gen | video_gen | code_gen] (并行) → END
+第五阶段工作流:
+  START → validate_input →
+    evaluate_node → [passed → update_profile → END
+                   | need_reinforce → generate_reinforcement → END]
+    assess_course → assess_course → update_profile → adjust_path → END
+    tutor → tutor_respond → END
 """
 
 import logging
@@ -35,14 +38,13 @@ class SupervisorState(TypedDict):
     agent_results: dict[str, dict]
     global_status: str
     error_info: str | None
+    # 第五阶段扩展字段
+    eval_passed: bool | None
+    node_id: int | None
 
 
 class Supervisor:
-    """LangGraph 多 Agent 编排器。
-
-    封装 StateGraph，使用 MemorySaver 做检查点，
-    第四阶段可切换为 Redis/Postgres 持久化检查点。
-    """
+    """LangGraph 多 Agent 编排器。"""
 
     def __init__(self):
         self.graph = self._build_graph()
@@ -55,6 +57,12 @@ class Supervisor:
         workflow.add_node("validate_input", self._validate_input)
         workflow.add_node("build_knowledge_graph", self._build_knowledge_graph)
         workflow.add_node("plan_path", self._plan_path)
+        workflow.add_node("evaluate_node", self._evaluate_node)
+        workflow.add_node("generate_reinforcement", self._generate_reinforcement)
+        workflow.add_node("update_profile", self._update_profile)
+        workflow.add_node("assess_course", self._assess_course)
+        workflow.add_node("adjust_path", self._adjust_path)
+        workflow.add_node("tutor_respond", self._tutor_respond)
 
         workflow.set_entry_point("validate_input")
         workflow.add_conditional_edges(
@@ -63,16 +71,37 @@ class Supervisor:
             {
                 "build_knowledge_graph": "build_knowledge_graph",
                 "plan_path": "plan_path",
+                "evaluate_node": "evaluate_node",
+                "assess_course": "assess_course",
+                "tutor": "tutor_respond",
                 "end": END,
             },
         )
         workflow.add_edge("build_knowledge_graph", END)
         workflow.add_edge("plan_path", END)
 
+        # 评估 → 条件路由
+        workflow.add_conditional_edges(
+            "evaluate_node",
+            self._route_after_eval,
+            {
+                "update_profile": "update_profile",
+                "generate_reinforcement": "generate_reinforcement",
+                "end": END,
+            },
+        )
+        workflow.add_edge("generate_reinforcement", END)
+        workflow.add_edge("update_profile", "adjust_path")
+        workflow.add_edge("adjust_path", END)
+
+        # 课程评估 → 更新画像 → 路径调整
+        workflow.add_edge("assess_course", "update_profile")
+
+        workflow.add_edge("tutor_respond", END)
+
         return workflow
 
     async def _validate_input(self, state: SupervisorState) -> dict:
-        """验证输入上下文是否存在必要的资源。"""
         logger.info(f"Validating input for task: {state.get('task_type')}")
         errors = []
         if not state.get("user_id"):
@@ -93,18 +122,27 @@ class Supervisor:
         }
 
     def _route_after_validate(self, state: SupervisorState) -> str:
-        """根据 task_type 路由到不同的处理节点。"""
         task_type = state.get("task_type", "")
-        if task_type == "build_knowledge_graph":
-            return "build_knowledge_graph"
-        elif task_type == "plan_path":
-            return "plan_path"
-        else:
+        route_map = {
+            "build_knowledge_graph": "build_knowledge_graph",
+            "plan_path": "plan_path",
+            "evaluate_node": "evaluate_node",
+            "assess_course": "assess_course",
+            "tutor": "tutor_respond",
+        }
+        result = route_map.get(task_type, "end")
+        if result == "end":
             logger.warning(f"Unknown task_type: {task_type}")
-            return "end"
+        return result
+
+    def _route_after_eval(self, state: SupervisorState) -> str:
+        if state.get("eval_passed"):
+            return "update_profile"
+        elif state.get("eval_passed") is False:
+            return "generate_reinforcement"
+        return "end"
 
     async def _build_knowledge_graph(self, state: SupervisorState) -> dict:
-        """执行知识图谱构建任务。"""
         logger.info(f"Building knowledge graph for course: {state.get('course_id')}")
         return {
             "global_status": "completed",
@@ -112,11 +150,52 @@ class Supervisor:
         }
 
     async def _plan_path(self, state: SupervisorState) -> dict:
-        """执行路径规划任务。"""
         logger.info(f"Planning learning path for user: {state.get('user_id')}, course: {state.get('course_id')}")
         return {
             "global_status": "completed",
             "messages": [{"role": "system", "content": "Learning path planned via PathPlannerAgent"}],
+        }
+
+    async def _evaluate_node(self, state: SupervisorState) -> dict:
+        logger.info(f"Evaluating node {state.get('node_id')} for user: {state.get('user_id')}")
+        return {
+            "global_status": "completed",
+            "messages": [{"role": "system", "content": "Node evaluation completed via NodeEvaluationAgent"}],
+        }
+
+    async def _generate_reinforcement(self, state: SupervisorState) -> dict:
+        logger.info(f"Generating reinforcement for node {state.get('node_id')}")
+        return {
+            "global_status": "completed",
+            "messages": [{"role": "system", "content": "Reinforcement content generated via ReinforcementAgent"}],
+        }
+
+    async def _update_profile(self, state: SupervisorState) -> dict:
+        logger.info(f"Updating profile for user: {state.get('user_id')}")
+        return {
+            "global_status": "completed",
+            "messages": [{"role": "system", "content": "Profile updated via feedback service"}],
+        }
+
+    async def _assess_course(self, state: SupervisorState) -> dict:
+        logger.info(f"Assessing course {state.get('course_id')} for user: {state.get('user_id')}")
+        return {
+            "global_status": "completed",
+            "messages": [{"role": "system", "content": "Course assessment completed via CourseAssessmentAgent"}],
+        }
+
+    async def _adjust_path(self, state: SupervisorState) -> dict:
+        logger.info(f"Adjusting path for user: {state.get('user_id')}")
+        return {
+            "global_status": "completed",
+            "messages": [{"role": "system", "content": "Path adjustment completed"}],
+        }
+
+    async def _tutor_respond(self, state: SupervisorState) -> dict:
+        logger.info(f"Tutor responding for user: {state.get('user_id')}")
+        return {
+            "global_status": "completed",
+            "messages": [{"role": "system", "content": "Tutor response generated via TutorAgent"}],
         }
 
     async def run(self, initial_state: dict) -> dict:
@@ -129,6 +208,8 @@ class Supervisor:
             "agent_results": {},
             "global_status": "running",
             "error_info": None,
+            "eval_passed": initial_state.get("eval_passed", None),
+            "node_id": initial_state.get("node_id", None),
         }
         result = await self.app.ainvoke(state)
         return result

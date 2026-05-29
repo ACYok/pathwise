@@ -1,0 +1,61 @@
+"""智能辅导 API — SSE 流式对话 + 对话历史管理。"""
+
+import json
+
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.schemas.tutor import TutorChatRequest
+from app.services import auth as auth_service
+from app.services import tutor as tutor_service
+
+router = APIRouter(prefix="/api/tutor", tags=["智能辅导"])
+security = HTTPBearer()
+
+
+@router.post("/stream")
+async def tutor_stream(
+    req: TutorChatRequest,
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    user = auth_service.get_current_user(cred.credentials, db)
+    history = req.history or []
+
+    async def event_stream():
+        try:
+            async for event in tutor_service.tutor_chat_stream(
+                db, user.id, req.message, req.node_id, history
+            ):
+                yield f"event: {event['event']}\ndata: {json.dumps(event['data'], ensure_ascii=False)}\n\n"
+        except Exception as e:
+            yield f"event: error\ndata: {json.dumps({'detail': str(e)}, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
+@router.get("/conversations")
+def get_conversations(
+    course_id: int = Query(1),
+    node_id: int | None = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    user = auth_service.get_current_user(cred.credentials, db)
+    conversations = tutor_service.get_conversations(db, user.id, course_id, node_id, limit)
+    return {"code": 0, "message": "ok", "data": {"conversations": conversations}}
+
+
+@router.delete("/conversations")
+def clear_conversations(
+    course_id: int = Query(1),
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    user = auth_service.get_current_user(cred.credentials, db)
+    tutor_service.clear_conversations(db, user.id, course_id)
+    return {"code": 0, "message": "ok", "data": None}

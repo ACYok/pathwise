@@ -288,11 +288,11 @@ def _pass_node(db: Session, user_id: int, node: LearningPathNode, path) -> dict:
     return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
 
 
-def _reinforce_node(db: Session, node: LearningPathNode, path) -> dict:
-    """节点不牢固，创建补强分支。"""
+def _reinforce_node(db: Session, node: LearningPathNode, path, reason: str = "") -> dict:
+    """节点不牢固，创建补强分支。可选的 reason 存储补强上下文 JSON。"""
     branch = LearningPathBranch(
         node_id=node.id,
-        reason="",
+        reason=reason,
         status="pending",
     )
     db.add(branch)

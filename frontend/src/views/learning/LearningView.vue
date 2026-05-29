@@ -19,6 +19,11 @@ import {
   type PathNode,
   type CourseProgress,
 } from "@/api/path";
+import {
+  assessCourse,
+  getCourseAssessment,
+  type CourseAssessmentResult,
+} from "@/api/assessment";
 
 const route = useRoute();
 const router = useRouter();
@@ -27,6 +32,10 @@ const courseId = computed(() => Number(route.params.courseId) || 1);
 const path = ref<LearningPath | null>(null);
 const progress = ref<CourseProgress | null>(null);
 const loading = ref(false);
+
+// 课程评估
+const courseAssessment = ref<CourseAssessmentResult | null>(null);
+const assessing = ref(false);
 
 const categoryColors: Record<string, string> = {
   concept: "blue", technique: "cyan", algorithm: "purple", theory: "orange", tool: "green",
@@ -110,7 +119,32 @@ async function handlePlanPath() {
   } catch { message.error("请求失败，请稍后重试"); } finally { loading.value = false; }
 }
 
-onMounted(() => { fetchCurrentPath(); });
+async function loadCourseAssessment() {
+  try {
+    const { data } = await getCourseAssessment(courseId.value);
+    if (data.code === 0 && data.data) {
+      courseAssessment.value = data.data;
+    }
+  } catch { /* ignore */ }
+}
+
+async function handleAssessCourse() {
+  assessing.value = true;
+  try {
+    const { data } = await assessCourse(courseId.value);
+    if (data.code === 0 && data.data) {
+      courseAssessment.value = data.data;
+      message.success("课程评估完成，画像已更新！");
+    } else {
+      message.error(data.message || "评估失败");
+    }
+  } catch { message.error("评估请求失败"); } finally { assessing.value = false; }
+}
+
+onMounted(() => {
+  fetchCurrentPath();
+  loadCourseAssessment();
+});
 </script>
 
 <template>
@@ -165,7 +199,6 @@ onMounted(() => { fetchCurrentPath(); });
       <div v-if="path" class="timeline-container">
         <template v-for="(node, idx) in path.nodes" :key="node.id">
           <div class="timeline-item">
-            <!-- 连接线 -->
             <div class="timeline-line">
               <div class="line-dot" :style="{ backgroundColor: getNodeColor(node) }">
                 <component :is="getNodeIcon(node)" />
@@ -177,7 +210,6 @@ onMounted(() => { fetchCurrentPath(); });
               />
             </div>
 
-            <!-- 节点卡片 -->
             <div class="node-content">
               <a-card class="node-card" :class="getNodeCardClass(node)" size="small">
                 <div class="node-header">
@@ -197,20 +229,17 @@ onMounted(() => { fetchCurrentPath(); });
                   </div>
                 </div>
 
-                <!-- active: 进入学习 -->
                 <div v-if="node.status === 'active'" class="node-actions">
                   <a-button type="primary" size="small" @click="goToStudy(node)">
                     <CaretRightOutlined /> 开始学习
                   </a-button>
                 </div>
 
-                <!-- passed -->
                 <div v-if="node.status === 'passed' || node.status === 'completed'" class="node-passed-info">
                   完成于 {{ node.completed_at ? new Date(node.completed_at).toLocaleString() : '—' }}
                 </div>
               </a-card>
 
-              <!-- 分支子卡片 -->
               <div v-if="node.status === 'branching'" class="branch-card">
                 <div class="branch-header">
                   <ReloadOutlined style="color: #fa8c16;" />
@@ -228,6 +257,62 @@ onMounted(() => { fetchCurrentPath(); });
             </div>
           </div>
         </template>
+      </div>
+
+      <!-- 课程评估区 -->
+      <div v-if="path && isAllCompleted" class="assessment-section">
+        <a-divider />
+
+        <!-- 已有评估 -->
+        <a-card v-if="courseAssessment" class="assessment-card" title="课程综合评估">
+          <a-result
+            :status="courseAssessment.overall_score >= 80 ? 'success' : courseAssessment.overall_score >= 60 ? 'info' : 'warning'"
+            :title="`综合得分：${courseAssessment.overall_score} 分`"
+          />
+
+          <div class="assessment-dimensions" v-if="courseAssessment.dimension_scores">
+            <h4>各维度评分</h4>
+            <div class="assess-dim-row" v-for="(val, key) in courseAssessment.dimension_scores" :key="key">
+              <span class="assess-dim-label">{{ { overall_mastery: '整体掌握', concept_completeness: '体系完整性', practical_ability: '实践能力' }[key] || key }}</span>
+              <a-progress :percent="val" :size="'small'" :stroke-color="val >= 70 ? '#52c41a' : val >= 50 ? '#faad14' : '#ff4d4f'" style="flex:1;margin:0 12px;" />
+              <span style="font-weight:500;font-size:13px;">{{ val }}分</span>
+            </div>
+          </div>
+
+          <div v-if="courseAssessment.strength_areas && courseAssessment.strength_areas.length > 0" style="margin-top:12px;">
+            <h4>强项</h4>
+            <a-tag v-for="(sa, sai) in courseAssessment.strength_areas" :key="sai" color="green" style="margin: 4px;">{{ sa }}</a-tag>
+          </div>
+
+          <div v-if="courseAssessment.weakness_areas && courseAssessment.weakness_areas.length > 0" style="margin-top:12px;">
+            <h4>需加强领域</h4>
+            <a-tag v-for="(wa, wai) in courseAssessment.weakness_areas" :key="wai" color="orange" style="margin: 4px;">{{ wa }}</a-tag>
+          </div>
+
+          <div v-if="courseAssessment.recommendation" style="margin-top:12px;">
+            <h4>后续建议</h4>
+            <p style="color:#666;font-size:14px;">{{ courseAssessment.recommendation }}</p>
+          </div>
+
+          <a-alert
+            type="success"
+            message="学习画像已根据评估结果自动更新"
+            show-icon
+            style="margin-top: 12px;"
+          />
+        </a-card>
+
+        <!-- 未评估 -->
+        <a-card v-else class="assessment-card">
+          <div style="text-align: center; padding: 24px;">
+            <TrophyOutlined style="font-size: 48px; color: #faad14; margin-bottom: 16px;" />
+            <h3>恭喜完成所有学习节点！</h3>
+            <p style="color: #666;">点击下方按钮生成课程综合评估，AI 将分析你的学习效果并更新学习画像。</p>
+            <a-button type="primary" size="large" :loading="assessing" @click="handleAssessCourse">
+              完成课程评估
+            </a-button>
+          </div>
+        </a-card>
       </div>
     </a-spin>
   </div>
@@ -292,4 +377,37 @@ onMounted(() => { fetchCurrentPath(); });
 .branch-header { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; color: #d46b08; margin-bottom: 6px; }
 .branch-body p { font-size: 13px; color: #666; margin: 0; }
 .branch-actions { margin-top: 8px; }
+
+/* 课程评估 */
+.assessment-section {
+  margin-top: 8px;
+}
+
+.assessment-card {
+  border-radius: 10px;
+  border: 1px solid #e8e8e8;
+}
+
+.assessment-dimensions {
+  margin-top: 12px;
+}
+
+.assessment-dimensions h4,
+.assessment-card h4 {
+  font-size: 14px;
+  margin-bottom: 10px;
+}
+
+.assess-dim-row {
+  display: flex;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.assess-dim-label {
+  width: 80px;
+  font-size: 13px;
+  color: #555;
+  flex-shrink: 0;
+}
 </style>

@@ -54,9 +54,11 @@
 │   │   │   ├── learning/        # 学习页面
 │   │   │   │   ├── LearningView.vue     # 一级页面：路径总览时间轴
 │   │   │   │   └── NodeStudyView.vue    # 二级页面：节点学习+资源+AI课堂
-│   │   │   └── tutor/           # 智能辅导页面（骨架）
+│   │   │   └── tutor/           # 智能辅导独立页面
 │   │   ├── components/          # 通用组件（跨页面复用）
-│   │   │   └── common/          # 基础组件（AppLayout）
+│   │   │   ├── common/          # 基础组件（AppLayout）
+│   │   │   ├── resource/        # 资源展示组件（MindMapViewer, QuizViewer）
+│   │   │   └── tutor/           # 辅导组件（TutorChatWidget 浮动助手）
 │   │   ├── api/                 # API 请求封装
 │   │   │   ├── auth.ts          # 认证 API
 │   │   │   ├── chat.ts          # SSE 流式对话 API
@@ -64,7 +66,10 @@
 │   │   │   ├── knowledgeGraph.ts # 知识图谱 API
 │   │   │   ├── path.ts          # 学习路径 API
 │   │   │   ├── resource.ts      # 资源生成 API
-│   │   │   └── openmaic.ts      # OpenMAIC AI 课堂 API
+│   │   │   ├── openmaic.ts      # OpenMAIC AI 课堂 API
+│   │   │   ├── tutor.ts         # 智能辅导 API
+│   │   │   ├── assessment.ts    # 评估 API
+│   │   │   └── feedback.ts      # 反馈 API
 │   │   ├── stores/              # Pinia 状态管理（auth, profile）
 │   │   ├── router/              # 路由配置
 │   │   ├── types/               # TypeScript 类型定义
@@ -87,38 +92,50 @@
 │   │   │   ├── graph.py         # Neo4j 驱动管理 + CRUD
 │   │   │   ├── security.py      # JWT + bcrypt
 │   │   │   └── exceptions.py    # 全局异常处理
-│   │   ├── models/              # SQLAlchemy ORM 模型（5 文件，12 表）
+│   │   ├── models/              # SQLAlchemy ORM 模型（6 文件，16 表）
 │   │   │   ├── user.py          # User
 │   │   │   ├── student_profile.py # StudentProfile, StudentProfileVersion, Course
 │   │   │   ├── course_material.py # CourseKnowledgeBase, CourseMaterial, CourseMaterialChunk
 │   │   │   ├── learning_path.py   # LearningPath, LearningPathNode, LearningPathBranch, StudentCourseProgress
-│   │   │   └── resource.py        # ResourceTask, ResourceItem
-│   │   ├── schemas/             # Pydantic 请求/响应模型（5 个模块）
+│   │   │   ├── resource.py        # ResourceTask, ResourceItem
+│   │   │   └── assessment.py      # ConversationLog, CourseLearningAssessment, FeedbackEvent, PathNodeResourceMap
+│   │   ├── schemas/             # Pydantic 请求/响应模型（8 个模块）
 │   │   │   ├── auth.py
 │   │   │   ├── chat.py
 │   │   │   ├── knowledge_graph.py
 │   │   │   ├── path_planner.py
-│   │   │   └── resource.py
-│   │   ├── services/            # 业务逻辑（8 个模块）
+│   │   │   ├── resource.py
+│   │   │   ├── tutor.py
+│   │   │   ├── assessment.py
+│   │   │   └── feedback.py
+│   │   ├── services/            # 业务逻辑（11 个模块）
 │   │   │   ├── auth.py          # 认证逻辑
 │   │   │   ├── chat.py          # 画像对话逻辑
 │   │   │   ├── knowledge.py     # 知识库逻辑（上传/解析/分块/检索）
 │   │   │   ├── knowledge_graph.py # 图谱构建/查询
 │   │   │   ├── path_planner.py  # 路径规划/评价/分支
 │   │   │   ├── resource.py      # 资源生成调度
+│   │   │   ├── tutor.py         # 智能辅导（RAG+流式对话）
+│   │   │   ├── assessment.py    # 节点评估/补强/课程评估
+│   │   │   ├── feedback.py      # 画像更新/路径调整反馈闭环
 │   │   │   ├── llm.py           # DeepSeek 调用封装
 │   │   │   └── embedding.py     # BGE-M3 向量化
-│   │   ├── prompts/             # Prompt 模板（4 个模块）
+│   │   ├── prompts/             # Prompt 模板（7 个模块）
 │   │   │   ├── profile.py       # 画像采集 Prompt
 │   │   │   ├── knowledge_graph.py # 知识图谱抽取 Prompt
 │   │   │   ├── path_planner.py  # 路径规划 Prompt
-│   │   │   └── resource_generator.py # 资源生成 Prompt（5 类）
-│   │   ├── agents/              # Agent 定义（5 个模块）
+│   │   │   ├── resource_generator.py # 资源生成 Prompt（5 类）
+│   │   │   ├── tutor.py         # 智能辅导 Prompt
+│   │   │   ├── evaluator.py     # 评估/补强/课程评估 Prompt
+│   │   │   └── feedback.py      # 画像更新 Prompt
+│   │   ├── agents/              # Agent 定义（7 个模块）
 │   │   │   ├── base.py          # BaseAgent 抽象基类
 │   │   │   ├── messages.py      # 消息协议（Command/Result/Progress/Error）
 │   │   │   ├── supervisor.py    # LangGraph Supervisor 编排器
 │   │   │   ├── path_planner.py  # 路径规划 Agent
-│   │   │   └── resource_agents.py # 5 个资源生成 Agent
+│   │   │   ├── resource_agents.py # 5 个资源生成 Agent
+│   │   │   ├── tutor.py         # 智能辅导 Agent
+│   │   │   └── evaluator.py     # 节点评估/补强/课程评估 Agent（3 个）
 │   │   └── tasks/               # Celery 异步任务（待实现）
 │   ├── storage/                 # 本地存储（不提交 git）
 │   │   ├── models/bge-m3/       # BGE-M3 模型文件（4.3GB）
@@ -151,6 +168,24 @@ OpenMAIC（THU-MAIC 开源项目）是一个基于多智能体的 AI 互动课�
 - API 封装在 [frontend/src/api/openmaic.ts](frontend/src/api/openmaic.ts)
 
 **技术栈差异：** OpenMAIC 是 Next.js 16 + React 19 + TypeScript，与 Vue 3 前端独立运行，不共享构建系统。
+
+### 智能辅导集成架构
+
+智能辅导采用**双入口**设计：
+
+| 入口 | 形态 | 说明 |
+|------|------|------|
+| **TutorChatWidget** | 学习页面右下角浮动助手 | 主要入口，学生在 NodeStudyView 学习时随时唤起 |
+| **TutorView** | 独立全屏辅导页面 | 侧边栏菜单进入，适合沉浸式问答 |
+
+**TutorChatWidget 交互方式：**
+- NodeStudyView 右下角显示悬浮胶囊按钮（"AI 助手"）
+- 点击从右侧滑出 420px 面板，自动带入当前学习节点上下文
+- 面板内 SSE 流式对话，Markdown 渲染，RAG 引用来源可折叠
+- 首次打开预置快捷提问（解释概念、举例、知识关联、实际应用）
+- 关闭面板后对话历史保留，组件位于 [TutorChatWidget.vue](frontend/src/components/tutor/TutorChatWidget.vue)
+
+**后端 API：** 两个入口共享同一套 `/api/tutor/stream` SSE 流式接口，RAG 召回 ChromaDB 教材内容后由 DeepSeek 生成回答。
 
 ### 文件命名规范
 
@@ -199,11 +234,12 @@ OpenMAIC（THU-MAIC 开源项目）是一个基于多智能体的 AI 互动课�
 8. 资源生成服务（ChromaDB 取数 → 后台线程并发生成 → 前端轮询展示） ✅
 9. 集成 OpenMAIC AI 互动课堂（自动生成 + 轮询 + iframe 嵌入） ✅
 
-### 第五阶段：智能辅导 + 评估 + 收尾（待实现）
-1. 实现智能辅导 Agent（RAG 召回 + 多模态答疑）
-2. 实现学习效果评估（节点评估 + 课程级评估）
-3. 实现反馈闭环（评估结果 → 画像更新 → 推荐策略调整）
-4. 整体联调、测试、部署文档、演示视频
+### 第五阶段：智能辅导 + 评估 + 反馈闭环 + 收尾 ✅
+1. 实现智能辅导 Agent（RAG 召回 + SSE 流式对话 + 对话历史） ✅
+2. 实现学习效果评估（LLM 多维节点评估 + 自动补强生成 + 课程级评估） ✅
+3. 实现反馈闭环（评估结果 → 画像增量更新 → StudentProfileVersion 版本记录） ✅
+4. 前端 TutorChatWidget 浮动助手（学习页面内嵌）+ TutorView 独立页面 + 答题评估 + 课程评估 ✅
+5. 整体联调、测试、部署文档、演示视频（待完成）
 
 ---
 
@@ -230,6 +266,10 @@ OpenMAIC（THU-MAIC 开源项目）是一个基于多智能体的 AI 互动课�
 | **导图生成 Agent** | `mindmap_generator` | 知识节点、chunks | Markdown 思维导图大纲 | [resource_agents.py](backend/app/agents/resource_agents.py) |
 | **代码生成 Agent** | `code_generator` | 知识节点、chunks | Python 代码示例+注释 | [resource_agents.py](backend/app/agents/resource_agents.py) |
 | **视频脚本 Agent** | `video_generator` | 知识节点、chunks | 教学视频脚本（Markdown） | [resource_agents.py](backend/app/agents/resource_agents.py) |
+| **智能辅导 Agent** | `tutor` | 问题、ChromaDB chunks、画像、节点上下文 | RAG 辅导回答+来源引用 | [tutor.py](backend/app/agents/tutor.py) |
+| **节点评估 Agent** | `node_evaluator` | 答题记录、chunks、画像 | 多维评分+薄弱点+建议 | [evaluator.py](backend/app/agents/evaluator.py) |
+| **补强生成 Agent** | `reinforcer` | 薄弱点、chunks | Markdown 补强学习材料 | [evaluator.py](backend/app/agents/evaluator.py) |
+| **课程评估 Agent** | `course_assessor` | 各节点评估汇总、画像 | 课程综合评分+强项/弱项+建议 | [evaluator.py](backend/app/agents/evaluator.py) |
 
 #### 待实现
 
@@ -380,6 +420,26 @@ locked → active → [评价: 掌握] → passed → 解锁下一个 → ... �
 | POST | `/api/resource/generate` | 触发资源生成（后台线程） |
 | GET | `/api/resource/node/{knowledge_node_id}` | 获取节点资源列表 |
 | GET | `/api/resource/status/{knowledge_node_id}` | 查询生成状态 |
+
+### 智能辅导
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/tutor/stream` | SSE 流式辅导（RAG 问答） |
+| GET | `/api/tutor/conversations` | 查询对话历史 |
+| DELETE | `/api/tutor/conversations` | 清除对话历史 |
+
+### 评估
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/assessment/node` | LLM 多维评估节点（需提交答题记录） |
+| POST | `/api/assessment/course` | 触发课程综合评估 |
+| GET | `/api/assessment/course` | 获取最新课程评估 |
+
+### 反馈
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/feedback/events` | 获取反馈事件历史 |
+| POST | `/api/feedback/apply` | 手动触发反馈生效到画像 |
 
 ### 接口规范
 - **REST 响应统一格式：** `{ "code": 0, "message": "ok", "data": {} }`
@@ -560,7 +620,7 @@ cd frontend && npm run test
 
 - [x] 画像维度 ≥ 6（8 个维度：专业、年级、知识基础、学习目标、学习节奏、认知风格、薄弱点、资源偏好）
 - [x] 资源类型 ≥ 5（文档、导图、题库、代码案例、视频脚本）
-- [x] Agent 数量 ≥ 5（路径规划 + 文档 + 题库 + 导图 + 代码 + 视频 = 6 个）
+- [x] Agent 数量 ≥ 5（路径规划 + 文档 + 题库 + 导图 + 代码 + 视频 + 辅导 + 评估 + 补强 + 课程评估 = 10 个）
 - [x] 所有资源从课程知识库取数生成（ChromaDB 召回）
 - [x] 学习路径线性推进，节点状态机正确流转（locked→active→branching/passed→completed）
 - [x] 前端不直接访问数据库、模型 API、向量库、图数据库
@@ -568,3 +628,7 @@ cd frontend && npm run test
 - [ ] 异步任务走 Celery（当前使用 threading.Thread）
 - [x] 所有接口返回统一 JSON 格式 `{code, message, data}`
 - [x] 无硬编码配置，密钥不提交 git
+- [x] 智能辅导 Agent 基于 RAG 召回 + 流式对话
+- [x] 节点评估支持 LLM 多维评分 + 自动补强生成
+- [x] 反馈闭环：评估结果 → 画像增量更新 → StudentProfileVersion 版本记录
+- [x] 课程级综合评估 + 反馈事件审计追踪

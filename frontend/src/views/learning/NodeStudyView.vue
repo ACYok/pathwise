@@ -19,6 +19,11 @@ import {
   completeBranch,
 } from "@/api/path";
 import {
+  evaluateNodeWithQuiz,
+  type QuizResult,
+  type NodeEvaluationResult,
+} from "@/api/assessment";
+import {
   generateClassroom,
   pollClassroomJob,
   getClassroomUrl,
@@ -33,6 +38,7 @@ import type { PathNode } from "@/api/path";
 import { renderMarkdown } from "@/utils/markdown";
 import MindMapViewer from "@/components/resource/MindMapViewer.vue";
 import QuizViewer from "@/components/resource/QuizViewer.vue";
+import TutorChatWidget from "@/components/tutor/TutorChatWidget.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -47,6 +53,14 @@ const loading = ref(false);
 const showEval = ref(false);
 const evaluating = ref(false);
 const completingBranch = ref(false);
+
+// 答题评估模式
+const showQuiz = ref(false);
+const quizAnswers = ref<Record<number, string>>({});
+const quizSubmitted = ref(false);
+const evalResult = ref<NodeEvaluationResult | null>(null);
+const submittingQuiz = ref(false);
+const quizQuestions = ref<any[]>([]);
 
 // 学习资源
 const resources = ref<ResourceItem[]>([]);
@@ -254,6 +268,71 @@ async function handleCompleteBranch() {
     }
   } catch { message.error("请求失败"); } finally { completingBranch.value = false; }
 }
+
+/** 从 quiz 资源中提取题目 */
+function extractQuizQuestions(): any[] {
+  const quizRes = getResourceByType("quiz");
+  if (!quizRes?.content) return [];
+  try {
+    const quiz = JSON.parse(quizRes.content);
+    return quiz.questions || [];
+  } catch {
+    return [];
+  }
+}
+
+/** 点击"我已完成学习"→ 显示答题 */
+function startQuizEval() {
+  quizQuestions.value = extractQuizQuestions();
+  if (quizQuestions.value.length === 0) {
+    // 没有题目，降级为快捷评价
+    showEval.value = true;
+    return;
+  }
+  showQuiz.value = true;
+  quizAnswers.value = {};
+  quizSubmitted.value = false;
+  evalResult.value = null;
+}
+
+/** 提交答题评估 */
+async function submitQuizEval() {
+  if (submittingQuiz.value) return;
+  submittingQuiz.value = true;
+
+  const results: QuizResult[] = quizQuestions.value.map((q: any, i: number) => ({
+    question: q.question || "",
+    student_answer: quizAnswers.value[i] || "",
+    correct_answer: q.answer || "",
+    is_correct: (quizAnswers.value[i] || "").trim() === (q.answer || "").trim(),
+  }));
+
+  try {
+    const { data } = await evaluateNodeWithQuiz(nodeId, results);
+    if (data.code === 0 && data.data) {
+      evalResult.value = data.data;
+      quizSubmitted.value = true;
+
+      if (data.data.passed) {
+        message.success(`评估通过！得分 ${data.data.score} 分`);
+      } else {
+        message.warning(`需要补强，得分 ${data.data.score} 分`);
+      }
+    } else {
+      message.error(data.message || "评估失败");
+    }
+  } catch {
+    message.error("评估请求失败");
+  } finally {
+    submittingQuiz.value = false;
+  }
+}
+
+/** 使用快捷评价（降级方案） */
+function useQuickEval() {
+  showQuiz.value = false;
+  showEval.value = true;
+}
 </script>
 
 <template>
@@ -356,9 +435,9 @@ async function handleCompleteBranch() {
       </div>
 
       <!-- 评价区（主干节点） -->
-      <a-card v-if="node && !isBranch" class="eval-card">
+      <a-card v-if="node && !isBranch && !showQuiz && !quizSubmitted" class="eval-card">
         <template v-if="!showEval">
-          <a-button type="primary" size="large" block @click="showEval = true">
+          <a-button type="primary" size="large" block @click="startQuizEval">
             我已完成学习
           </a-button>
         </template>
@@ -386,6 +465,102 @@ async function handleCompleteBranch() {
         </template>
       </a-card>
 
+      <!-- 答题区 -->
+      <a-card v-if="node && !isBranch && showQuiz && !quizSubmitted" class="eval-card" title="学习评估 - 请作答">
+        <div class="quiz-eval-area">
+          <div v-for="(q, qi) in quizQuestions" :key="qi" class="quiz-question-item">
+            <p class="quiz-q-title">{{ qi + 1 }}. {{ q.question }}</p>
+            <div v-if="q.options && q.options.length > 0" class="quiz-options">
+              <a-radio-group v-model:value="quizAnswers[qi]" style="display:flex;flex-direction:column;gap:8px;">
+                <a-radio v-for="(opt, oi) in q.options" :key="oi" :value="opt">
+                  {{ opt }}
+                </a-radio>
+              </a-radio-group>
+            </div>
+            <a-input
+              v-else
+              v-model:value="quizAnswers[qi]"
+              placeholder="请输入你的答案"
+              style="max-width: 400px;"
+            />
+          </div>
+          <a-space style="margin-top: 16px;">
+            <a-button
+              type="primary"
+              size="large"
+              :loading="submittingQuiz"
+              @click="submitQuizEval"
+            >
+              提交答案
+            </a-button>
+            <a-button size="large" @click="useQuickEval">
+              跳过答题，直接评价
+            </a-button>
+          </a-space>
+        </div>
+      </a-card>
+
+      <!-- 评估结果区 -->
+      <a-card v-if="quizSubmitted && evalResult" class="eval-card">
+        <div class="eval-result-area">
+          <a-result
+            :status="evalResult.passed ? 'success' : 'warning'"
+            :title="evalResult.passed ? `评估通过 — 得分 ${evalResult.score} 分` : `需要补强 — 得分 ${evalResult.score} 分`"
+            :sub-title="evalResult.understanding_summary"
+          />
+
+          <!-- 维度分数 -->
+          <div class="dimension-scores" v-if="evalResult.dimension_scores">
+            <h4>各维度评分</h4>
+            <div class="dim-row" v-for="(val, key) in evalResult.dimension_scores" :key="key">
+              <span class="dim-label">{{ { concept_understanding: '概念理解', detail_recall: '细节记忆', application: '应用能力', overall_mastery: '整体掌握', concept_completeness: '体系完整性', practical_ability: '实践能力' }[key] || key }}</span>
+              <a-progress :percent="val" :size="'small'" :stroke-color="val >= 70 ? '#52c41a' : val >= 50 ? '#faad14' : '#ff4d4f'" style="flex:1;margin:0 12px;" />
+              <span class="dim-val">{{ val }}分</span>
+            </div>
+          </div>
+
+          <!-- 薄弱点 -->
+          <div v-if="evalResult.weak_points && evalResult.weak_points.length > 0" style="margin-top: 16px;">
+            <h4>薄弱环节</h4>
+            <a-tag v-for="(wp, wpi) in evalResult.weak_points" :key="wpi" color="orange" style="margin: 4px;">
+              {{ wp }}
+            </a-tag>
+          </div>
+
+          <!-- 建议 -->
+          <div v-if="evalResult.recommendation" style="margin-top: 12px;">
+            <h4>学习建议</h4>
+            <p style="color: #666; font-size: 14px;">{{ evalResult.recommendation }}</p>
+          </div>
+
+          <!-- 补强内容 -->
+          <div v-if="evalResult.reinforcement_content" class="reinforcement-content" style="margin-top: 16px;">
+            <h4>补强学习材料</h4>
+            <div v-html="renderMarkdown(evalResult.reinforcement_content)" style="padding:12px;background:#fafafa;border-radius:8px;"></div>
+          </div>
+
+          <!-- 操作按钮 -->
+          <div style="margin-top: 24px; text-align: center;">
+            <a-button
+              v-if="evalResult.passed"
+              type="primary"
+              size="large"
+              @click="goBack"
+            >
+              返回学习路径，继续下一节点
+            </a-button>
+            <a-button
+                type="primary"
+                size="large"
+                :loading="completingBranch"
+                @click="goBack"
+              >
+                已完成巩固，返回重新评价
+              </a-button>
+          </div>
+        </div>
+      </a-card>
+
       <!-- 分支节点：巩固按钮 -->
       <a-card v-if="node && isBranch" class="eval-card">
         <div class="branch-area">
@@ -409,6 +584,13 @@ async function handleCompleteBranch() {
       </a-card>
 
     </a-spin>
+
+    <!-- AI 学习助手 -->
+    <TutorChatWidget
+      :node-id="nodeId"
+      :node-name="node?.knowledge_node_name || ''"
+      :course-id="courseId"
+    />
   </div>
 </template>
 
@@ -587,5 +769,73 @@ async function handleCompleteBranch() {
 
 .branch-area {
   padding: 0;
+}
+
+.quiz-eval-area {
+  padding: 8px 0;
+}
+
+.quiz-question-item {
+  margin-bottom: 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.quiz-q-title {
+  font-size: 14px;
+  font-weight: 500;
+  margin-bottom: 8px;
+}
+
+.quiz-options {
+  padding-left: 8px;
+}
+
+.eval-result-area {
+  padding: 0;
+}
+
+.dimension-scores {
+  margin-top: 16px;
+}
+
+.dimension-scores h4 {
+  font-size: 14px;
+  margin-bottom: 12px;
+}
+
+.dim-row {
+  display: flex;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.dim-label {
+  width: 90px;
+  font-size: 13px;
+  color: #555;
+  flex-shrink: 0;
+}
+
+.dim-val {
+  width: 40px;
+  font-size: 13px;
+  color: #333;
+  font-weight: 500;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.reinforcement-content :deep(h1),
+.reinforcement-content :deep(h2),
+.reinforcement-content :deep(h3) {
+  font-size: 15px;
+  margin: 8px 0 4px;
+}
+
+.reinforcement-content :deep(p) {
+  margin: 4px 0;
+  font-size: 14px;
+  line-height: 1.7;
 }
 </style>

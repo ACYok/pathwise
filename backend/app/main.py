@@ -11,6 +11,9 @@ from app.api.knowledge_graph import router as knowledge_graph_router
 from app.api.path_planner import router as path_planner_router
 from app.api.profile import router as profile_router
 from app.api.resource import router as resource_router
+from app.api.tutor import router as tutor_router
+from app.api.assessment import router as assessment_router
+from app.api.feedback import router as feedback_router
 from app.core.config import settings
 from app.core.database import Base, engine
 from app.core.exceptions import app_exception_handler, http_exception_handler
@@ -34,6 +37,12 @@ from app.models.learning_path import (  # noqa: F401
 from app.models.resource import (  # noqa: F401
     ResourceTask,
     ResourceItem,
+)
+from app.models.assessment import (  # noqa: F401
+    ConversationLog,
+    CourseLearningAssessment,
+    FeedbackEvent,
+    PathNodeResourceMap,
 )
 
 
@@ -79,6 +88,9 @@ app.include_router(knowledge_graph_router)
 app.include_router(path_planner_router)
 app.include_router(profile_router)
 app.include_router(resource_router)
+app.include_router(tutor_router)
+app.include_router(assessment_router)
+app.include_router(feedback_router)
 
 
 @app.get("/api/health")
