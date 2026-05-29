@@ -30,6 +30,9 @@ import {
   type ResourceItem,
 } from "@/api/resource";
 import type { PathNode } from "@/api/path";
+import { renderMarkdown } from "@/utils/markdown";
+import MindMapViewer from "@/components/resource/MindMapViewer.vue";
+import QuizViewer from "@/components/resource/QuizViewer.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -214,8 +217,7 @@ function renderedContent(res: ResourceItem): string {
       return `<pre>${res.content}</pre>`;
     }
   }
-  // doc/reading: show as pre-formatted text
-  return `<pre style="white-space:pre-wrap;font-size:14px;line-height:1.8;">${res.content}</pre>`;
+  return renderMarkdown(res.content);
 }
 
 function goBack() {
@@ -292,7 +294,9 @@ async function handleCompleteBranch() {
           <a-tabs v-model:activeKey="activeResourceTab" size="small">
             <a-tab-pane v-for="res in resourceTypes" :key="res.key" :tab="res.label">
               <div v-if="getResourceByType(res.key)" class="resource-body">
-                <div class="resource-content" v-html="renderedContent(getResourceByType(res.key)!)"></div>
+                <MindMapViewer v-if="res.key === 'mindmap'" :content="getResourceByType(res.key)!.content || ''" />
+                <QuizViewer v-else-if="res.key === 'quiz'" :content="getResourceByType(res.key)!.content || ''" />
+                <div v-else class="resource-content" v-html="renderedContent(getResourceByType(res.key)!)"></div>
               </div>
               <div v-else class="resource-empty">
                 <a-spin v-if="resourcesLoading" tip="资源生成中..." />
@@ -482,6 +486,29 @@ async function handleCompleteBranch() {
   font-size: 14px;
   line-height: 1.8;
 }
+
+.resource-content :deep(h1) { font-size: 20px; margin: 16px 0 8px; border-bottom: 1px solid #eee; padding-bottom: 4px; }
+.resource-content :deep(h2) { font-size: 17px; margin: 14px 0 6px; }
+.resource-content :deep(h3) { font-size: 15px; margin: 12px 0 4px; }
+.resource-content :deep(p) { margin: 6px 0; }
+.resource-content :deep(ul), .resource-content :deep(ol) { padding-left: 20px; margin: 6px 0; }
+.resource-content :deep(li) { margin: 2px 0; }
+.resource-content :deep(code) {
+  background: #f5f5f5; padding: 2px 6px; border-radius: 4px;
+  font-family: 'Consolas', 'Monaco', monospace; font-size: 13px;
+}
+.resource-content :deep(pre) {
+  background: #1e1e1e; color: #d4d4d4; padding: 12px 16px; border-radius: 8px;
+  overflow-x: auto; font-size: 13px; line-height: 1.6; margin: 8px 0;
+}
+.resource-content :deep(blockquote) {
+  border-left: 4px solid #1890ff; padding-left: 12px; margin: 8px 0;
+  color: #666; background: #f0f7ff; padding: 8px 12px; border-radius: 0 6px 6px 0;
+}
+.resource-content :deep(table) { border-collapse: collapse; width: 100%; margin: 8px 0; }
+.resource-content :deep(th), .resource-content :deep(td) { border: 1px solid #ddd; padding: 6px 10px; text-align: left; }
+.resource-content :deep(th) { background: #fafafa; font-weight: 600; }
+.resource-content :deep(strong) { font-weight: 600; color: #333; }
 
 /* AI 互动课堂 */
 .classroom-section {
