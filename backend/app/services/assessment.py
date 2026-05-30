@@ -112,26 +112,16 @@ def evaluate_node_with_llm(
         }
 
     else:
-        # 不通过 → 生成补强内容
-        reinf_agent = ReinforcementAgent()
-        reinf_input = AgentInput(
-            task_data={
-                "node_name": node_name,
-                "weak_points": eval_data.get("weak_points", []),
-                "recommendation": eval_data.get("recommendation", ""),
-                "chunk_context": chunk_context,
-            },
-        )
-        reinf_result = asyncio.run(reinf_agent.run(reinf_input))
-        reinforcement_content = ""
-        if reinf_result.status.value != "error" and reinf_result.data:
-            reinforcement_content = reinf_result.data.get("content", "")
-
-        # 创建补强分支（带内容）
+        # 不通过 → 创建补强分支，只存评估数据，补强内容在进入副本时生成
         reason_json = json.dumps({
             "weak_points": eval_data.get("weak_points", []),
             "recommendation": eval_data.get("recommendation", ""),
-            "reinforcement_content": reinforcement_content,
+            "rounds": [{
+                "round": 1,
+                "score": eval_data.get("score"),
+                "weak_points": eval_data.get("weak_points", []),
+                "recommendation": eval_data.get("recommendation", ""),
+            }],
         }, ensure_ascii=False)
 
         branch = LearningPathBranch(
@@ -141,30 +131,6 @@ def evaluate_node_with_llm(
         )
         db.add(branch)
         node.status = "branching"
-        db.flush()
-
-        # 将补强内容存为 resource_item
-        if reinforcement_content:
-            resource = ResourceItem(
-                knowledge_node_id=node.knowledge_node_id,
-                course_id=path.course_id,
-                resource_type="doc",
-                difficulty="medium",
-                title=f"{node_name} 补强学习材料",
-                content=reinforcement_content,
-                source_model="deepseek-chat",
-                status="completed",
-            )
-            db.add(resource)
-            db.flush()
-
-            mapping = PathNodeResourceMap(
-                path_node_id=node.id,
-                resource_item_id=resource.id,
-                resource_type="doc",
-            )
-            db.add(mapping)
-
         db.commit()
 
         _save_feedback(
@@ -184,9 +150,259 @@ def evaluate_node_with_llm(
             "understanding_summary": eval_data.get("understanding_summary", ""),
             "weak_points": eval_data.get("weak_points", []),
             "recommendation": eval_data.get("recommendation", ""),
-            "reinforcement_content": reinforcement_content,
+            "reinforcement_content": None,
             "branch_id": branch.id,
         }
+
+
+def evaluate_branch_with_llm(
+    db: Session,
+    user_id: int,
+    branch_id: int,
+    quiz_results: list[dict],
+    study_duration_seconds: int = 0,
+) -> dict:
+    """使用 LLM 对补强分支（副本学习节点）进行多维评估。
+
+    通过 → 原始节点 passed，解锁下一个节点。
+    不通过 → 复用当前分支，根据薄弱点重新生成个性化补强内容。
+    """
+    from app.services.path_planner import _pass_node
+
+    branch = db.get(LearningPathBranch, branch_id)
+    if not branch:
+        return {"error": "分支不存在", "status": "not_found"}
+
+    node = db.get(LearningPathNode, branch.node_id)
+    if not node:
+        return {"error": "关联节点不存在", "status": "not_found"}
+
+    from app.models.learning_path import LearningPath
+
+    path = db.get(LearningPath, node.path_id)
+    if not path or path.user_id != user_id:
+        return {"error": "无权操作此分支", "status": "forbidden"}
+
+    if node.status != "branching":
+        return {"error": f"节点状态为 {node.status}，不在补强中", "status": "invalid_status"}
+
+    # 查画像
+    profile = db.execute(
+        select(StudentProfile).where(StudentProfile.user_id == user_id)
+    ).scalar_one_or_none()
+
+    profile_context = _build_profile_context(profile)
+
+    # 从 Neo4j 获取节点详情
+    node_name = _get_node_name(node.knowledge_node_id)
+
+    # RAG 召回教材内容
+    chunks = search_knowledge(db, node_name, top_k=3)
+    chunk_context = "\n\n".join(ch.get("content", "")[:1000] for ch in chunks)
+
+    # 调用评估 Agent
+    agent = NodeEvaluationAgent()
+    agent_input = AgentInput(
+        task_data={
+            "node_name": node_name,
+            "node_description": "",
+            "quiz_results": quiz_results,
+            "chunk_context": chunk_context,
+            "profile_context": profile_context,
+        },
+    )
+    result = asyncio.run(agent.run(agent_input))
+
+    if result.status.value == "error":
+        return {"error": result.error or "评估失败", "status": "agent_error"}
+
+    eval_data = result.data if result.data else {}
+
+    if eval_data.get("passed"):
+        # 通过 → 标记分支完成，原始节点 passed，解锁下一个
+        branch.status = "completed"
+        db.flush()
+
+        path_response = _pass_node(db, user_id, node, path)
+
+        _incremental_update_profile(db, user_id, node_name, eval_data)
+
+        _save_feedback(
+            db, user_id, path.course_id, "branch_passed", node.id,
+            source_data={"score": eval_data.get("score"), "node_name": node_name},
+        )
+
+        return {
+            "node_id": node.id,
+            "passed": True,
+            "score": eval_data.get("score", 0),
+            "dimension_scores": eval_data.get("dimension_scores", {}),
+            "understanding_summary": eval_data.get("understanding_summary", ""),
+            "weak_points": eval_data.get("weak_points", []),
+            "recommendation": eval_data.get("recommendation", ""),
+            "reinforcement_content": None,
+            "branch_id": branch.id,
+            "path": path_response,
+        }
+
+    else:
+        # 不通过 → 复用当前分支，追加本轮评估数据，补强内容在下次进入副本时生成
+        existing_reason = {}
+        if branch.reason:
+            try:
+                existing_reason = json.loads(branch.reason)
+            except json.JSONDecodeError:
+                existing_reason = {}
+
+        rounds = existing_reason.get("rounds", [])
+        rounds.append({
+            "round": len(rounds) + 1,
+            "score": eval_data.get("score"),
+            "weak_points": eval_data.get("weak_points", []),
+            "recommendation": eval_data.get("recommendation", ""),
+        })
+
+        branch.reason = json.dumps({
+            "weak_points": eval_data.get("weak_points", []),
+            "recommendation": eval_data.get("recommendation", ""),
+            "rounds": rounds,
+        }, ensure_ascii=False)
+        db.commit()
+
+        _save_feedback(
+            db, user_id, path.course_id, "branch_reinforced", node.id,
+            source_data={
+                "score": eval_data.get("score"),
+                "weak_points": eval_data.get("weak_points", []),
+                "node_name": node_name,
+                "round": len(rounds),
+            },
+        )
+
+        return {
+            "node_id": node.id,
+            "passed": False,
+            "score": eval_data.get("score", 0),
+            "dimension_scores": eval_data.get("dimension_scores", {}),
+            "understanding_summary": eval_data.get("understanding_summary", ""),
+            "weak_points": eval_data.get("weak_points", []),
+            "recommendation": eval_data.get("recommendation", ""),
+            "reinforcement_content": None,
+            "branch_id": branch.id,
+        }
+
+
+def generate_branch_content(db: Session, branch_id: int) -> dict:
+    """为补强分支生成个性化学习内容。
+
+    在学生进入副本学习节点时调用，根据分支中存储的评估数据
+    （薄弱点、建议）生成针对性的补强材料。
+    如果已有最新轮次的内容，直接返回已有资源。
+    """
+    branch = db.get(LearningPathBranch, branch_id)
+    if not branch:
+        return {"error": "分支不存在", "status": "not_found"}
+
+    node = db.get(LearningPathNode, branch.node_id)
+    if not node:
+        return {"error": "关联节点不存在", "status": "not_found"}
+
+    from app.models.learning_path import LearningPath
+
+    path = db.get(LearningPath, node.path_id)
+    if not path:
+        return {"error": "关联路径不存在", "status": "not_found"}
+
+    # 解析评估数据
+    reason = {}
+    if branch.reason:
+        try:
+            reason = json.loads(branch.reason)
+        except json.JSONDecodeError:
+            reason = {}
+
+    rounds = reason.get("rounds", [])
+    if not rounds:
+        return {"error": "分支中没有评估数据", "status": "no_eval_data"}
+
+    latest_round = rounds[-1]
+    weak_points = latest_round.get("weak_points", reason.get("weak_points", []))
+    recommendation = latest_round.get("recommendation", reason.get("recommendation", ""))
+    round_num = latest_round.get("round", len(rounds))
+
+    # 检查是否已有该轮次的生成内容（避免重复生成）
+    existing = db.execute(
+        select(ResourceItem).join(
+            PathNodeResourceMap, PathNodeResourceMap.resource_item_id == ResourceItem.id
+        ).where(
+            PathNodeResourceMap.path_node_id == node.id,
+            ResourceItem.title.like(f"%第{round_num}轮%"),
+        )
+    ).scalar_one_or_none()
+
+    if existing:
+        return {
+            "branch_id": branch_id,
+            "node_name": _get_node_name(node.knowledge_node_id),
+            "round": round_num,
+            "content": existing.content,
+            "resource_id": existing.id,
+            "cached": True,
+        }
+
+    # RAG 召回教材内容
+    node_name = _get_node_name(node.knowledge_node_id)
+    chunks = search_knowledge(db, node_name, top_k=3)
+    chunk_context = "\n\n".join(ch.get("content", "")[:1000] for ch in chunks)
+
+    # 调用 ReinforcementAgent 生成个性化补强内容
+    reinf_agent = ReinforcementAgent()
+    reinf_input = AgentInput(
+        task_data={
+            "node_name": node_name,
+            "weak_points": weak_points,
+            "recommendation": recommendation or "请针对性进行巩固学习",
+            "chunk_context": chunk_context,
+        },
+    )
+    reinf_result = asyncio.run(reinf_agent.run(reinf_input))
+    content = ""
+    if reinf_result.status.value != "error" and reinf_result.data:
+        content = reinf_result.data.get("content", "")
+
+    if not content:
+        return {"error": "内容生成失败", "status": "generation_error"}
+
+    # 存储为 ResourceItem
+    resource = ResourceItem(
+        knowledge_node_id=node.knowledge_node_id,
+        course_id=path.course_id,
+        resource_type="doc",
+        difficulty="medium",
+        title=f"{node_name} 补强学习材料 (第{round_num}轮)",
+        content=content,
+        source_model="deepseek-chat",
+        status="completed",
+    )
+    db.add(resource)
+    db.flush()
+
+    mapping = PathNodeResourceMap(
+        path_node_id=node.id,
+        resource_item_id=resource.id,
+        resource_type="doc",
+    )
+    db.add(mapping)
+    db.commit()
+
+    return {
+        "branch_id": branch_id,
+        "node_name": node_name,
+        "round": round_num,
+        "content": content,
+        "resource_id": resource.id,
+        "cached": False,
+    }
 
 
 def assess_course(db: Session, user_id: int, course_id: int) -> dict:

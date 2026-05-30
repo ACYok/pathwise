@@ -215,8 +215,12 @@ def evaluate_node(db: Session, user_id: int, node_id: int, result: str) -> dict:
         return _reinforce_node(db, node, path)
 
 
-def complete_branch(db: Session, user_id: int, branch_id: int) -> dict:
-    """完成补强分支，将节点重置为 active 以便重新评价。"""
+def evaluate_branch(db: Session, user_id: int, branch_id: int, result: str) -> dict:
+    """评价补强分支。
+
+    result = "passed": 分支通过，原始节点标记为 passed，解锁下一个。
+    result = "need_reinforce": 分支不通过，节点保持 branching，分支保持 pending，不创建新分支。
+    """
     branch = db.get(LearningPathBranch, branch_id)
     if not branch:
         return {"error": "分支不存在", "status": "not_found"}
@@ -232,11 +236,17 @@ def complete_branch(db: Session, user_id: int, branch_id: int) -> dict:
     if node.status != "branching":
         return {"error": f"节点状态为 {node.status}，不在补强中", "status": "invalid_status"}
 
-    branch.status = "completed"
-    node.status = "active"
-    db.commit()
+    if result not in ("passed", "need_reinforce"):
+        return {"error": f"无效的评价结果: {result}", "status": "invalid_result"}
 
-    return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
+    if result == "passed":
+        branch.status = "completed"
+        db.flush()
+        return _pass_node(db, user_id, node, path)
+    else:
+        # 不创建新分支，节点保持 branching，分支保持 pending
+        # 前端重新进入副本节点继续学习
+        return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
 
 
 def _pass_node(db: Session, user_id: int, node: LearningPathNode, path) -> dict:

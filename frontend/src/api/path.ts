@@ -35,6 +35,15 @@ export interface CourseProgress {
   completed_at: string | null;
 }
 
+export interface BranchContent {
+  branch_id: number;
+  node_name: string;
+  round: number;
+  content: string;
+  resource_id: number;
+  cached: boolean;
+}
+
 export function planPath(courseId: number = 1) {
   return client.post<ApiResponse<LearningPath>>("/api/path/plan", {
     course_id: courseId,
@@ -61,8 +70,14 @@ export function evaluateNode(nodeId: number, result: string) {
   });
 }
 
-export function completeBranch(branchId: number) {
-  return client.post<ApiResponse<LearningPath>>(`/api/path/branch/${branchId}/complete`);
+export function evaluateBranch(branchId: number, result: string) {
+  return client.post<ApiResponse<LearningPath>>(`/api/path/branch/${branchId}/evaluate`, {
+    result,
+  });
+}
+
+export function generateBranchContent(branchId: number) {
+  return client.post<ApiResponse<BranchContent>>(`/api/path/branch/${branchId}/generate-content`);
 }
 
 export function getCourseProgress(courseId: number = 1) {

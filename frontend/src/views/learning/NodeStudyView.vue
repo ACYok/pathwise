@@ -13,13 +13,10 @@ import {
   ExperimentOutlined,
 } from "@ant-design/icons-vue";
 import { message } from "ant-design-vue";
-import {
-  getCurrentPath,
-  evaluateNode,
-  completeBranch,
-} from "@/api/path";
+import { getCurrentPath, generateBranchContent } from "@/api/path";
 import {
   evaluateNodeWithQuiz,
+  evaluateBranchWithQuiz,
   type QuizResult,
   type NodeEvaluationResult,
 } from "@/api/assessment";
@@ -50,9 +47,11 @@ const isBranch = route.query.branch === "1";
 const node = ref<PathNode | null>(null);
 const branchId = ref<number | null>(null);
 const loading = ref(false);
-const showEval = ref(false);
-const evaluating = ref(false);
-const completingBranch = ref(false);
+const assessmentUnavailable = ref(false);
+
+// 副本节点补强内容
+const branchContentLoading = ref(false);
+const branchContentText = ref("");
 
 // 答题评估模式
 const showQuiz = ref(false);
@@ -152,6 +151,10 @@ onMounted(async () => {
         startClassroomGeneration(found.knowledge_node_name);
         // 自动触发资源生成 + 加载已有资源
         fetchResources(found.knowledge_node_id);
+        // 副本模式：生成个性化补强内容
+        if (isBranch && found.branch_id) {
+          fetchBranchContent(found.branch_id);
+        }
       }
     }
   } catch { /* ignore */ } finally { loading.value = false; }
@@ -238,37 +241,6 @@ function goBack() {
   router.push(`/learning/${courseId}`);
 }
 
-async function handleEvaluate(result: string) {
-  evaluating.value = true;
-  try {
-    const { data } = await evaluateNode(nodeId, result);
-    if (data.code === 0) {
-      if (result === "passed") {
-        message.success("评价通过！节点已完成");
-      } else {
-        message.info("已创建补强分支，返回路径页查看");
-      }
-      goBack();
-    } else {
-      message.error(data.message || "操作失败");
-    }
-  } catch { message.error("请求失败"); } finally { evaluating.value = false; }
-}
-
-async function handleCompleteBranch() {
-  if (!branchId.value) return;
-  completingBranch.value = true;
-  try {
-    const { data } = await completeBranch(branchId.value);
-    if (data.code === 0) {
-      message.success("巩固完成，返回路径页重新评价");
-      goBack();
-    } else {
-      message.error(data.message || "操作失败");
-    }
-  } catch { message.error("请求失败"); } finally { completingBranch.value = false; }
-}
-
 /** 从 quiz 资源中提取题目 */
 function extractQuizQuestions(): any[] {
   const quizRes = getResourceByType("quiz");
@@ -285,10 +257,11 @@ function extractQuizQuestions(): any[] {
 function startQuizEval() {
   quizQuestions.value = extractQuizQuestions();
   if (quizQuestions.value.length === 0) {
-    // 没有题目，降级为快捷评价
-    showEval.value = true;
+    assessmentUnavailable.value = true;
+    message.warning("评估题尚未生成完成，请稍后再提交学习评估");
     return;
   }
+  assessmentUnavailable.value = false;
   showQuiz.value = true;
   quizAnswers.value = {};
   quizSubmitted.value = false;
@@ -308,7 +281,11 @@ async function submitQuizEval() {
   }));
 
   try {
-    const { data } = await evaluateNodeWithQuiz(nodeId, results);
+    const apiCall = isBranch && branchId.value
+      ? evaluateBranchWithQuiz(branchId.value, results)
+      : evaluateNodeWithQuiz(nodeId, results);
+
+    const { data } = await apiCall;
     if (data.code === 0 && data.data) {
       evalResult.value = data.data;
       quizSubmitted.value = true;
@@ -328,10 +305,45 @@ async function submitQuizEval() {
   }
 }
 
-/** 使用快捷评价（降级方案） */
-function useQuickEval() {
+/** 获取副本节点的个性化补强内容 */
+async function fetchBranchContent(bId: number) {
+  branchContentLoading.value = true;
+  try {
+    const { data } = await generateBranchContent(bId);
+    if (data.code === 0 && data.data) {
+      branchContentText.value = data.data.content;
+      // 刷新资源列表以包含新生成的补强材料
+      if (node.value) {
+        await refreshResources(node.value.knowledge_node_id);
+      }
+    }
+  } catch { /* ignore */ } finally {
+    branchContentLoading.value = false;
+  }
+}
+
+/** 重新加载资源（不触发新的生成） */
+async function refreshResources(knowledgeNodeId: string) {
+  try {
+    const { data } = await getNodeResources(knowledgeNodeId);
+    if (data.code === 0 && data.data && data.data.resources.length > 0) {
+      resources.value = data.data.resources;
+    }
+  } catch { /* ignore */ }
+}
+
+/** 分支评估不通过时，继续学习（重置评估状态，留在副本节点） */
+function continueStudy() {
   showQuiz.value = false;
-  showEval.value = true;
+  quizSubmitted.value = false;
+  evalResult.value = null;
+  assessmentUnavailable.value = false;
+  quizAnswers.value = {};
+  quizQuestions.value = [];
+  // 重新获取最新的个性化补强内容
+  if (branchId.value) {
+    fetchBranchContent(branchId.value);
+  }
 }
 </script>
 
@@ -364,6 +376,16 @@ function useQuickEval() {
           <ClockCircleOutlined />
           <span>建议学习时长：{{ node.suggested_duration_minutes }} 分钟</span>
         </div>
+      </a-card>
+
+      <!-- 副本节点：个性化补强内容 -->
+      <a-card v-if="node && isBranch && (branchContentText || branchContentLoading)" class="branch-content-card" size="small">
+        <div class="branch-content-header">
+          <span style="font-weight:600;color:#d46b08;">个性化巩固材料</span>
+          <a-tag v-if="branchContentText" color="orange">已生成</a-tag>
+          <a-spin v-else size="small" />
+        </div>
+        <div v-if="branchContentText" class="branch-content-body" v-html="renderMarkdown(branchContentText)"></div>
       </a-card>
 
       <!-- 学习资源 -->
@@ -434,39 +456,23 @@ function useQuickEval() {
         </div>
       </div>
 
-      <!-- 评价区（主干节点） -->
-      <a-card v-if="node && !isBranch && !showQuiz && !quizSubmitted" class="eval-card">
-        <template v-if="!showEval">
-          <a-button type="primary" size="large" block @click="startQuizEval">
-            我已完成学习
-          </a-button>
-        </template>
-        <template v-else>
-          <div class="eval-area">
-            <div class="eval-question">请评价你对本知识点的掌握程度：</div>
-            <a-space size="large">
-              <a-button
-                type="primary"
-                size="large"
-                :loading="evaluating"
-                @click="handleEvaluate('passed')"
-              >
-                已掌握，进入下一节点
-              </a-button>
-              <a-button
-                size="large"
-                :loading="evaluating"
-                @click="handleEvaluate('need_reinforce')"
-              >
-                不牢固，需要巩固
-              </a-button>
-            </a-space>
-          </div>
-        </template>
+      <!-- 评价区（主干节点 + 副本节点） -->
+      <a-card v-if="node && !showQuiz && !quizSubmitted" class="eval-card">
+        <a-alert
+          v-if="assessmentUnavailable"
+          type="warning"
+          show-icon
+          message="评估题尚未就绪"
+          description="系统需要基于题目和学习表现进行评估，请等待练习题资源生成完成后再提交。"
+          style="margin-bottom: 16px; text-align: left;"
+        />
+        <a-button type="primary" size="large" block :disabled="resourcesLoading" @click="startQuizEval">
+          {{ resourcesLoading ? "评估资源生成中..." : "提交学习评估" }}
+        </a-button>
       </a-card>
 
-      <!-- 答题区 -->
-      <a-card v-if="node && !isBranch && showQuiz && !quizSubmitted" class="eval-card" title="学习评估 - 请作答">
+      <!-- 答题区（主干节点 + 副本节点） -->
+      <a-card v-if="node && showQuiz && !quizSubmitted" class="eval-card" title="学习评估 - 请作答">
         <div class="quiz-eval-area">
           <div v-for="(q, qi) in quizQuestions" :key="qi" class="quiz-question-item">
             <p class="quiz-q-title">{{ qi + 1 }}. {{ q.question }}</p>
@@ -492,9 +498,6 @@ function useQuickEval() {
               @click="submitQuizEval"
             >
               提交答案
-            </a-button>
-            <a-button size="large" @click="useQuickEval">
-              跳过答题，直接评价
             </a-button>
           </a-space>
         </div>
@@ -550,36 +553,22 @@ function useQuickEval() {
               返回学习路径，继续下一节点
             </a-button>
             <a-button
-                type="primary"
-                size="large"
-                :loading="completingBranch"
-                @click="goBack"
-              >
-                已完成巩固，返回重新评价
-              </a-button>
+              v-else-if="isBranch"
+              type="primary"
+              size="large"
+              @click="continueStudy"
+            >
+              继续学习巩固内容
+            </a-button>
+            <a-button
+              v-else
+              type="primary"
+              size="large"
+              @click="goBack"
+            >
+              返回路径页，查看补强分支
+            </a-button>
           </div>
-        </div>
-      </a-card>
-
-      <!-- 分支节点：巩固按钮 -->
-      <a-card v-if="node && isBranch" class="eval-card">
-        <div class="branch-area">
-          <a-alert
-            type="warning"
-            message="巩固练习"
-            description="本节点为补强分支，请认真学习巩固内容后点击下方按钮完成。"
-            show-icon
-            style="margin-bottom: 16px;"
-          />
-          <a-button
-            type="primary"
-            size="large"
-            block
-            :loading="completingBranch"
-            @click="handleCompleteBranch"
-          >
-            已完成巩固，返回路径页重新评价
-          </a-button>
         </div>
       </a-card>
 
@@ -641,6 +630,50 @@ function useQuickEval() {
   font-size: 16px;
   font-weight: 600;
   margin-bottom: 12px;
+}
+
+.branch-content-card {
+  margin-bottom: 16px;
+  border-radius: 10px;
+  border-left: 4px solid #fa8c16;
+  background: #fffbe6;
+}
+
+.branch-content-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 15px;
+}
+
+.branch-content-body {
+  font-size: 14px;
+  line-height: 1.8;
+  max-height: 400px;
+  overflow-y: auto;
+  padding: 12px;
+  background: #fff;
+  border-radius: 8px;
+}
+
+.branch-content-body :deep(h1) { font-size: 18px; margin: 12px 0 6px; }
+.branch-content-body :deep(h2) { font-size: 16px; margin: 10px 0 4px; }
+.branch-content-body :deep(h3) { font-size: 14px; margin: 8px 0 4px; }
+.branch-content-body :deep(p) { margin: 4px 0; }
+.branch-content-body :deep(ul), .branch-content-body :deep(ol) { padding-left: 20px; margin: 4px 0; }
+.branch-content-body :deep(li) { margin: 2px 0; }
+.branch-content-body :deep(code) {
+  background: #f5f5f5; padding: 2px 6px; border-radius: 4px;
+  font-family: 'Consolas', 'Monaco', monospace; font-size: 13px;
+}
+.branch-content-body :deep(pre) {
+  background: #1e1e1e; color: #d4d4d4; padding: 10px 14px; border-radius: 8px;
+  overflow-x: auto; font-size: 13px; line-height: 1.5; margin: 6px 0;
+}
+.branch-content-body :deep(blockquote) {
+  border-left: 4px solid #fa8c16; padding-left: 12px; margin: 6px 0;
+  color: #666; background: #fff7e6; padding: 6px 10px; border-radius: 0 6px 6px 0;
 }
 
 .resource-section {

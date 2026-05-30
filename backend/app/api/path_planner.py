@@ -8,9 +8,10 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.schemas.auth import ApiResponse
-from app.schemas.path_planner import PlanPathRequest, EvaluateNodeRequest, PathNodeData
+from app.schemas.path_planner import PlanPathRequest, EvaluateNodeRequest, EvaluateBranchRequest, PathNodeData
 from app.services import auth as auth_service
 from app.services import path_planner as path_service
+from app.services import assessment as assessment_service
 
 router = APIRouter(prefix="/api/path", tags=["学习路径"])
 security = HTTPBearer()
@@ -104,16 +105,36 @@ def evaluate_node(
     return ApiResponse(data=result)
 
 
-@router.post("/branch/{branch_id}/complete", response_model=ApiResponse)
-def complete_branch(
+@router.post("/branch/{branch_id}/evaluate", response_model=ApiResponse)
+def evaluate_branch(
+    branch_id: int,
+    req: EvaluateBranchRequest = None,
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """评价补强分支：通过则解锁下一个节点，不通过则复用副本节点继续学习。"""
+    user = auth_service.get_current_user(cred.credentials, db)
+    if req is None:
+        req = EvaluateBranchRequest()
+
+    result = path_service.evaluate_branch(db, user.id, branch_id, req.result)
+
+    if result.get("error"):
+        return ApiResponse(code=-1, message=result["error"], data=result)
+
+    return ApiResponse(data=result)
+
+
+@router.post("/branch/{branch_id}/generate-content", response_model=ApiResponse)
+def generate_branch_content(
     branch_id: int,
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    """完成补强分支，节点回到可评价状态。"""
-    user = auth_service.get_current_user(cred.credentials, db)
+    """为补强分支生成个性化学习内容。学生进入副本学习时调用。"""
+    auth_service.get_current_user(cred.credentials, db)
 
-    result = path_service.complete_branch(db, user.id, branch_id)
+    result = assessment_service.generate_branch_content(db, branch_id)
 
     if result.get("error"):
         return ApiResponse(code=-1, message=result["error"], data=result)

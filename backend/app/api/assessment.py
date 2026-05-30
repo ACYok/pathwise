@@ -5,7 +5,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.schemas.assessment import NodeEvaluationRequest
+from app.schemas.assessment import NodeEvaluationRequest, BranchEvaluationRequest
 from app.services import auth as auth_service
 from app.services import assessment as assessment_service
 
@@ -22,6 +22,22 @@ def evaluate_node(
     user = auth_service.get_current_user(cred.credentials, db)
     result = assessment_service.evaluate_node_with_llm(
         db, user.id, req.node_id, req.quiz_results, req.study_duration_seconds
+    )
+    if "error" in result:
+        return {"code": -1, "message": result.get("error", "评估失败"), "data": None}
+    return {"code": 0, "message": "ok", "data": result}
+
+
+@router.post("/branch")
+def evaluate_branch(
+    req: BranchEvaluationRequest,
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """LLM 多维评估补强分支（副本学习节点）。通过则解锁下一个节点。"""
+    user = auth_service.get_current_user(cred.credentials, db)
+    result = assessment_service.evaluate_branch_with_llm(
+        db, user.id, req.branch_id, req.quiz_results, req.study_duration_seconds
     )
     if "error" in result:
         return {"code": -1, "message": result.get("error", "评估失败"), "data": None}

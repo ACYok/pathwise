@@ -26,6 +26,10 @@ class EvaluateNodeRequest(BaseModel):
     result: str = Field(default="passed", description="评价结果: passed 或 need_reinforce")
 
 
+class EvaluateBranchRequest(BaseModel):
+    result: str = Field(default="passed", description="评价结果: passed 或 need_reinforce")
+
+
 class PathData(BaseModel):
     id: int
     user_id: int

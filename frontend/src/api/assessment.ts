@@ -37,6 +37,13 @@ export function evaluateNodeWithQuiz(nodeId: number, quizResults: QuizResult[]) 
   );
 }
 
+export function evaluateBranchWithQuiz(branchId: number, quizResults: QuizResult[]) {
+  return client.post<{ code: number; message: string; data: NodeEvaluationResult }>(
+    "/api/assessment/branch",
+    { branch_id: branchId, quiz_results: quizResults }
+  );
+}
+
 export function assessCourse(courseId: number = 1) {
   return client.post<{ code: number; message: string; data: CourseAssessmentResult }>(
     "/api/assessment/course",
