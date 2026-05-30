@@ -29,6 +29,7 @@ def evaluate_node_with_llm(
     node_id: int,
     quiz_results: list[dict],
     study_duration_seconds: int = 0,
+    code_practice: dict | None = None,
 ) -> dict:
     """使用 LLM 对学习节点进行多维评估。
 
@@ -76,6 +77,7 @@ def evaluate_node_with_llm(
             "quiz_results": quiz_results,
             "chunk_context": chunk_context,
             "profile_context": profile_context,
+            "code_practice": code_practice,
         },
     )
     result = asyncio.run(agent.run(agent_input))
@@ -84,8 +86,6 @@ def evaluate_node_with_llm(
         return {"error": result.error or "评估失败", "status": "agent_error"}
 
     eval_data = result.data if result.data else {}
-
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
 
     if eval_data.get("passed"):
         # 通过 → 标记节点 + 增量更新画像
@@ -161,6 +161,7 @@ def evaluate_branch_with_llm(
     branch_id: int,
     quiz_results: list[dict],
     study_duration_seconds: int = 0,
+    code_practice: dict | None = None,
 ) -> dict:
     """使用 LLM 对补强分支（副本学习节点）进行多维评估。
 
@@ -209,6 +210,7 @@ def evaluate_branch_with_llm(
             "quiz_results": quiz_results,
             "chunk_context": chunk_context,
             "profile_context": profile_context,
+            "code_practice": code_practice,
         },
     )
     result = asyncio.run(agent.run(agent_input))

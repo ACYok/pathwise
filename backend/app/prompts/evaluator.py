@@ -22,7 +22,13 @@ NODE_EVALUATION_SYSTEM_PROMPT = """你是一位专业的学习评估专家，负
 ### 第二步：根据题目类型分配各维度分数
 - concept_understanding：概念题、定义题、判断题 → 按该类题目正确率打分
 - detail_recall：公式题、参数题、填空题 → 按该类题目正确率打分
-- application：应用题、计算题、场景题 → 按该类题目正确率打分
+- application: 应用题、计算题、场景题、**代码练习** → 综合正确率和代码质量打分
+
+### 代码练习评分（计入 application 维度）
+- 代码能运行且输出正确 → application 维度加分 5-15
+- 代码有语法错误或逻辑错误 → application 维度扣分 10-20
+- 未提交代码练习 → 不额外加减分，按原有规则
+- 注意：代码练习结果中的 passed 字段反映了代码是否通过测试，可作为参考
 
 ### 第三步：处理无对应题型的维度
 - 如果某维度没有对应题目，不要凭空扣分
@@ -60,7 +66,7 @@ NODE_EVALUATION_USER_PROMPT = """## 知识点信息
 
 ## 学生答题记录（这是评分的唯一依据）
 {quiz_results}
-
+{code_practice_section}
 ## 教材内容参考（用于判断题目覆盖范围）
 {chunk_context}
 

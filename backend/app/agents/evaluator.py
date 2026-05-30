@@ -41,16 +41,20 @@ class NodeEvaluationAgent(BaseAgent):
             quiz_results = input.task_data.get("quiz_results", [])
             chunk_context = input.task_data.get("chunk_context", "")
             profile_context = input.task_data.get("profile_context", "")
+            code_practice = input.task_data.get("code_practice")
 
             if not node_name:
                 return AgentOutput(status=AgentStatus.ERROR, error="缺少知识点名称")
 
             quiz_text = self._format_quiz_results(quiz_results)
+            code_text = self._format_code_practice(code_practice) if code_practice else ""
+            code_section = f"\n## 代码练习结果\n{code_text}" if code_text else ""
 
             user_prompt = NODE_EVALUATION_USER_PROMPT.format(
                 node_name=node_name,
                 node_description=node_description or "暂无描述",
                 quiz_results=quiz_text,
+                code_practice_section=code_section,
                 chunk_context=chunk_context[:6000] if chunk_context else "暂无教材内容",
                 profile_context=profile_context or "暂无画像信息",
             )
@@ -98,6 +102,22 @@ class NodeEvaluationAgent(BaseAgent):
                 f"  正确答案: {qr.get('correct_answer', '')}\n"
                 f"  是否正确: {'是' if qr.get('is_correct') else '否'}"
             )
+        return "\n".join(lines)
+
+    def _format_code_practice(self, code_practice: dict) -> str:
+        """格式化代码练习结果。"""
+        if not code_practice:
+            return ""
+        code = code_practice.get("code", "")
+        output = code_practice.get("output", "")
+        passed = code_practice.get("passed", False)
+        lines = [
+            "学生提交了代码练习：",
+            f"```python\n{code[:2000]}\n```",
+            f"运行结果: {'通过' if passed else '未通过或未运行'}",
+        ]
+        if output:
+            lines.append(f"输出:\n```\n{output[:1000]}\n```")
         return "\n".join(lines)
 
 

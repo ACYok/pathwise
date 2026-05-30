@@ -14,6 +14,7 @@ from app.api.resource import router as resource_router
 from app.api.tutor import router as tutor_router
 from app.api.assessment import router as assessment_router
 from app.api.feedback import router as feedback_router
+from app.api.code import router as code_router
 from app.core.config import settings
 from app.core.database import Base, engine
 from app.core.exceptions import app_exception_handler, http_exception_handler
@@ -91,6 +92,7 @@ app.include_router(resource_router)
 app.include_router(tutor_router)
 app.include_router(assessment_router)
 app.include_router(feedback_router)
+app.include_router(code_router)
 
 
 @app.get("/api/health")

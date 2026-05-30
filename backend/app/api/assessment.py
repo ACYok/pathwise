@@ -20,8 +20,9 @@ def evaluate_node(
     db: Session = Depends(get_db),
 ):
     user = auth_service.get_current_user(cred.credentials, db)
+    code_practice = req.code_practice.model_dump() if req.code_practice else None
     result = assessment_service.evaluate_node_with_llm(
-        db, user.id, req.node_id, req.quiz_results, req.study_duration_seconds
+        db, user.id, req.node_id, req.quiz_results, req.study_duration_seconds, code_practice
     )
     if "error" in result:
         return {"code": -1, "message": result.get("error", "评估失败"), "data": None}
@@ -36,8 +37,9 @@ def evaluate_branch(
 ):
     """LLM 多维评估补强分支（副本学习节点）。通过则解锁下一个节点。"""
     user = auth_service.get_current_user(cred.credentials, db)
+    code_practice = req.code_practice.model_dump() if req.code_practice else None
     result = assessment_service.evaluate_branch_with_llm(
-        db, user.id, req.branch_id, req.quiz_results, req.study_duration_seconds
+        db, user.id, req.branch_id, req.quiz_results, req.study_duration_seconds, code_practice
     )
     if "error" in result:
         return {"code": -1, "message": result.get("error", "评估失败"), "data": None}

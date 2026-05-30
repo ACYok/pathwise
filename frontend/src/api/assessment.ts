@@ -7,6 +7,21 @@ export interface QuizResult {
   is_correct: boolean;
 }
 
+export interface CodePracticeResult {
+  code: string;
+  output: string;
+  passed: boolean;
+}
+
+export interface RunCodeResponse {
+  stdout: string;
+  stderr: string;
+  exit_code: number;
+  timed_out: boolean;
+  blocked: boolean;
+  blocked_reason: string;
+}
+
 export interface NodeEvaluationResult {
   node_id: number;
   passed: boolean;
@@ -30,17 +45,24 @@ export interface CourseAssessmentResult {
   assessed_at: string | null;
 }
 
-export function evaluateNodeWithQuiz(nodeId: number, quizResults: QuizResult[]) {
+export function evaluateNodeWithQuiz(nodeId: number, quizResults: QuizResult[], codePractice?: CodePracticeResult | null) {
   return client.post<{ code: number; message: string; data: NodeEvaluationResult }>(
     "/api/assessment/node",
-    { node_id: nodeId, quiz_results: quizResults }
+    { node_id: nodeId, quiz_results: quizResults, code_practice: codePractice || null }
   );
 }
 
-export function evaluateBranchWithQuiz(branchId: number, quizResults: QuizResult[]) {
+export function evaluateBranchWithQuiz(branchId: number, quizResults: QuizResult[], codePractice?: CodePracticeResult | null) {
   return client.post<{ code: number; message: string; data: NodeEvaluationResult }>(
     "/api/assessment/branch",
-    { branch_id: branchId, quiz_results: quizResults }
+    { branch_id: branchId, quiz_results: quizResults, code_practice: codePractice || null }
+  );
+}
+
+export function runCode(code: string) {
+  return client.post<{ code: number; message: string; data: RunCodeResponse }>(
+    "/api/code/run",
+    { code }
   );
 }
 

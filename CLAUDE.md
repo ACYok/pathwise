@@ -58,6 +58,7 @@
 │   │   ├── components/          # 通用组件（跨页面复用）
 │   │   │   ├── common/          # 基础组件（AppLayout）
 │   │   │   ├── resource/        # 资源展示组件（MindMapViewer, QuizViewer）
+│   │   │   ├── assessment/      # 评估组件（CodePracticeCard 代码练习）
 │   │   │   └── tutor/           # 辅导组件（TutorChatWidget 浮动助手）
 │   │   ├── api/                 # API 请求封装
 │   │   │   ├── auth.ts          # 认证 API
@@ -77,14 +78,18 @@
 │   └── package.json
 ├── backend/                     # FastAPI 后端项目
 │   ├── app/
-│   │   ├── api/                 # API 路由（7 个模块）
+│   │   ├── api/                 # API 路由（11 个模块）
 │   │   │   ├── auth.py          # 认证接口
 │   │   │   ├── chat.py          # 画像对话 SSE 流式接口
 │   │   │   ├── knowledge.py     # 知识库接口（上传/检索/列表）
 │   │   │   ├── knowledge_graph.py # 知识图谱接口（构建/查询/删除）
-│   │   │   ├── path_planner.py  # 学习路径接口（规划/评价/分支/进度）
+│   │   │   ├── path_planner.py  # 学习路径接口（规划/评价/分支/进度/补强内容生成）
 │   │   │   ├── profile.py       # 学生画像查询接口
-│   │   │   └── resource.py      # 资源生成接口（生成/查询/状态）
+│   │   │   ├── resource.py      # 资源生成接口（生成/查询/状态）
+│   │   │   ├── tutor.py         # 智能辅导接口（SSE 流式 + 对话历史）
+│   │   │   ├── assessment.py    # 评估接口（节点/分支/课程评估）
+│   │   │   ├── feedback.py      # 反馈闭环接口
+│   │   │   └── code.py          # 代码执行接口（在线运行 Python 代码）
 │   │   ├── core/                # 核心配置
 │   │   │   ├── config.py        # 配置读取（从 .env 加载）
 │   │   │   ├── database.py      # MySQL 连接管理
@@ -92,14 +97,14 @@
 │   │   │   ├── graph.py         # Neo4j 驱动管理 + CRUD
 │   │   │   ├── security.py      # JWT + bcrypt
 │   │   │   └── exceptions.py    # 全局异常处理
-│   │   ├── models/              # SQLAlchemy ORM 模型（6 文件，16 表）
+│   │   ├── models/              # SQLAlchemy ORM 模型（6 文件，17 表）
 │   │   │   ├── user.py          # User
 │   │   │   ├── student_profile.py # StudentProfile, StudentProfileVersion, Course
 │   │   │   ├── course_material.py # CourseKnowledgeBase, CourseMaterial, CourseMaterialChunk
 │   │   │   ├── learning_path.py   # LearningPath, LearningPathNode, LearningPathBranch, StudentCourseProgress
 │   │   │   ├── resource.py        # ResourceTask, ResourceItem
 │   │   │   └── assessment.py      # ConversationLog, CourseLearningAssessment, FeedbackEvent, PathNodeResourceMap
-│   │   ├── schemas/             # Pydantic 请求/响应模型（8 个模块）
+│   │   ├── schemas/             # Pydantic 请求/响应模型（8 个模块，含 CodePracticeResult 等）
 │   │   │   ├── auth.py
 │   │   │   ├── chat.py
 │   │   │   ├── knowledge_graph.py
@@ -108,7 +113,7 @@
 │   │   │   ├── tutor.py
 │   │   │   ├── assessment.py
 │   │   │   └── feedback.py
-│   │   ├── services/            # 业务逻辑（11 个模块）
+│   │   ├── services/            # 业务逻辑（12 个模块）
 │   │   │   ├── auth.py          # 认证逻辑
 │   │   │   ├── chat.py          # 画像对话逻辑
 │   │   │   ├── knowledge.py     # 知识库逻辑（上传/解析/分块/检索）
@@ -236,10 +241,16 @@ OpenMAIC（THU-MAIC 开源项目）是一个基于多智能体的 AI 互动课�
 
 ### 第五阶段：智能辅导 + 评估 + 反馈闭环 + 收尾 ✅
 1. 实现智能辅导 Agent（RAG 召回 + SSE 流式对话 + 对话历史） ✅
-2. 实现学习效果评估（LLM 多维节点评估 + 自动补强生成 + 课程级评估） ✅
+2. 实现学习效果评估（LLM 多维节点评估 + 分支评估 + 代码练习评估 + 课程级评估） ✅
 3. 实现反馈闭环（评估结果 → 画像增量更新 → StudentProfileVersion 版本记录） ✅
-4. 前端 TutorChatWidget 浮动助手（学习页面内嵌）+ TutorView 独立页面 + 答题评估 + 课程评估 ✅
+4. 前端 TutorChatWidget 浮动助手 + TutorView 独立页面 + 答题评估 + 代码练习 + 课程评估 ✅
 5. 整体联调、测试、部署文档、演示视频（待完成）
+
+### 第六阶段：评估体系完善 ✅
+1. 补强分支评估重构（副本节点独立评估，通过直接解锁下一个节点） ✅
+2. 评估与补强内容生成分离（评估只打分，内容在进入副本时懒加载生成） ✅
+3. 评估 Prompt 优化（四步评分法，正确率→分数映射，画像不参与打分） ✅
+4. 代码练习功能（在线编写+运行 Python，代码质量影响 application 维度） ✅
 
 ---
 
@@ -267,7 +278,7 @@ OpenMAIC（THU-MAIC 开源项目）是一个基于多智能体的 AI 互动课�
 | **代码生成 Agent** | `code_generator` | 知识节点、chunks | Python 代码示例+注释 | [resource_agents.py](backend/app/agents/resource_agents.py) |
 | **视频脚本 Agent** | `video_generator` | 知识节点、chunks | 教学视频脚本（Markdown） | [resource_agents.py](backend/app/agents/resource_agents.py) |
 | **智能辅导 Agent** | `tutor` | 问题、ChromaDB chunks、画像、节点上下文 | RAG 辅导回答+来源引用 | [tutor.py](backend/app/agents/tutor.py) |
-| **节点评估 Agent** | `node_evaluator` | 答题记录、chunks、画像 | 多维评分+薄弱点+建议 | [evaluator.py](backend/app/agents/evaluator.py) |
+| **节点评估 Agent** | `node_evaluator` | 答题记录 + 代码练习、chunks、画像 | 多维评分（概念/细节/应用）+薄弱点+建议 | [evaluator.py](backend/app/agents/evaluator.py) |
 | **补强生成 Agent** | `reinforcer` | 薄弱点、chunks | Markdown 补强学习材料 | [evaluator.py](backend/app/agents/evaluator.py) |
 | **课程评估 Agent** | `course_assessor` | 各节点评估汇总、画像 | 课程综合评分+强项/弱项+建议 | [evaluator.py](backend/app/agents/evaluator.py) |
 
@@ -300,7 +311,7 @@ OpenMAIC（THU-MAIC 开源项目）是一个基于多智能体的 AI 互动课�
 | **Redis** | 会话缓存、Celery broker/backend、WebSocket 频道 |
 | **本地文件系统** | 上传教材、生成资源文件、导出文件 |
 
-### 6.2 MySQL 核心表（已实现 12 张）
+### 6.2 MySQL 核心表（已实现 17 张）
 
 ```sql
 -- 认证
@@ -334,41 +345,46 @@ resource_task (id, knowledge_node_id, resource_type, status, error_msg, created_
 resource_item (id, task_id, knowledge_node_id, course_id, knowledge_base_id,
     material_id, chunk_id, resource_type, difficulty, title, content, file_path,
     metadata_json, version, source_model, status, created_at)
+
+-- 评估与反馈
+conversation_log (id, user_id, course_id, node_id, role, content, context_json, source_model, created_at)
+course_learning_assessment (id, user_id, course_id, path_id, overall_score,
+    dimension_scores_json, strength_areas_text, weakness_areas_text, recommendation_text, assessed_at, created_at)
+feedback_event (id, user_id, course_id, event_type, node_id, source_data_json, result_data_json, created_at)
+path_node_resource_map (id, path_node_id, resource_item_id, resource_type, created_at)
 ```
 
 ### 6.3 资源元数据（每个 resource_item 必须包含）
 
 `knowledge_node_id`, `knowledge_base_id`, `course_id`, `material_id`, `chunk_id`, `resource_type`, `difficulty`, `title`, `content`, `file_path`, `metadata_json`, `version`, `source_model`, `status`
 
-### 6.4 待创建的表
-
-- `path_node_resource_map` — 节点资源绑定
-- `course_learning_assessment` — 课程级评估
-- `feedback_event` — 学习反馈事件
-- `conversation_log` — 对话记录
-
 ---
 
 ## 7. 学习节点状态机
 
 ```
-locked → active → [评价: 掌握] → passed → 解锁下一个 → ... → completed
-                   ↓ [评价: 不牢固]
-                branching → 补强完成 → active（重新评价）
+locked → active → [评估: 掌握] → passed → 解锁下一个 → ... → completed
+                   ↓ [评估: 不牢固]
+                branching → [分支评估: 通过] → passed（直接解锁下一个）
+                            ↓ [分支评估: 不通过]
+                            branching（同一副本节点，刷新个性化学习内容）
 ```
 
 | 状态 | 说明 | 可执行操作 |
 |------|------|-----------|
 | `locked` | 未解锁，不可学习 | 无 |
-| `active` | 当前正在学习 | 进入学习页，阅读资源，完成后评价 |
-| `branching` | 评价未达标，补强中 | 进入分支学习页巩固 |
+| `active` | 当前正在学习 | 进入学习页，阅读资源，代码练习 + 答题评估 |
+| `branching` | 评价未达标，补强中 | 进入分支学习页（副本节点），学习个性化巩固材料后评估 |
 | `passed` | 评估达标 | 解锁下一个节点 |
 | `completed` | 路径全部完成 | 无 |
 
 **规则：**
-- 主路径线性推进，当前节点未变为 `passed` 或 `completed` 时，禁止解锁下一个节点
-- 补强分支在节点评价不达标时自动创建，补强完成后回到 active 重新评价
-- 不限补强次数，直到达标为止
+- 主路径线性推进，当前节点未变为 `passed` 时，禁止解锁下一个节点
+- 补强分支（副本节点）在节点评价不达标时自动创建
+- 副本节点拥有独立评估流程（代码练习 + 答题），评估通过直接解锁下一个节点，不再回到原始节点
+- 副本节点评估不通过时复用同一副本，根据最新薄弱点刷新个性化学习内容
+- 补强内容在进入副本时懒加载生成（`POST /api/path/branch/{id}/generate-content`），不在评估时生成
+- 不限补强轮次，直到达标为止
 
 ---
 
@@ -411,7 +427,8 @@ locked → active → [评价: 掌握] → passed → 解锁下一个 → ... �
 | GET | `/api/path/current?course_id=` | 获取当前路径 |
 | GET | `/api/path/{path_id}` | 查询路径详情 |
 | POST | `/api/path/node/{id}/evaluate` | 评价节点（passed/need_reinforce） |
-| POST | `/api/path/branch/{id}/complete` | 完成补强分支 |
+| POST | `/api/path/branch/{id}/evaluate` | 评价补强分支（passed/need_reinforce） |
+| POST | `/api/path/branch/{id}/generate-content` | 生成补强分支个性化学习内容 |
 | GET | `/api/path/progress/course?course_id=` | 查询课程进度 |
 
 ### 资源生成
@@ -431,9 +448,15 @@ locked → active → [评价: 掌握] → passed → 解锁下一个 → ... �
 ### 评估
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/api/assessment/node` | LLM 多维评估节点（需提交答题记录） |
+| POST | `/api/assessment/node` | LLM 多维评估节点（答题记录 + 代码练习结果） |
+| POST | `/api/assessment/branch` | LLM 多维评估补强分支 |
 | POST | `/api/assessment/course` | 触发课程综合评估 |
 | GET | `/api/assessment/course` | 获取最新课程评估 |
+
+### 代码执行
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/code/run` | 在线执行 Python 代码（沙箱，10s 超时，危险代码拦截） |
 
 ### 反馈
 | 方法 | 路径 | 说明 |
@@ -473,7 +496,7 @@ locked → active → [评价: 掌握] → passed → 解锁下一个 → ... �
 - `/knowledge` — 课程知识库管理（需登入）
 - `/knowledge-graph` — 课程知识图谱浏览（需登入）
 - `/learning/:courseId` — 学习路径总览（一级页面）（需登入）
-- `/learning/:courseId/node/:nodeId` — 节点学习页（二级页面）（需登入）
+- `/learning/:courseId/node/:nodeId` — 节点学习页（二级页面，含资源+AI课堂，副本模式 `?branch=1` 只显示个性化内容+评估）（需登入）
 - `/tutor` — 智能辅导问答（需登入）（骨架）
 
 ### 9.4 路由守卫
@@ -629,6 +652,10 @@ cd frontend && npm run test
 - [x] 所有接口返回统一 JSON 格式 `{code, message, data}`
 - [x] 无硬编码配置，密钥不提交 git
 - [x] 智能辅导 Agent 基于 RAG 召回 + 流式对话
-- [x] 节点评估支持 LLM 多维评分 + 自动补强生成
+- [x] 节点评估支持 LLM 多维评分 + 代码练习评估 + 自动补强生成
+- [x] 补强分支（副本节点）独立评估，通过直接解锁下一个节点
+- [x] 评估与补强内容生成分离，副本内容在学生进入时懒加载
+- [x] 在线代码执行（Python 沙箱 + 安全扫描）
 - [x] 反馈闭环：评估结果 → 画像增量更新 → StudentProfileVersion 版本记录
 - [x] 课程级综合评估 + 反馈事件审计追踪
+- [x] 评估 Prompt 优化：四步评分法，正确率→分数映射，画像不参与打分

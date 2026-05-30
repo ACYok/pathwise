@@ -3,9 +3,16 @@
 from pydantic import BaseModel, Field
 
 
+class CodePracticeResult(BaseModel):
+    code: str = ""
+    output: str = ""
+    passed: bool = False
+
+
 class NodeEvaluationRequest(BaseModel):
     node_id: int
     quiz_results: list[dict] = []
+    code_practice: CodePracticeResult | None = None
     study_duration_seconds: int = 0
 
 
@@ -24,6 +31,7 @@ class NodeEvaluationResponse(BaseModel):
 class BranchEvaluationRequest(BaseModel):
     branch_id: int
     quiz_results: list[dict] = []
+    code_practice: CodePracticeResult | None = None
     study_duration_seconds: int = 0
 
 

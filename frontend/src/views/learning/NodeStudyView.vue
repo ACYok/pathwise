@@ -6,7 +6,6 @@ import {
   FileTextOutlined,
   ApartmentOutlined,
   FormOutlined,
-  VideoCameraOutlined,
   CodeOutlined,
   ClockCircleOutlined,
   BookOutlined,
@@ -19,6 +18,7 @@ import {
   evaluateBranchWithQuiz,
   type QuizResult,
   type NodeEvaluationResult,
+  type CodePracticeResult,
 } from "@/api/assessment";
 import {
   generateClassroom,
@@ -36,6 +36,7 @@ import { renderMarkdown } from "@/utils/markdown";
 import MindMapViewer from "@/components/resource/MindMapViewer.vue";
 import QuizViewer from "@/components/resource/QuizViewer.vue";
 import TutorChatWidget from "@/components/tutor/TutorChatWidget.vue";
+import CodePracticeCard from "@/components/assessment/CodePracticeCard.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -52,6 +53,10 @@ const assessmentUnavailable = ref(false);
 // 副本节点补强内容
 const branchContentLoading = ref(false);
 const branchContentText = ref("");
+
+// 代码练习
+const showCodePractice = ref(false);
+const codePracticeResult = ref<CodePracticeResult | null>(null);
 
 // 答题评估模式
 const showQuiz = ref(false);
@@ -134,7 +139,6 @@ const resourceTypes = [
   { key: "doc", label: "讲解文档", icon: FileTextOutlined, color: "#1890ff" },
   { key: "mindmap", label: "思维导图", icon: ApartmentOutlined, color: "#722ed1" },
   { key: "quiz", label: "练习题", icon: FormOutlined, color: "#fa8c16" },
-  { key: "video", label: "教学视频", icon: VideoCameraOutlined, color: "#eb2f96" },
   { key: "code", label: "代码案例", icon: CodeOutlined, color: "#52c41a" },
 ];
 
@@ -147,13 +151,15 @@ onMounted(async () => {
       if (found) {
         node.value = found;
         branchId.value = found.branch_id;
-        // 自动触发 AI 互动课堂
-        startClassroomGeneration(found.knowledge_node_name);
-        // 自动触发资源生成 + 加载已有资源
-        fetchResources(found.knowledge_node_id);
-        // 副本模式：生成个性化补强内容
-        if (isBranch && found.branch_id) {
-          fetchBranchContent(found.branch_id);
+        if (isBranch) {
+          // 副本模式：只生成个性化补强内容，不加载资源和AI课堂
+          if (found.branch_id) {
+            fetchBranchContent(found.branch_id);
+          }
+        } else {
+          // 主干模式：加载 AI 互动课堂 + 学习资源
+          startClassroomGeneration(found.knowledge_node_name);
+          fetchResources(found.knowledge_node_id);
         }
       }
     }
@@ -253,8 +259,9 @@ function extractQuizQuestions(): any[] {
   }
 }
 
-/** 点击"我已完成学习"→ 显示答题 */
-function startQuizEval() {
+/** 点击"提交学习评估"→ 先显示代码练习 */
+function startEvalFlow() {
+  // 预加载测验题目
   quizQuestions.value = extractQuizQuestions();
   if (quizQuestions.value.length === 0) {
     assessmentUnavailable.value = true;
@@ -262,6 +269,25 @@ function startQuizEval() {
     return;
   }
   assessmentUnavailable.value = false;
+  // 先展示代码练习
+  showCodePractice.value = true;
+  codePracticeResult.value = null;
+}
+
+/** 代码练习提交后 → 进入测验 */
+function handleCodeSubmit(result: CodePracticeResult) {
+  codePracticeResult.value = result;
+  showCodePractice.value = false;
+  showQuiz.value = true;
+  quizAnswers.value = {};
+  quizSubmitted.value = false;
+  evalResult.value = null;
+}
+
+/** 跳过代码练习 → 直接进入测验 */
+function handleCodeSkip() {
+  codePracticeResult.value = null;
+  showCodePractice.value = false;
   showQuiz.value = true;
   quizAnswers.value = {};
   quizSubmitted.value = false;
@@ -291,8 +317,8 @@ async function submitQuizEval() {
 
   try {
     const apiCall = isBranch && branchId.value
-      ? evaluateBranchWithQuiz(branchId.value, results)
-      : evaluateNodeWithQuiz(nodeId, results);
+      ? evaluateBranchWithQuiz(branchId.value, results, codePracticeResult.value)
+      : evaluateNodeWithQuiz(nodeId, results, codePracticeResult.value);
 
     const { data } = await apiCall;
     if (data.code === 0 && data.data) {
@@ -343,6 +369,8 @@ async function refreshResources(knowledgeNodeId: string) {
 
 /** 分支评估不通过时，继续学习（重置评估状态，留在副本节点） */
 function continueStudy() {
+  showCodePractice.value = false;
+  codePracticeResult.value = null;
   showQuiz.value = false;
   quizSubmitted.value = false;
   evalResult.value = null;
@@ -397,8 +425,10 @@ function continueStudy() {
         <div v-if="branchContentText" class="branch-content-body" v-html="renderMarkdown(branchContentText)"></div>
       </a-card>
 
-      <!-- 学习资源 -->
-      <div v-if="node" class="resource-section">
+      <a-divider v-if="node && isBranch && branchContentText" style="margin: 24px 0; border-color: #e8e8e8;" />
+
+      <!-- 学习资源（主干节点） -->
+      <div v-if="node && !isBranch" class="resource-section">
         <h3 class="section-title">学习资源</h3>
         <a-card class="resource-panel" size="small">
           <a-tabs v-model:activeKey="activeResourceTab" size="small">
@@ -417,10 +447,10 @@ function continueStudy() {
         </a-card>
       </div>
 
-      <a-divider v-if="node" style="margin: 24px 0; border-color: #e8e8e8;" />
+      <a-divider v-if="node && !isBranch" style="margin: 24px 0; border-color: #e8e8e8;" />
 
-      <!-- AI 互动课堂 (OpenMAIC) -->
-      <div v-if="node" class="classroom-section">
+      <!-- AI 互动课堂 (OpenMAIC) — 主干节点 -->
+      <div v-if="node && !isBranch" class="classroom-section">
         <h3 class="section-title">
           <ExperimentOutlined style="margin-right: 6px; color: #722ed1;" />
           AI 互动课堂
@@ -466,7 +496,7 @@ function continueStudy() {
       </div>
 
       <!-- 评价区（主干节点 + 副本节点） -->
-      <a-card v-if="node && !showQuiz && !quizSubmitted" class="eval-card">
+      <a-card v-if="node && !showCodePractice && !showQuiz && !quizSubmitted" class="eval-card">
         <a-alert
           v-if="assessmentUnavailable"
           type="warning"
@@ -475,10 +505,17 @@ function continueStudy() {
           description="系统需要基于题目和学习表现进行评估，请等待练习题资源生成完成后再提交。"
           style="margin-bottom: 16px; text-align: left;"
         />
-        <a-button type="primary" size="large" block :disabled="resourcesLoading" @click="startQuizEval">
+        <a-button type="primary" size="large" block :disabled="resourcesLoading" @click="startEvalFlow">
           {{ resourcesLoading ? "评估资源生成中..." : "提交学习评估" }}
         </a-button>
       </a-card>
+
+      <!-- 代码练习区 -->
+      <CodePracticeCard
+        v-if="node && showCodePractice"
+        @submit="handleCodeSubmit"
+        @skip="handleCodeSkip"
+      />
 
       <!-- 答题区（主干节点 + 副本节点） -->
       <a-card v-if="node && showQuiz && !quizSubmitted" class="eval-card" title="学习评估 - 请作答">
