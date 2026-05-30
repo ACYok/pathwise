@@ -273,12 +273,21 @@ async function submitQuizEval() {
   if (submittingQuiz.value) return;
   submittingQuiz.value = true;
 
-  const results: QuizResult[] = quizQuestions.value.map((q: any, i: number) => ({
-    question: q.question || "",
-    student_answer: quizAnswers.value[i] || "",
-    correct_answer: q.answer || "",
-    is_correct: (quizAnswers.value[i] || "").trim() === (q.answer || "").trim(),
-  }));
+  const results: QuizResult[] = quizQuestions.value.map((q: any, i: number) => {
+    const studentAnswer = (quizAnswers.value[i] || "").trim();
+    const correctAnswer = (q.answer || "").trim();
+    // 选择题：radio 绑定的是完整选项文本（如 "A. xxx"），而答案存储的是选项字母
+    // 用 startsWith 比对；填空/简答题忽略大小写
+    const isCorrect = q.type === "choice" && q.options?.length > 0
+      ? studentAnswer.startsWith(correctAnswer) || studentAnswer === correctAnswer
+      : studentAnswer.toLowerCase() === correctAnswer.toLowerCase();
+    return {
+      question: q.question || "",
+      student_answer: studentAnswer,
+      correct_answer: correctAnswer,
+      is_correct: isCorrect,
+    };
+  });
 
   try {
     const apiCall = isBranch && branchId.value
