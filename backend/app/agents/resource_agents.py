@@ -42,6 +42,7 @@ class DocGeneratorAgent(BaseAgent):
             if not node_name:
                 return AgentOutput(status=AgentStatus.ERROR, error="缺少知识点名称")
 
+            self.report_progress("preparing", 10, "正在准备知识数据...")
             user_prompt = DOC_GENERATOR_USER_PROMPT.format(
                 node_name=node_name,
                 category=category,
@@ -56,7 +57,9 @@ class DocGeneratorAgent(BaseAgent):
                 {"role": "user", "content": user_prompt},
             ]
 
+            self.report_progress("llm_calling", 50, "正在调用大语言模型生成文档...")
             text = await chat(messages, temperature=0.4, max_tokens=4096)
+            self.report_progress("done", 100, f"文档生成完成 ({len(text)}字)")
 
             self.status = AgentStatus.DONE
             return AgentOutput(
@@ -87,6 +90,7 @@ class QuizGeneratorAgent(BaseAgent):
             if not node_name:
                 return AgentOutput(status=AgentStatus.ERROR, error="缺少知识点名称")
 
+            self.report_progress("preparing", 10, "正在准备题库数据...")
             user_prompt = QUIZ_GENERATOR_USER_PROMPT.format(
                 node_name=node_name,
                 description=description,
@@ -98,12 +102,14 @@ class QuizGeneratorAgent(BaseAgent):
                 {"role": "user", "content": user_prompt},
             ]
 
+            self.report_progress("llm_calling", 50, "正在调用大语言模型生成题目...")
             text = await chat(messages, temperature=0.4, max_tokens=4096)
 
             # 解析 JSON
             json_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
             if json_match:
                 text = json_match.group(1)
+            self.report_progress("parsing", 80, "正在解析题目JSON...")
             quiz_data = json.loads(text)
 
             self.status = AgentStatus.DONE
@@ -141,6 +147,7 @@ class MindmapGeneratorAgent(BaseAgent):
             chunk_context = input.task_data.get("chunk_context", "")
             if not node_name:
                 return AgentOutput(status=AgentStatus.ERROR, error="缺少知识点名称")
+            self.report_progress("preparing", 10, "正在准备导图数据...")
             user_prompt = MINDMAP_GENERATOR_USER_PROMPT.format(
                 node_name=node_name, description=description, chunk_context=chunk_context[:8000],
             )
@@ -148,7 +155,9 @@ class MindmapGeneratorAgent(BaseAgent):
                 {"role": "system", "content": MINDMAP_GENERATOR_SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ]
+            self.report_progress("llm_calling", 50, "正在调用大语言模型生成导图...")
             text = await chat(messages, temperature=0.4, max_tokens=2048)
+            self.report_progress("done", 100, "导图生成完成")
             self.status = AgentStatus.DONE
             return AgentOutput(
                 status=AgentStatus.DONE,
@@ -174,6 +183,7 @@ class CodeGeneratorAgent(BaseAgent):
             chunk_context = input.task_data.get("chunk_context", "")
             if not node_name:
                 return AgentOutput(status=AgentStatus.ERROR, error="缺少知识点名称")
+            self.report_progress("preparing", 10, "正在准备代码数据...")
             user_prompt = CODE_GENERATOR_USER_PROMPT.format(
                 node_name=node_name, description=description, chunk_context=chunk_context[:8000],
             )
@@ -182,6 +192,7 @@ class CodeGeneratorAgent(BaseAgent):
                 {"role": "user", "content": user_prompt},
             ]
             text = await chat(messages, temperature=0.4, max_tokens=4096)
+            self.report_progress("done", 100, "代码示例生成完成")
             self.status = AgentStatus.DONE
             return AgentOutput(
                 status=AgentStatus.DONE,
@@ -207,6 +218,7 @@ class VideoGeneratorAgent(BaseAgent):
             chunk_context = input.task_data.get("chunk_context", "")
             if not node_name:
                 return AgentOutput(status=AgentStatus.ERROR, error="缺少知识点名称")
+            self.report_progress("preparing", 10, "正在准备视频脚本数据...")
             user_prompt = VIDEO_GENERATOR_USER_PROMPT.format(
                 node_name=node_name, description=description, chunk_context=chunk_context[:8000],
             )
@@ -215,6 +227,7 @@ class VideoGeneratorAgent(BaseAgent):
                 {"role": "user", "content": user_prompt},
             ]
             text = await chat(messages, temperature=0.5, max_tokens=4096)
+            self.report_progress("done", 100, "视频脚本生成完成")
             self.status = AgentStatus.DONE
             return AgentOutput(
                 status=AgentStatus.DONE,

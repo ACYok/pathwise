@@ -41,7 +41,45 @@ class BaseAgent(ABC):
     description: str = ""
 
     def __init__(self):
-        self.status = AgentStatus.IDLE
+        self._status = AgentStatus.IDLE
+
+    @property
+    def status(self) -> AgentStatus:
+        return self._status
+
+    @status.setter
+    def status(self, value: AgentStatus):
+        self._status = value
+        self._notify_status_change()
+
+    def report_progress(self, step: str, percent: float = 0.0, message: str = ""):
+        """报告中间进度，发布到事件总线供前端 SSE 消费。"""
+        from app.services.agent_bus import AgentEventBus
+
+        bus = AgentEventBus()
+        bus.publish({
+            "agent_id": self.agent_id,
+            "name": self.name,
+            "description": self.description,
+            "event_type": "progress",
+            "status": self._status.value,
+            "step": step,
+            "percent": percent,
+            "message": message,
+        })
+
+    def _notify_status_change(self):
+        """状态变更时自动通知事件总线。"""
+        from app.services.agent_bus import AgentEventBus
+
+        bus = AgentEventBus()
+        bus.publish({
+            "agent_id": self.agent_id,
+            "name": self.name,
+            "description": self.description,
+            "event_type": "status_change",
+            "status": self._status.value,
+        })
 
     @abstractmethod
     async def run(self, input: AgentInput) -> AgentOutput:

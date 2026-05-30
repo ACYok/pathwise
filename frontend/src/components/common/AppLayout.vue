@@ -11,14 +11,20 @@ import {
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
+  DoubleRightOutlined,
+  DoubleLeftOutlined,
 } from "@ant-design/icons-vue";
 import { useAuthStore } from "@/stores/auth";
+import { useAgentStore } from "@/stores/agents";
+import AgentStatusPanel from "@/components/agents/AgentStatusPanel.vue";
 
 const router = useRouter();
 const route = useRoute();
 const authStore = useAuthStore();
+const agentStore = useAgentStore();
 
 const collapsed = ref(false);
+const agentPanelOpen = ref(false);
 
 const currentKey = computed(() => {
   const p = route.path;
@@ -110,6 +116,20 @@ function handleLogout() {
         </router-view>
       </a-layout-content>
     </a-layout>
+
+    <!-- 右侧 Agent 状态面板 -->
+    <div class="agent-panel-wrapper" :class="{ open: agentPanelOpen }">
+      <div v-if="agentPanelOpen" class="agent-panel-content">
+        <AgentStatusPanel />
+      </div>
+      <div class="agent-panel-trigger" @click="agentPanelOpen = !agentPanelOpen">
+        <div class="trigger-icon">
+          <component :is="agentPanelOpen ? DoubleRightOutlined : DoubleLeftOutlined" />
+        </div>
+        <div class="trigger-label">M-A</div>
+        <div v-if="agentStore.hasActiveAgents" class="trigger-dot" />
+      </div>
+    </div>
   </a-layout>
 </template>
 
@@ -154,5 +174,66 @@ function handleLogout() {
   padding: 24px;
   background: #f0f2f5;
   overflow-y: auto;
+}
+
+/* 右侧 Agent 面板 */
+.agent-panel-wrapper {
+  position: relative;
+  flex-shrink: 0;
+  width: 40px;
+  transition: width 0.3s ease;
+  background: #001529;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: row;
+  z-index: 20;
+}
+.agent-panel-wrapper.open {
+  width: 360px;
+}
+.agent-panel-content {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.agent-panel-trigger {
+  width: 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+  position: relative;
+  transition: background 0.2s;
+}
+.agent-panel-trigger:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.trigger-icon {
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.45);
+}
+.trigger-label {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.35);
+  writing-mode: vertical-rl;
+  letter-spacing: 2px;
+}
+.trigger-dot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #1890ff;
+  animation: trigger-pulse 1.5s ease-in-out infinite;
+}
+@keyframes trigger-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(24, 144, 255, 0.6); }
+  50% { box-shadow: 0 0 0 8px rgba(24, 144, 255, 0); }
 }
 </style>

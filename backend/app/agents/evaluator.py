@@ -46,6 +46,7 @@ class NodeEvaluationAgent(BaseAgent):
             if not node_name:
                 return AgentOutput(status=AgentStatus.ERROR, error="缺少知识点名称")
 
+            self.report_progress("formatting", 10, "正在整理答题记录...")
             quiz_text = self._format_quiz_results(quiz_results)
             code_text = self._format_code_practice(code_practice) if code_practice else ""
             code_section = f"\n## 代码练习结果\n{code_text}" if code_text else ""
@@ -65,6 +66,7 @@ class NodeEvaluationAgent(BaseAgent):
             ]
 
             text = await chat(messages, temperature=0.2, max_tokens=2048)
+            self.report_progress("done", 95, "正在生成评估建议...")
             result = _extract_json(text)
 
             self.status = AgentStatus.DONE
@@ -138,6 +140,7 @@ class ReinforcementAgent(BaseAgent):
             if not node_name:
                 return AgentOutput(status=AgentStatus.ERROR, error="缺少知识点名称")
 
+            self.report_progress("preparing", 10, "正在分析薄弱点...")
             weak_text = "\n".join(f"- {wp}" for wp in weak_points) if weak_points else "未具体指出"
 
             user_prompt = REINFORCEMENT_USER_PROMPT.format(
@@ -154,6 +157,7 @@ class ReinforcementAgent(BaseAgent):
 
             content = await chat(messages, temperature=0.4, max_tokens=2048)
 
+            self.report_progress("done", 100, "补强内容生成完成")
             self.status = AgentStatus.DONE
             return AgentOutput(
                 status=AgentStatus.DONE,
@@ -184,6 +188,7 @@ class CourseAssessmentAgent(BaseAgent):
             node_results = input.task_data.get("node_results", [])
             course_name = input.task_data.get("course_name", "")
 
+            self.report_progress("formatting", 10, "正在汇总各节点评估结果...")
             node_summary = self._format_node_results(node_results)
 
             user_prompt = COURSE_ASSESSMENT_USER_PROMPT.format(
@@ -198,6 +203,7 @@ class CourseAssessmentAgent(BaseAgent):
             ]
 
             text = await chat(messages, temperature=0.3, max_tokens=2048)
+            self.report_progress("done", 95, "正在生成课程综合报告...")
             result = _extract_json(text)
 
             self.status = AgentStatus.DONE

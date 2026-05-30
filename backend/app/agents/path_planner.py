@@ -30,10 +30,12 @@ class PathPlannerAgent(BaseAgent):
             if not graph_data or not graph_data.get("nodes"):
                 return AgentOutput(status=AgentStatus.ERROR, error="知识图谱为空，请先构建课程知识图谱")
 
+            self.report_progress("loading_profile", 10, "正在加载学生画像...")
             # 构建有效 node_id 集合用于验证
             valid_ids = {n.get("id", "") for n in graph_data["nodes"]}
 
             # 构建 prompt
+            self.report_progress("loading_graph", 30, f"正在加载知识图谱 ({len(graph_data['nodes'])}个节点)...")
             profile_json = json.dumps(profile, ensure_ascii=False, indent=2)
             graph_json = json.dumps(graph_data, ensure_ascii=False, indent=2)
             user_prompt = PATH_PLANNER_USER_PROMPT.format(
@@ -51,6 +53,7 @@ class PathPlannerAgent(BaseAgent):
             logger.info(f"LLM response length: {len(text)}, first 100 chars: {text[:100]}")
 
             # 解析 JSON
+            self.report_progress("parsing", 80, "正在解析学习路径...")
             json_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
             if json_match:
                 text = json_match.group(1)

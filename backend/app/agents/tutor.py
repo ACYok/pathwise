@@ -28,6 +28,7 @@ class TutorAgent(BaseAgent):
             if not question:
                 return AgentOutput(status=AgentStatus.ERROR, error="缺少问题内容")
 
+            self.report_progress("rag_retrieving", 15, "正在检索知识库...")
             node_context = f"正在学习：{node_name}" if node_name else "未指定具体学习节点"
 
             user_prompt = TUTOR_USER_PROMPT.format(
@@ -45,6 +46,7 @@ class TutorAgent(BaseAgent):
             messages.append({"role": "user", "content": user_prompt})
 
             answer = await chat(messages, temperature=0.4, max_tokens=2048)
+            self.report_progress("done", 100, f"辅导回答完成 ({len(answer)}字)")
 
             sources = []
             if chunk_context:
