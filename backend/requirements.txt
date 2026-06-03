@@ -20,8 +20,8 @@ redis>=5.0.0
 openai>=1.30.0
 httpx>=0.27.0
 
-# Vector DB
-chromadb>=0.4.0
+# Vector DB — Milvus Standalone (Docker)
+pymilvus>=2.3.0
 
 # Embedding — BGE-M3 本地加载
 FlagEmbedding>=1.2.0

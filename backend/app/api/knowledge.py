@@ -2,6 +2,7 @@ import threading
 
 from fastapi import APIRouter, Depends, Query, UploadFile
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal, get_db
@@ -52,20 +53,91 @@ def _process_background(material_id: int):
 @router.get("/search", response_model=ApiResponse)
 def search(
     q: str = Query(..., min_length=1),
+    course_id: int = Query(0),
     top_k: int = Query(5, ge=1, le=20),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
     auth_service.get_current_user(cred.credentials, db)
-    results = knowledge_service.search_knowledge(db, q, top_k)
+    results = knowledge_service.search_knowledge(db, q, course_id=course_id, top_k=top_k)
     return ApiResponse(data=results)
 
 
 @router.get("/materials", response_model=ApiResponse)
 def list_materials(
+    course_id: int = Query(0),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
     auth_service.get_current_user(cred.credentials, db)
-    results = knowledge_service.list_materials(db)
+    results = knowledge_service.list_materials(db, course_id=course_id)
     return ApiResponse(data=results)
+
+
+@router.get("/points", response_model=ApiResponse)
+def list_knowledge_points(
+    course_id: int = Query(1),
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """获取知识点树（按章节分组）。"""
+    auth_service.get_current_user(cred.credentials, db)
+    results = knowledge_service.list_knowledge_points(db, course_id)
+    return ApiResponse(data=results)
+
+
+@router.delete("/materials/{material_id}", response_model=ApiResponse)
+def delete_material(
+    material_id: int,
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """删除教材及其关联的 chunk、向量、知识点。"""
+    auth_service.get_current_user(cred.credentials, db)
+    knowledge_service.delete_material(db, material_id)
+    return ApiResponse(data={"status": "ok"})
+
+
+@router.get("/points/{point_id}", response_model=ApiResponse)
+def get_knowledge_point(
+    point_id: int,
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """获取知识点详情。"""
+    auth_service.get_current_user(cred.credentials, db)
+    result = knowledge_service.get_knowledge_point(db, point_id)
+    if not result:
+        return ApiResponse(code=404, message="知识点不存在")
+    return ApiResponse(data=result)
+
+
+@router.post("/points/extract", response_model=ApiResponse)
+def extract_knowledge_points(
+    course_id: int = Query(1),
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """对已完成的教材手动触发知识点提取。"""
+    auth_service.get_current_user(cred.credentials, db)
+    from app.models.course_material import CourseMaterial
+
+    materials = db.execute(
+        select(CourseMaterial).where(
+            CourseMaterial.course_id == course_id,
+            CourseMaterial.status == "completed",
+        )
+    ).scalars().all()
+
+    count = 0
+    for m in materials:
+        from app.models.knowledge_point import CourseKnowledgePoint
+        existing = db.execute(
+            select(CourseKnowledgePoint).where(CourseKnowledgePoint.material_id == m.id)
+        ).scalars().first()
+        if existing:
+            continue
+        knowledge_service._extract_knowledge_points(db, m.id, course_id)
+        count += 1
+
+    return ApiResponse(data={"extracted": count, "message": f"已为 {count} 本教材提取知识点"})

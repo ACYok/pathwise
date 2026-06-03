@@ -35,12 +35,55 @@ export function uploadMaterial(file: File, courseId: number = 1) {
   );
 }
 
-export function searchKnowledge(q: string, topK: number = 5) {
+export function searchKnowledge(q: string, courseId?: number, topK: number = 5) {
   return client.get<ApiResponse<ChunkResult[]>>("/api/knowledge/search", {
-    params: { q, top_k: topK },
+    params: { q, course_id: courseId || 0, top_k: topK },
   });
 }
 
-export function listMaterials() {
-  return client.get<ApiResponse<MaterialItem[]>>("/api/knowledge/materials");
+export function listMaterials(courseId?: number) {
+  return client.get<ApiResponse<MaterialItem[]>>("/api/knowledge/materials", {
+    params: courseId ? { course_id: courseId } : {},
+  });
+}
+
+export interface KnowledgePoint {
+  id: number;
+  name: string;
+  category: string;
+  chapter_name: string;
+  order_index: number;
+  status: string;
+}
+
+export interface KnowledgeChapter {
+  chapter: string;
+  points: KnowledgePoint[];
+}
+
+export interface KnowledgePointDetail {
+  id: number;
+  name: string;
+  category: string;
+  chapter_name: string;
+  summary: string;
+  key_concepts: string[];
+  prerequisites: string[];
+  page_range: string;
+  material_name: string;
+  status: string;
+}
+
+export function listKnowledgePoints(courseId: number) {
+  return client.get<ApiResponse<KnowledgeChapter[]>>("/api/knowledge/points", {
+    params: { course_id: courseId },
+  });
+}
+
+export function getKnowledgePoint(pointId: number) {
+  return client.get<ApiResponse<KnowledgePointDetail>>(`/api/knowledge/points/${pointId}`);
+}
+
+export function deleteMaterial(materialId: number) {
+  return client.delete<ApiResponse<{ status: string }>>(`/api/knowledge/materials/${materialId}`);
 }

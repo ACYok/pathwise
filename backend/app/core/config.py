@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     celery_broker_url: str = "redis://localhost:6379/0"
     celery_result_backend: str = "redis://localhost:6379/0"
 
+    # Milvus
+    milvus_uri: str = "http://localhost:19530"
+    milvus_token: str = ""
+    milvus_dim: int = 1024
+
     # Neo4j
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_user: str = "neo4j"

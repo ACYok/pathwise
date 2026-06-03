@@ -16,6 +16,9 @@ from app.api.assessment import router as assessment_router
 from app.api.feedback import router as feedback_router
 from app.api.code import router as code_router
 from app.api.agents import router as agent_router
+from app.api.conversation import router as conversation_router
+from app.api.courses import router as courses_router
+from app.api.statistics import router as statistics_router
 from app.core.config import settings
 from app.core.database import Base, engine
 from app.core.exceptions import app_exception_handler, http_exception_handler
@@ -46,6 +49,9 @@ from app.models.assessment import (  # noqa: F401
     FeedbackEvent,
     PathNodeResourceMap,
 )
+from app.models.conversation import ChatConversation, ChatMessage  # noqa: F401
+from app.models.knowledge_point import CourseKnowledgePoint  # noqa: F401
+from app.models.study_session import StudySession  # noqa: F401
 
 
 @asynccontextmanager
@@ -59,9 +65,13 @@ async def lifespan(app: FastAPI):
 
 
 def _preload_models():
-    from app.core.chroma import get_or_create_collection
+    from app.core.milvus import get_or_create_collection
 
-    get_or_create_collection("course_chunks")
+    try:
+        get_or_create_collection()
+        print("[preload] Milvus collection ready")
+    except Exception as e:
+        print(f"[preload] Milvus not available: {e}")
 
 
 app = FastAPI(
@@ -95,6 +105,9 @@ app.include_router(assessment_router)
 app.include_router(feedback_router)
 app.include_router(code_router)
 app.include_router(agent_router)
+app.include_router(conversation_router)
+app.include_router(courses_router)
+app.include_router(statistics_router)
 
 
 @app.get("/api/health")

@@ -124,7 +124,7 @@ async function handleRegister() {
   justify-content: center;
   align-items: center;
   min-height: 100vh;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #4f6ef6 0%, #2a3fb0 100%);
 }
 
 .login-card {

@@ -1,0 +1,102 @@
+/* ═══════════════════════════════════════
+   设计 Token — CSS Custom Properties
+   个性化学习系统 · 蓝色品牌
+   ═══════════════════════════════════════ */
+
+:root {
+  /* ── 品牌色（蓝色系） ── */
+  --color-primary-50: #eff3ff;
+  --color-primary-100: #dce5ff;
+  --color-primary-200: #b9cbff;
+  --color-primary-300: #8babff;
+  --color-primary-400: #6b8ff7;
+  --color-primary-500: #4f6ef6;
+  --color-primary-600: #3b54d4;
+  --color-primary-700: #2a3fb0;
+  --color-primary-800: #1c2d8c;
+  --color-primary-900: #111d68;
+
+  /* ── 功能色 ── */
+  --color-success: #22c55e;
+  --color-success-light: #f0fdf4;
+  --color-warning: #f59e0b;
+  --color-warning-light: #fffbeb;
+  --color-error: #ef4444;
+  --color-error-light: #fef2f2;
+  --color-info: #3b82f6;
+  --color-info-light: #eff6ff;
+
+  /* ── 中性色 ── */
+  --color-bg-page: #f5f7fa;
+  --color-bg-card: #ffffff;
+  --color-bg-hover: #f8f9fb;
+  --color-text-primary: #1a1a2e;
+  --color-text-secondary: #6b7280;
+  --color-text-muted: #9ca3af;
+  --color-border: #e5e7eb;
+  --color-border-light: #f3f4f6;
+
+  /* ── 圆角 ── */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-full: 9999px;
+
+  /* ── 阴影 ── */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-md: 0 4px 6px rgba(0, 0, 0, 0.05), 0 2px 4px rgba(0, 0, 0, 0.04);
+  --shadow-lg: 0 10px 25px rgba(0, 0, 0, 0.06), 0 4px 10px rgba(0, 0, 0, 0.03);
+  --shadow-xl: 0 20px 50px rgba(0, 0, 0, 0.08), 0 8px 20px rgba(0, 0, 0, 0.04);
+
+  /* ── 间距 ── */
+  --space-page-padding: 32px;
+  --space-card-padding: 20px;
+  --space-section-gap: 24px;
+  --space-content-max-width: 1100px;
+
+  /* ── 字体 ── */
+  --font-sans: "Inter Variable", "Inter", "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", "Consolas", "Monaco", "Courier New", monospace;
+
+  /* ── 字号 ── */
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 24px;
+  --text-3xl: 30px;
+  --text-4xl: 36px;
+
+  /* ── 侧边栏 ── */
+  --sider-bg: #ffffff;
+  --sider-width: 220px;
+  --sider-collapsed-width: 64px;
+  --sider-logo-height: 64px;
+
+  /* ── 头部 ── */
+  --header-height: 56px;
+  --header-bg: #ffffff;
+
+  /* ── 过渡 ── */
+  --transition-fast: 0.15s ease;
+  --transition-normal: 0.25s ease;
+  --transition-slow: 0.35s ease;
+}
+
+/* ── 暗色模式预留 ── */
+[data-theme="dark"] {
+  --color-bg-page: #0f1117;
+  --color-bg-card: #1a1d27;
+  --color-bg-hover: #22252f;
+  --color-text-primary: #e5e7eb;
+  --color-text-secondary: #9ca3af;
+  --color-text-muted: #6b7280;
+  --color-border: #2a2d38;
+  --color-border-light: #1f212b;
+  --sider-bg: #15171f;
+  --header-bg: #15171f;
+}

@@ -7,6 +7,7 @@ export interface SSECallbacks {
   onDone: (text: string) => void;
   onStatus: (text: string) => void;
   onProfile: (profile: ProfileData) => void;
+  onConversationId?: (id: number) => void;
   onError: (error: string) => void;
 }
 
@@ -25,9 +26,14 @@ export interface ProfileData {
   summary: string | null;
 }
 
+export interface StreamOptions {
+  message: string;
+  history?: { role: string; content: string }[];
+  conversationId?: number | null;
+}
+
 export function streamChat(
-  message: string,
-  history: { role: string; content: string }[],
+  opts: StreamOptions,
   callbacks: SSECallbacks
 ): AbortController {
   const controller = new AbortController();
@@ -39,12 +45,16 @@ export function streamChat(
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ message, history }),
+    body: JSON.stringify({
+      message: opts.message,
+      history: opts.history || [],
+      conversation_id: opts.conversationId || null,
+    }),
     signal: controller.signal,
   })
     .then(async (response) => {
       if (!response.ok) {
-        const err = await response.json();
+        const err = await response.json().catch(() => ({}));
         callbacks.onError(err.message || err.detail || "请求失败");
         return;
       }
@@ -78,11 +88,12 @@ export function streamChat(
           try {
             const parsed = JSON.parse(data);
             switch (event) {
-              case "token": callbacks.onToken(parsed); break;
-              case "done": callbacks.onDone(parsed); break;
-              case "status": callbacks.onStatus(parsed); break;
+              case "token": callbacks.onToken(typeof parsed === "string" ? parsed : String(parsed)); break;
+              case "done": callbacks.onDone(typeof parsed === "string" ? parsed : String(parsed)); break;
+              case "status": callbacks.onStatus(typeof parsed === "string" ? parsed : String(parsed)); break;
               case "profile": callbacks.onProfile(parsed); break;
-              case "error": callbacks.onError(parsed); break;
+              case "conversation_id": callbacks.onConversationId?.(parsed.id); break;
+              case "error": callbacks.onError(typeof parsed === "string" ? parsed : JSON.stringify(parsed)); break;
             }
           } catch {
             // ignore parse errors

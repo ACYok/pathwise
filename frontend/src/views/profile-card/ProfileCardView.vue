@@ -1,71 +1,601 @@
 <script setup lang="ts">
-import { onMounted } from "vue";
+import { ref, computed, onMounted } from "vue";
 import { useRouter } from "vue-router";
+import VChart from "vue-echarts";
+import { use } from "echarts/core";
+import { RadarChart } from "echarts/charts";
+import { TooltipComponent, LegendComponent } from "echarts/components";
+import { CanvasRenderer } from "echarts/renderers";
+import type { EChartsOption } from "echarts";
+import {
+  IdcardOutlined,
+  TrophyOutlined,
+  CalendarOutlined,
+  RiseOutlined,
+  FireOutlined,
+  BookOutlined,
+  UserOutlined,
+  ClockCircleOutlined,
+  BulbOutlined,
+  WarningOutlined,
+  MobileOutlined,
+} from "@ant-design/icons-vue";
 import { useAuthStore } from "@/stores/auth";
 import { useProfileStore } from "@/stores/profile";
+import { getCourseProgress, getCurrentPath, type CourseProgress } from "@/api/path";
+import { getCourseAssessment, type CourseAssessmentResult } from "@/api/assessment";
+import client from "@/api/client";
+import type { ApiResponse } from "@/types/auth";
+
+use([RadarChart, TooltipComponent, LegendComponent, CanvasRenderer]);
 
 const authStore = useAuthStore();
 const profileStore = useProfileStore();
 const router = useRouter();
 
+const loading = ref(true);
+const progress = ref<CourseProgress | null>(null);
+const assessment = ref<CourseAssessmentResult | null>(null);
+const versions = ref<any[]>([]);
+const radarData = ref<{ dimensions: string[]; requirement: number[]; mastery: number[]; max: number } | null>(null);
+
+const profile = computed(() => profileStore.profile);
+
+const dimensionCards = computed(() => {
+  if (!profile.value) return [];
+  return [
+    { key: "major", label: "专业背景", icon: BookOutlined, color: "#4f6ef6", value: profile.value.major },
+    { key: "grade", label: "年级", icon: UserOutlined, color: "#8b5cf6", value: profile.value.grade },
+    { key: "knowledge_base", label: "知识基础", icon: BulbOutlined, color: "#f59e0b", value: profile.value.knowledge_base },
+    { key: "learning_goal", label: "学习目标", icon: TrophyOutlined, color: "#22c55e", value: profile.value.learning_goal },
+    { key: "learning_pace", label: "学习节奏", icon: ClockCircleOutlined, color: "#3b82f6", value: profile.value.learning_pace },
+    { key: "cognitive_style", label: "认知风格", icon: RiseOutlined, color: "#ec4899", value: profile.value.cognitive_style },
+    { key: "weak_points", label: "薄弱点", icon: WarningOutlined, color: "#ef4444", value: profile.value.weak_points },
+    { key: "resource_preference", label: "资源偏好", icon: MobileOutlined, color: "#14b8a6", value: profile.value.resource_preference },
+  ];
+});
+
+const radarOption = computed<EChartsOption>(() => {
+  if (!radarData.value || radarData.value.dimensions.length === 0) {
+    return {};
+  }
+  return {
+    tooltip: {},
+    legend: { data: ["课程要求", "学生掌握"], bottom: 0 },
+    radar: {
+      indicator: radarData.value.dimensions.map((d) => ({ name: d, max: 100 })),
+      shape: "polygon",
+      center: ["50%", "55%"],
+      radius: "65%",
+      axisName: { fontSize: 11, color: "#666" },
+    },
+    series: [
+      {
+        type: "radar",
+        name: "课程要求",
+        data: [{ value: radarData.value.requirement, name: "课程要求" }],
+        lineStyle: { color: "#f59e0b", width: 2, type: "dashed" },
+        itemStyle: { color: "#f59e0b" },
+        symbol: "diamond",
+        symbolSize: 5,
+        areaStyle: { color: "rgba(245, 158, 11, 0.06)" },
+      },
+      {
+        type: "radar",
+        name: "学生掌握",
+        data: [{ value: radarData.value.mastery, name: "学生掌握" }],
+        areaStyle: { color: "rgba(79, 110, 246, 0.15)" },
+        lineStyle: { color: "#4f6ef6", width: 2.5 },
+        itemStyle: { color: "#4f6ef6" },
+        symbol: "circle",
+        symbolSize: 6,
+      },
+    ],
+  };
+});
+
+const hasRadarData = computed(() =>
+  radarData.value && radarData.value.dimensions.length > 0
+);
+
 onMounted(async () => {
   if (!authStore.user) await authStore.fetchUser();
   if (!authStore.user) {
     router.push("/login");
+    return;
   }
+
+  // 从 API 加载画像数据（刷新不丢失）
+  if (!profileStore.profile) {
+    try {
+      const profileRes = await client.get<ApiResponse<any>>("/api/profile/me");
+      if (profileRes.data.code === 0 && profileRes.data.data) {
+        profileStore.setProfile(profileRes.data.data);
+      }
+    } catch { /* ignore */ }
+  }
+
+  // 并行加载
+  const results = await Promise.allSettled([
+    getCourseProgress(1).catch(() => null),
+    getCurrentPath(1).catch(() => null),
+    getCourseAssessment(1).catch(() => null),
+    client.get<ApiResponse<any[]>>("/api/profile/versions").catch(() => null),
+    client.get<ApiResponse<any>>("/api/profile/radar?course_id=1").catch(() => null),
+  ]);
+
+  if (results[0].status === "fulfilled" && results[0].value?.data?.code === 0) {
+    progress.value = results[0].value.data.data;
+  }
+  if (results[2].status === "fulfilled" && results[2].value?.data?.code === 0) {
+    assessment.value = results[2].value.data.data;
+  }
+  if (results[3].status === "fulfilled" && results[3].value?.data?.code === 0) {
+    versions.value = results[3].value.data.data || [];
+  }
+  if (results[4].status === "fulfilled" && results[4].value?.data?.code === 0) {
+    radarData.value = results[4].value.data.data;
+  }
+
+  loading.value = false;
 });
+
+function getVersionSource(source: string): string {
+  const map: Record<string, string> = { chat: "画像采集", chat_update: "画像更新", feedback: "评估反馈" };
+  return map[source] || source || "未知";
+}
+
+const versionSourceLabels: Record<string, string> = {
+  chat: "首次采集",
+  chat_update: "重新采集",
+  feedback: "评估反馈",
+};
 </script>
 
 <template>
   <div class="card-root">
-    <a-card v-if="profileStore.profile" title="我的学习画像" class="profile-card">
-      <a-descriptions :column="2" size="small" bordered>
-        <a-descriptions-item label="专业背景">{{ profileStore.profile.major || "—" }}</a-descriptions-item>
-        <a-descriptions-item label="年级">{{ profileStore.profile.grade || "—" }}</a-descriptions-item>
-        <a-descriptions-item label="知识基础">{{ profileStore.profile.knowledge_base || "—" }}</a-descriptions-item>
-        <a-descriptions-item label="学习目标">{{ profileStore.profile.learning_goal || "—" }}</a-descriptions-item>
-        <a-descriptions-item label="学习节奏">{{ profileStore.profile.learning_pace || "—" }}</a-descriptions-item>
-        <a-descriptions-item label="认知风格">{{ profileStore.profile.cognitive_style || "—" }}</a-descriptions-item>
-        <a-descriptions-item label="薄弱点">{{ profileStore.profile.weak_points || "—" }}</a-descriptions-item>
-        <a-descriptions-item label="资源偏好">{{ profileStore.profile.resource_preference || "—" }}</a-descriptions-item>
-      </a-descriptions>
-      <a-divider />
-      <div class="summary">
-        <strong>画像总结：</strong>{{ profileStore.profile.summary || "暂无" }}
+    <a-spin :spinning="loading">
+      <!-- 无画像空状态 -->
+      <div v-if="!profile" class="empty-state">
+        <IdcardOutlined style="font-size: 64px; color: #d9d9d9; margin-bottom: 20px;" />
+        <h2>尚未完成画像采集</h2>
+        <p>与 AI 导师对话，生成你的专属学习画像</p>
+        <a-button type="primary" size="large" @click="router.push('/profile/chat')">
+          前往画像采集
+        </a-button>
       </div>
-      <div class="actions">
-        <a-button @click="router.push('/profile/chat')">重新采集</a-button>
-        <a-button type="primary" @click="router.push('/learning/1')">开始学习</a-button>
-      </div>
-    </a-card>
 
-    <a-card v-else title="学习画像">
-      <a-empty description="尚未完成画像采集">
-        <a-button type="primary" @click="router.push('/profile/chat')">前往画像采集</a-button>
-      </a-empty>
-    </a-card>
+      <template v-else>
+        <!-- ═══════ 顶部：雷达图 + 个人信息 ═══════ -->
+        <div class="top-grid">
+          <!-- 雷达图 -->
+          <div class="radar-card">
+            <h3 class="card-title">知识掌握度</h3>
+            <div v-if="hasRadarData" class="radar-chart">
+              <v-chart :option="radarOption" autoresize style="width: 100%; height: 320px;" />
+            </div>
+            <div v-else class="radar-empty">
+              <RiseOutlined style="font-size: 48px; color: #d9d9d9; margin-bottom: 12px;" />
+              <p>暂无掌握度数据</p>
+              <span style="font-size: 12px; color: #bbb;">完成节点评估后，这里将展示各方向的掌握情况与课程要求的对比</span>
+            </div>
+          </div>
+
+          <!-- 个人信息 + 学习概况 -->
+          <div class="info-panel">
+            <!-- 个人信息 -->
+            <div class="info-card">
+              <div class="info-avatar">
+                <a-avatar :size="56" :style="{ backgroundColor: '#4f6ef6', fontSize: '22px' }">
+                  {{ (authStore.user?.nickname || authStore.user?.username || "?")[0].toUpperCase() }}
+                </a-avatar>
+                <div class="info-name">
+                  <h3>{{ authStore.user?.nickname || authStore.user?.username }}</h3>
+                  <span class="info-role">{{ profile.major || "未设置专业" }} · {{ profile.grade || "未设置年级" }}</span>
+                </div>
+              </div>
+              <div class="info-details">
+                <div class="info-detail-item">
+                  <span class="detail-label">画像版本</span>
+                  <span class="detail-value">v{{ versions.length || 1 }}</span>
+                </div>
+                <div class="info-detail-item">
+                  <span class="detail-label">画像状态</span>
+                  <a-tag color="success" size="small">已完成</a-tag>
+                </div>
+                <div class="info-detail-item">
+                  <span class="detail-label">创建时间</span>
+                  <span class="detail-value">{{ profile.created_at ? new Date(profile.created_at).toLocaleDateString() : '—' }}</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 学习概况 -->
+            <div class="stats-row">
+              <div class="stat-mini">
+                <CalendarOutlined style="color: #4f6ef6;" />
+                <span class="stat-num">{{ progress?.completed_nodes_count ?? '—' }}</span>
+                <span class="stat-lbl">完成节点</span>
+              </div>
+              <div class="stat-mini">
+                <TrophyOutlined style="color: #f59e0b;" />
+                <span class="stat-num">{{ assessment?.overall_score ?? '—' }}</span>
+                <span class="stat-lbl">评估均分</span>
+              </div>
+              <div class="stat-mini">
+                <FireOutlined style="color: #ef4444;" />
+                <span class="stat-num">—</span>
+                <span class="stat-lbl">连续学习</span>
+              </div>
+              <div class="stat-mini">
+                <BookOutlined style="color: #22c55e;" />
+                <span class="stat-num">{{ progress?.total_nodes_count ?? '—' }}</span>
+                <span class="stat-lbl">总节点</span>
+              </div>
+            </div>
+
+            <!-- 操作 -->
+            <div class="info-actions">
+              <a-button @click="router.push('/profile/chat')">重新采集</a-button>
+              <a-button type="primary" @click="router.push('/learning/1')">开始学习</a-button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ═══════ 画像维度卡片 ═══════ -->
+        <div class="dimension-section">
+          <h3 class="section-title">学习画像维度</h3>
+          <div class="dimension-grid">
+            <div v-for="dim in dimensionCards" :key="dim.key" class="dim-card">
+              <div class="dim-icon" :style="{ background: dim.color + '18', color: dim.color }">
+                <component :is="dim.icon" />
+              </div>
+              <div class="dim-body">
+                <span class="dim-label">{{ dim.label }}</span>
+                <span class="dim-value">{{ dim.value || '—' }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ═══════ 版本历史 ═══════ -->
+        <div class="version-section" v-if="versions.length > 0">
+          <h3 class="section-title">画像版本历史</h3>
+          <div class="version-timeline">
+            <div v-for="(v, idx) in versions" :key="v.id" class="version-item">
+              <div class="version-dot" :class="{ current: idx === 0 }">
+                <span v-if="idx === 0">●</span>
+                <span v-else>●</span>
+              </div>
+              <div class="version-line" v-if="idx < versions.length - 1" />
+              <div class="version-info">
+                <div class="version-header">
+                  <strong>v{{ v.version }}</strong>
+                  <a-tag :color="idx === 0 ? 'blue' : 'default'" size="small">
+                    {{ idx === 0 ? '当前' : '' }}
+                  </a-tag>
+                  <span class="version-source">{{ versionSourceLabels[v.source] || v.source }}</span>
+                </div>
+                <div class="version-date">{{ v.created_at ? new Date(v.created_at).toLocaleString() : '' }}</div>
+                <div class="version-changes" v-if="v.changes_json">
+                  <span class="changes-label">画像快照</span>
+                  <pre class="changes-json">{{ v.changes_json }}</pre>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </template>
+    </a-spin>
   </div>
 </template>
 
 <style scoped>
 .card-root {
-  max-width: 800px;
+  max-width: var(--space-content-max-width);
   margin: 0 auto;
 }
-.profile-card {
-  border-radius: 8px;
+
+/* ═══════ 空状态 ═══════ */
+.empty-state {
+  text-align: center;
+  padding: 80px 24px;
 }
-.summary {
-  padding: 12px;
-  background: #f6f8fa;
-  border-radius: 6px;
-  font-size: 14px;
-  line-height: 1.7;
+
+.empty-state h2 {
+  font-size: var(--text-xl);
+  margin: 0 0 8px 0;
 }
-.actions {
-  margin-top: 20px;
+
+.empty-state p {
+  color: var(--color-text-muted);
+  margin: 0 0 24px 0;
+}
+
+/* ═══════ 顶部网格 ═══════ */
+.top-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.radar-card {
+  background: var(--color-bg-card);
+  border-radius: var(--radius-md);
+  padding: var(--space-card-padding);
+  box-shadow: var(--shadow-xs);
+}
+
+.card-title {
+  font-size: var(--text-base);
+  margin: 0 0 16px 0;
+}
+
+.radar-chart {
+  min-height: 320px;
+}
+
+.radar-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 320px;
+  color: var(--color-text-muted);
+}
+
+/* ═══════ 个人信息面板 ═══════ */
+.info-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.info-card {
+  background: var(--color-bg-card);
+  border-radius: var(--radius-md);
+  padding: var(--space-card-padding);
+  box-shadow: var(--shadow-xs);
+}
+
+.info-avatar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.info-name h3 {
+  font-size: var(--text-lg);
+  margin: 0 0 2px 0;
+}
+
+.info-role {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.info-details {
+  display: flex;
+  gap: 24px;
+  padding: 12px 0;
+  border-top: 1px solid var(--color-border-light);
+}
+
+.info-detail-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.detail-label {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.detail-value {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
+
+/* 学习概况 */
+.stats-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+.stat-mini {
+  background: var(--color-bg-card);
+  border-radius: var(--radius-sm);
+  padding: 14px 12px;
+  box-shadow: var(--shadow-xs);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.stat-num {
+  font-size: var(--text-xl);
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+
+.stat-lbl {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+/* 操作 */
+.info-actions {
   display: flex;
   gap: 12px;
   justify-content: flex-end;
+}
+
+/* ═══════ 维度卡片 ═══════ */
+.section-title {
+  font-size: var(--text-lg);
+  margin: 0 0 16px 0;
+}
+
+.dimension-section {
+  margin-bottom: 24px;
+}
+
+.dimension-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+.dim-card {
+  background: var(--color-bg-card);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  box-shadow: var(--shadow-xs);
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  transition: all var(--transition-fast);
+}
+
+.dim-card:hover {
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+}
+
+.dim-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.dim-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.dim-label {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  margin-bottom: 2px;
+}
+
+.dim-value {
+  display: block;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-text-primary);
+  word-break: break-word;
+}
+
+/* ═══════ 版本历史 ═══════ */
+.version-section {
+  background: var(--color-bg-card);
+  border-radius: var(--radius-md);
+  padding: var(--space-card-padding);
+  box-shadow: var(--shadow-xs);
+}
+
+.version-timeline {
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
+}
+
+.version-item {
+  display: flex;
+  gap: 14px;
+}
+
+.version-dot {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 14px;
+  color: var(--color-text-muted);
+}
+
+.version-dot.current {
+  color: var(--color-primary-500);
+  font-size: 16px;
+}
+
+.version-line {
+  width: 2px;
+  min-height: 20px;
+  background: var(--color-border-light);
+  margin-left: 11px;
+}
+
+.version-info {
+  flex: 1;
+  padding-bottom: 16px;
+}
+
+.version-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.version-header strong {
+  font-size: var(--text-sm);
+}
+
+.version-source {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.version-date {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  margin-bottom: 6px;
+}
+
+.changes-label {
+  font-size: var(--text-xs);
+  color: var(--color-primary-500);
+  font-weight: 500;
+}
+
+.changes-json {
+  margin-top: 4px;
+  padding: 8px 10px;
+  background: var(--color-bg-page);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+@media (max-width: 800px) {
+  .top-grid {
+    grid-template-columns: 1fr;
+  }
+  .dimension-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .stats-row {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 </style>

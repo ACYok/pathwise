@@ -37,44 +37,72 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
     """后台并发生成文档和题库资源。"""
     db = SessionLocal()
     try:
-        # 1. 从知识库检索相关 chunks
-        chunk_results = search_knowledge(db, node_name, top_k=5)
+        # 1. 从知识库检索相关 chunks（带 course_id 过滤）
+        chunk_results = search_knowledge(db, node_name, course_id=course_id, top_k=5)
         chunk_context = "\n\n".join(
             [f"---\n{c.get('content', '')}" for c in chunk_results]
         ) if chunk_results else "暂无相关教材内容"
 
-        # 2. 为每种资源类型创建 task
+        # 2. 复用 trigger 创建的 pending task，改为 running
         tasks = {}
-        for res_type, agent_cls in AGENT_CLASSES.items():
-            task = ResourceTask(
-                knowledge_node_id=knowledge_node_id,
-                resource_type=res_type,
-                status="running",
-            )
-            db.add(task)
-            db.flush()
-            tasks[res_type] = task
+        for res_type in AGENT_CLASSES:
+            existing_task = db.execute(
+                select(ResourceTask).where(
+                    ResourceTask.knowledge_node_id == knowledge_node_id,
+                    ResourceTask.resource_type == res_type,
+                    ResourceTask.status == "pending",
+                )
+            ).scalars().first()
+            if existing_task:
+                existing_task.status = "running"
+                tasks[res_type] = existing_task
+            else:
+                task = ResourceTask(
+                    knowledge_node_id=knowledge_node_id,
+                    resource_type=res_type,
+                    status="running",
+                )
+                db.add(task)
+                db.flush()
+                tasks[res_type] = task
 
         db.commit()
 
-        # 3. 并发生成资源
-        for res_type, task in tasks.items():
+        # 3. 并发生成资源（doc + quiz 优先，其余异步跟上）
+        async def _generate_one(res_type, task):
             agent_cls = AGENT_CLASSES[res_type]
-            try:
-                agent = agent_cls()
-                agent_input = AgentInput(
-                    task_data={
-                        "node_name": node_name,
-                        "category": category,
-                        "description": description,
-                        "chunk_context": chunk_context,
-                        "profile_context": profile_context,
-                        "difficulty": "medium",
-                    },
-                    context={"knowledge_node_id": knowledge_node_id, "course_id": course_id},
-                )
-                result = asyncio.run(agent.run(agent_input))
+            agent = agent_cls()
+            agent_input = AgentInput(
+                task_data={
+                    "node_name": node_name,
+                    "category": category,
+                    "description": description,
+                    "chunk_context": chunk_context,
+                    "profile_context": profile_context,
+                    "difficulty": "medium",
+                },
+                context={"knowledge_node_id": knowledge_node_id, "course_id": course_id},
+            )
+            result = await agent.run(agent_input)
+            return res_type, task, result
 
+        async def _run_all():
+            return await asyncio.gather(
+                *[_generate_one(rt, t) for rt, t in tasks.items()],
+                return_exceptions=True,
+            )
+
+        loop = asyncio.new_event_loop()
+        results = loop.run_until_complete(_run_all())
+        loop.close()
+
+        for item in results:
+            if isinstance(item, Exception):
+                logger.error(f"Resource generation failed: {item}")
+                continue
+            res_type, task, result = item
+
+            try:
                 if result.status.value == "error":
                     task.status = "error"
                     task.error_msg = result.error or "未知错误"
@@ -85,8 +113,7 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
                 title = data.get("title", f"{node_name} {res_type}")
                 content = data.get("content", "")
 
-                # 保存资源
-                item = ResourceItem(
+                item_obj = ResourceItem(
                     task_id=task.id,
                     knowledge_node_id=knowledge_node_id,
                     course_id=course_id,
@@ -97,7 +124,7 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
                     version=1,
                     source_model="deepseek-chat",
                 )
-                db.add(item)
+                db.add(item_obj)
 
                 task.status = "completed"
                 task.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -105,7 +132,7 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
                 logger.info(f"Generated {res_type} for node {knowledge_node_id}")
 
             except Exception as e:
-                logger.error(f"Failed to generate {res_type} for {knowledge_node_id}: {e}")
+                logger.error(f"Failed to save {res_type} for {knowledge_node_id}: {e}")
                 task.status = "error"
                 task.error_msg = str(e)
                 db.flush()
@@ -150,8 +177,8 @@ def trigger_resource_generation(
         select(ResourceTask).where(
             ResourceTask.knowledge_node_id == knowledge_node_id,
             ResourceTask.status.in_(["pending", "running"]),
-        )
-    ).scalar_one_or_none()
+        ).limit(1)
+    ).scalars().first()
 
     if running:
         return {

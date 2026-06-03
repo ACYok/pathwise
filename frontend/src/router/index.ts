@@ -14,8 +14,13 @@ const router = createRouter({
       path: "/",
       component: () => import("@/components/common/AppLayout.vue"),
       meta: { requiresAuth: true },
-      redirect: "/profile/chat",
+      redirect: "/dashboard",
       children: [
+        {
+          path: "dashboard",
+          name: "dashboard",
+          component: () => import("@/views/dashboard/DashboardView.vue"),
+        },
         {
           path: "profile/chat",
           name: "profile-chat",
@@ -51,6 +56,21 @@ const router = createRouter({
           name: "tutor",
           component: () => import("@/views/tutor/TutorView.vue"),
         },
+        {
+          path: "statistics",
+          name: "statistics",
+          component: () => import("@/views/statistics/StatisticsView.vue"),
+        },
+        {
+          path: "settings",
+          name: "settings",
+          component: () => import("@/views/settings/SettingsView.vue"),
+        },
+        {
+          path: "notifications",
+          name: "notifications",
+          component: () => import("@/views/notifications/NotificationsView.vue"),
+        },
       ],
     },
   ],
@@ -62,7 +82,7 @@ router.beforeEach((to, _from, next) => {
   if (to.meta.requiresAuth && !token) {
     next("/login");
   } else if (to.meta.guest && token) {
-    next("/profile/chat");
+    next("/dashboard");
   } else {
     next();
   }
