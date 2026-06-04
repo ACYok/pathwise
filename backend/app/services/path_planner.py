@@ -1,28 +1,35 @@
-"""学习路径规划服务 — 基于学生画像和知识图谱生成个性化学习路径。"""
+"""学习路径规划服务 — 基于学生画像和知识图谱生成个性化学习路径（支持动态调整）。"""
 
 import asyncio
+import json
 import logging
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agents.path_planner import AgentInput, PathPlannerAgent
-from app.models.learning_path import LearningPath, LearningPathNode, LearningPathBranch, StudentCourseProgress
+from app.agents.path_adjuster import PathAdjusterAgent
+from app.models.learning_path import LearningPath, LearningPathNode, LearningPathBranch, StudentCourseProgress, PathAdjustmentLog
 from app.models.student_profile import StudentProfile
 from app.services.knowledge_graph import get_graph_data
 from app.core.graph import query_node_detail, get_session as get_graph_session
 
 logger = logging.getLogger(__name__)
 
+# 初始规划生成的确定节点数
+INITIAL_CONFIRMED_NODES = 4
+
 
 def plan_path(db: Session, user_id: int, course_id: int) -> dict:
-    """生成个性化学习路径。
+    """生成个性化学习路径（分段规划模式）。
 
     1. 查询学生画像
     2. 查询 Neo4j 知识图谱
-    3. 调用 PathPlannerAgent
-    4. 保存学习路径到 MySQL
-    5. 更新学习进度
+    3. 调用 PathPlannerAgent 生成完整排序
+    4. 前 INITIAL_CONFIRMED_NODES 个节点创建为确定节点
+    5. 其余节点存入 candidate_nodes_json
+    6. 更新学习进度
     """
     # 1. 检查画像
     profile = db.execute(
@@ -43,7 +50,6 @@ def plan_path(db: Session, user_id: int, course_id: int) -> dict:
     if not kb:
         return {"error": "课程知识库不存在，请先在课程知识库页面上传教材", "status": "no_knowledge_base"}
 
-    # 获取课程名称
     course_name = kb.name
 
     # 3. 查询知识图谱
@@ -93,18 +99,30 @@ def plan_path(db: Session, user_id: int, course_id: int) -> dict:
     for old in old_paths:
         old.status = "archived"
 
-    # 7. 保存新路径（复用前面查到的 kb）
+    # 7. 分段存储：前 N 个作为确定节点，其余为候选池
+    confirmed = nodes_data[:INITIAL_CONFIRMED_NODES]
+    candidate = nodes_data[INITIAL_CONFIRMED_NODES:]
+
+    # 为候选节点补充 name/category（从图谱中提取）
+    graph_node_map = {n.get("id", ""): n for n in graph_data["nodes"]}
+    for cn in candidate:
+        gnode = graph_node_map.get(cn.get("knowledge_node_id", ""), {})
+        cn["name"] = gnode.get("name", cn.get("knowledge_node_id", ""))
+        cn["category"] = gnode.get("category", "")
+
     path = LearningPath(
         user_id=user_id,
         course_id=course_id,
         knowledge_base_id=kb.id,
         status="active",
+        candidate_nodes_json=json.dumps(candidate, ensure_ascii=False),
+        path_version=1,
     )
     db.add(path)
     db.flush()
 
     saved_nodes = []
-    for i, nd in enumerate(nodes_data):
+    for i, nd in enumerate(confirmed):
         order_idx = nd.get("order_index", i)
         node = LearningPathNode(
             path_id=path.id,
@@ -112,8 +130,8 @@ def plan_path(db: Session, user_id: int, course_id: int) -> dict:
             order_index=order_idx,
             status="active" if order_idx == 0 else "locked",
             suggested_duration_minutes=nd.get("suggested_duration_minutes", 30),
-            unlocked_at=None,
-            completed_at=None,
+            node_source="initial",
+            depth="standard",
         )
         db.add(node)
         db.flush()
@@ -121,35 +139,387 @@ def plan_path(db: Session, user_id: int, course_id: int) -> dict:
 
     db.commit()
 
-    # 9. 更新课程进度
-    progress = db.execute(
-        select(StudentCourseProgress).where(
-            StudentCourseProgress.user_id == user_id,
-            StudentCourseProgress.course_id == course_id,
-        )
-    ).scalar_one_or_none()
+    # 8. 更新课程进度
+    _update_progress(db, user_id, course_id, saved_nodes, path)
 
-    if not progress:
-        progress = StudentCourseProgress(
-            user_id=user_id,
-            course_id=course_id,
-            current_node_id=saved_nodes[0].id if saved_nodes else None,
-            completed_nodes_count=0,
-            total_nodes_count=len(saved_nodes),
-            status="in_progress",
-        )
-        db.add(progress)
-    else:
-        progress.current_node_id = saved_nodes[0].id if saved_nodes else None
-        progress.completed_nodes_count = 0
-        progress.total_nodes_count = len(saved_nodes)
-        progress.status = "in_progress"
-        progress.started_at = None
-        progress.completed_at = None
+    return _build_path_response(db, path, saved_nodes, result.data.get("summary", ""))
+
+
+def adjust_path_after_evaluation(
+    db: Session,
+    user_id: int,
+    path_id: int,
+    node_id: int,
+    eval_result: dict,
+) -> dict | None:
+    """评估通过后自动调整后续学习路径。
+
+    调用 PathAdjusterAgent，将调整应用到数据库，记录调整日志。
+    返回调整摘要或 None（无法调整时）。
+    """
+    path = db.get(LearningPath, path_id)
+    if not path or path.user_id != user_id:
+        return None
+
+    course_id = path.course_id
+
+    # 1. 获取知识图谱
+    graph_data = get_graph_data(course_id)
+    if not graph_data or not graph_data.get("nodes"):
+        logger.warning("No graph data, skip path adjustment")
+        return None
+
+    # 2. 构建图谱节点映射
+    graph_node_map = {n.get("id", ""): n for n in graph_data["nodes"]}
+
+    # 3. 获取当前路径所有节点
+    all_nodes = _get_path_nodes(db, path_id)
+
+    # 4. 分离已完成/已规划节点
+    completed_nodes = []
+    planned_nodes = []
+    for n in all_nodes:
+        node_info = _node_to_dict(n, graph_node_map)
+        if n.status in ("passed", "completed", "branch_passed"):
+            completed_nodes.append(node_info)
+        else:
+            planned_nodes.append(node_info)
+
+    # 5. 候选池节点
+    candidate_nodes = _parse_candidate_nodes(path.candidate_nodes_json)
+
+    # 6. 历史评估摘要
+    history_summary = _build_history_summary(db, user_id, course_id)
+
+    # 7. 学生画像
+    profile = db.execute(
+        select(StudentProfile).where(StudentProfile.user_id == user_id)
+    ).scalar_one_or_none()
+    profile_data = {}
+    if profile:
+        profile_data = {
+            "major": profile.major,
+            "grade": profile.grade,
+            "knowledge_base": profile.knowledge_base,
+            "learning_goal": profile.learning_goal,
+            "learning_pace": profile.learning_pace,
+            "weak_points": profile.weak_points,
+            "cognitive_style": profile.cognitive_style,
+        }
+
+    # 8. 调用 PathAdjusterAgent
+    agent = PathAdjusterAgent()
+    node_name = eval_result.get("node_name", "")
+    agent_input = AgentInput(
+        task_data={
+            "graph_data": graph_data,
+            "completed_nodes": completed_nodes,
+            "planned_nodes": planned_nodes,
+            "candidate_nodes": candidate_nodes,
+            "latest_eval": {
+                "node_name": node_name,
+                "score": eval_result.get("score", 0),
+                "dimension_scores": eval_result.get("dimension_scores", {}),
+                "weak_points": eval_result.get("weak_points", []),
+                "recommendation": eval_result.get("recommendation", ""),
+            },
+            "history_summary": history_summary,
+            "profile": profile_data,
+        },
+    )
+    adjust_result = asyncio.run(agent.run(agent_input))
+
+    if adjust_result.status.value == "error" or not adjust_result.data:
+        logger.warning(f"PathAdjuster failed: {adjust_result.error}")
+        return None
+
+    adjust_data = adjust_result.data
+    adjustments = adjust_data.get("adjustments", [])
+    remaining_nodes = adjust_data.get("remaining_nodes", [])
+    summary = adjust_data.get("summary", "")
+    next_suggestion = adjust_data.get("next_node_suggestion", "")
+
+    if not adjustments and not remaining_nodes:
+        return None
+
+    # 9. 应用调整到数据库
+    new_version = path.path_version + 1
+    apply_path_adjustments(db, path, adjustments, remaining_nodes, new_version)
+
+    # 10. 记录调整日志
+    log_entry = PathAdjustmentLog(
+        path_id=path_id,
+        trigger_node_id=node_id,
+        trigger_event="node_passed",
+        adjustments_json=json.dumps(adjustments, ensure_ascii=False),
+        summary=summary,
+        path_version=new_version,
+    )
+    db.add(log_entry)
     db.commit()
 
-    # 10. 构建返回数据（包含节点名称和类别）
-    return _build_path_response(db, path, saved_nodes, result.data.get("summary", ""))
+    return {
+        "adjusted": True,
+        "path_version": new_version,
+        "adjustments": adjustments,
+        "summary": summary,
+        "next_node_suggestion": next_suggestion,
+    }
+
+
+def apply_path_adjustments(
+    db: Session,
+    path: LearningPath,
+    adjustments: list[dict],
+    remaining_nodes: list[dict],
+    new_version: int,
+):
+    """将路径调整应用到数据库。
+
+    - remaining_nodes 定义了调整后的完整后续节点序列
+    - adjustments 记录了具体的变更动作
+    """
+    path_id = path.id
+
+    # 1. 获取当前节点中未完成的节点（保留已完成和当前活跃的）
+    existing_nodes = _get_path_nodes(db, path_id)
+    # 已完成/当前活跃的节点保留
+    preserved_ids = {
+        n.id for n in existing_nodes
+        if n.status in ("passed", "completed", "branch_passed", "active", "branching")
+    }
+
+    # 2. 删除旧的未完成节点（状态为 locked 的）
+    for n in existing_nodes:
+        if n.status == "locked" and n.id not in preserved_ids:
+            db.delete(n)
+    db.flush()
+
+    # 3. 获取当前最大 order_index
+    max_order = 0
+    for n in existing_nodes:
+        if n.id in preserved_ids and n.order_index > max_order:
+            max_order = n.order_index
+
+    # 4. 收集已保留节点的 knowledge_node_id（用于去重）
+    preserved_knowledge_ids = {
+        n.knowledge_node_id for n in existing_nodes
+        if n.id in preserved_ids
+    }
+
+    # 5. 根据 remaining_nodes 分段创建后续节点
+    #    只推进前 PROMOTE_COUNT 个，其余留在候选池继续待定
+    #    处理 adjustment 中的 skip 动作 + 已存在节点的去重
+    PROMOTE_COUNT = 4  # 每次调整最多推进 4 个节点到确定状态
+
+    skipped_ids = set()
+    for adj in adjustments:
+        if adj.get("action") == "skip":
+            skipped_ids.add(adj.get("target_node_id", ""))
+
+    # 过滤：跳过被标记 skip 的 + 已存在（去重）
+    valid_remaining = [
+        rn for rn in remaining_nodes
+        if rn.get("knowledge_node_id", "") not in skipped_ids
+        and rn.get("knowledge_node_id", "") not in preserved_knowledge_ids
+    ]
+
+    # 前 PROMOTE_COUNT 个转为确定节点
+    to_promote = valid_remaining[:PROMOTE_COUNT]
+    to_keep_candidate = valid_remaining[PROMOTE_COUNT:]
+
+    order_seq = max_order
+    for rn in to_promote:
+        nid = rn.get("knowledge_node_id", "")
+        depth = rn.get("depth", "standard")
+        order_seq += 1
+        duration = rn.get("suggested_duration_minutes", 30)
+        reason = rn.get("reason", "")
+
+        # 根据 depth 调整时长
+        if depth == "basic":
+            duration = max(15, int(duration * 0.6))
+        elif depth == "deep":
+            duration = min(90, int(duration * 1.5))
+
+        node = LearningPathNode(
+            path_id=path_id,
+            knowledge_node_id=nid,
+            order_index=order_seq,
+            status="locked",
+            suggested_duration_minutes=duration,
+            node_source="adjusted",
+            depth=depth,
+            adjustment_reason=reason if reason else None,
+        )
+        db.add(node)
+
+    db.flush()
+
+    # 6. 更新路径版本和候选池
+    #    未推进的节点留在候选池中（保持分段规划模式）
+    path.path_version = new_version
+
+    # 保存剩余节点为候选池（补充 Neo4j 中的 name/category）
+    from app.services.knowledge_graph import get_graph_data
+    try:
+        graph_data = get_graph_data(path.course_id)
+        graph_node_map = {n.get("id", ""): n for n in graph_data.get("nodes", [])}
+    except Exception:
+        graph_node_map = {}
+
+    enriched_candidates = []
+    for cn in to_keep_candidate:
+        nid = cn.get("knowledge_node_id", "")
+        gnode = graph_node_map.get(nid, {})
+        enriched_candidates.append({
+            "knowledge_node_id": nid,
+            "name": gnode.get("name", cn.get("name", nid)),
+            "category": gnode.get("category", cn.get("category", "")),
+            "suggested_duration_minutes": cn.get("suggested_duration_minutes", 30),
+            "depth": cn.get("depth", "standard"),
+            "reason": cn.get("reason", ""),
+        })
+
+    path.candidate_nodes_json = json.dumps(enriched_candidates, ensure_ascii=False) if enriched_candidates else None
+    db.flush()
+
+    # 7. 更新进度统计
+    progress = db.execute(
+        select(StudentCourseProgress).where(
+            StudentCourseProgress.user_id == path.user_id,
+            StudentCourseProgress.course_id == path.course_id,
+        )
+    ).scalar_one_or_none()
+    if progress:
+        all_current = _get_path_nodes(db, path_id)
+        progress.total_nodes_count = len(all_current)
+
+
+def promote_candidate_to_node(db: Session, path_id: int, count: int = 3) -> list[LearningPathNode]:
+    """从候选池中提升节点到确定状态（当确定节点不足时自动调用）。"""
+    path = db.get(LearningPath, path_id)
+    if not path:
+        return []
+
+    candidate_nodes = _parse_candidate_nodes(path.candidate_nodes_json)
+    if not candidate_nodes:
+        return []
+
+    # 取前 count 个候选节点
+    to_promote = candidate_nodes[:count]
+    remaining = candidate_nodes[count:]
+
+    # 更新候选池
+    path.candidate_nodes_json = json.dumps(remaining, ensure_ascii=False) if remaining else None
+
+    # 获取当前最大 order_index
+    existing_nodes = _get_path_nodes(db, path_id)
+    max_order = max((n.order_index for n in existing_nodes), default=-1)
+
+    promoted = []
+    for i, cn in enumerate(to_promote):
+        node = LearningPathNode(
+            path_id=path_id,
+            knowledge_node_id=cn.get("knowledge_node_id", ""),
+            order_index=max_order + 1 + i,
+            status="locked",
+            suggested_duration_minutes=cn.get("suggested_duration_minutes", 30),
+            node_source="adjusted",
+            depth=cn.get("depth", "standard"),
+        )
+        db.add(node)
+        db.flush()
+        promoted.append(node)
+
+    db.commit()
+    return promoted
+
+
+def adjust_path(db: Session, user_id: int, path_id: int) -> dict:
+    """手动触发路径调整（从评估接口调用或前端手动触发）。
+
+    使用最近完成的节点评估数据作为触发条件。
+    """
+    path = db.get(LearningPath, path_id)
+    if not path or path.user_id != user_id:
+        return {"error": "路径不存在或无权限", "status": "not_found"}
+
+    # 获取最近完成的节点
+    recent_node = db.execute(
+        select(LearningPathNode).where(
+            LearningPathNode.path_id == path_id,
+            LearningPathNode.status.in_(["passed", "completed"]),
+        ).order_by(LearningPathNode.completed_at.desc()).limit(1)
+    ).scalar_one_or_none()
+
+    if not recent_node:
+        return {"error": "没有已完成的节点，无法调整路径", "status": "no_completed_node"}
+
+    # 获取节点名称
+    node_name = _get_node_name(recent_node.knowledge_node_id)
+
+    # 构建模拟的评估结果
+    eval_result = {
+        "node_name": node_name,
+        "score": 80,
+        "dimension_scores": {},
+        "weak_points": [],
+        "recommendation": "",
+    }
+
+    # 尝试从最近的反馈事件获取实际评估数据
+    from app.models.assessment import FeedbackEvent
+    event = db.execute(
+        select(FeedbackEvent).where(
+            FeedbackEvent.user_id == user_id,
+            FeedbackEvent.node_id == recent_node.id,
+        ).order_by(FeedbackEvent.created_at.desc()).limit(1)
+    ).scalar_one_or_none()
+
+    if event and event.source_data_json:
+        try:
+            source = json.loads(event.source_data_json)
+            eval_result["score"] = source.get("score", 80)
+            eval_result["weak_points"] = source.get("weak_points", [])
+        except json.JSONDecodeError:
+            pass
+
+    result = adjust_path_after_evaluation(db, user_id, path_id, recent_node.id, eval_result)
+    if not result:
+        return {"adjusted": False, "reason": "无需调整或调整失败"}
+
+    updated_path = _build_path_response(db, path, _get_path_nodes(db, path_id), "")
+    return {"adjusted": True, "adjustment": result, "path": updated_path}
+
+
+def get_path_adjustments(db: Session, path_id: int) -> list[dict]:
+    """获取路径调整历史。"""
+    logs = db.execute(
+        select(PathAdjustmentLog).where(
+            PathAdjustmentLog.path_id == path_id,
+        ).order_by(PathAdjustmentLog.created_at.desc())
+    ).scalars().all()
+
+    result = []
+    for log in logs:
+        adjustments = []
+        if log.adjustments_json:
+            try:
+                adjustments = json.loads(log.adjustments_json)
+            except json.JSONDecodeError:
+                pass
+
+        result.append({
+            "id": log.id,
+            "trigger_event": log.trigger_event,
+            "adjustments": adjustments,
+            "summary": log.summary,
+            "path_version": log.path_version,
+            "created_at": log.created_at.isoformat() if log.created_at else None,
+        })
+
+    return result
 
 
 def get_path_detail(db: Session, path_id: int) -> dict | None:
@@ -158,13 +528,8 @@ def get_path_detail(db: Session, path_id: int) -> dict | None:
     if not path:
         return None
 
-    nodes = db.execute(
-        select(LearningPathNode)
-        .where(LearningPathNode.path_id == path_id)
-        .order_by(LearningPathNode.order_index)
-    ).scalars().all()
-
-    return _build_path_response(db, path, list(nodes), "")
+    nodes = _get_path_nodes(db, path_id)
+    return _build_path_response(db, path, nodes, "")
 
 
 def get_current_path(db: Session, user_id: int, course_id: int) -> dict | None:
@@ -180,17 +545,21 @@ def get_current_path(db: Session, user_id: int, course_id: int) -> dict | None:
     if not path:
         return None
 
-    nodes = db.execute(
-        select(LearningPathNode)
-        .where(LearningPathNode.path_id == path.id)
-        .order_by(LearningPathNode.order_index)
-    ).scalars().all()
+    nodes = _get_path_nodes(db, path_id=path.id)
+    response = _build_path_response(db, path, nodes, "")
 
-    return _build_path_response(db, path, list(nodes), "")
+    # 检查是否需要自动提升候选节点
+    locked_count = sum(1 for n in nodes if n.status == "locked")
+    if locked_count <= 1 and path.candidate_nodes_json:
+        promote_candidate_to_node(db, path.id, count=3)
+        nodes = _get_path_nodes(db, path_id=path.id)
+        response = _build_path_response(db, path, nodes, "")
+
+    return response
 
 
 def evaluate_node(db: Session, user_id: int, node_id: int, result: str) -> dict:
-    """评价学习节点。
+    """评价学习节点（向后兼容的简易接口）。
 
     result = "passed": 节点通过，解锁下一个。
     result = "need_reinforce": 节点不牢固，创建补强分支，状态变为 branching。
@@ -219,7 +588,7 @@ def evaluate_branch(db: Session, user_id: int, branch_id: int, result: str) -> d
     """评价补强分支。
 
     result = "passed": 分支通过，原始节点标记为 passed，解锁下一个。
-    result = "need_reinforce": 分支不通过，节点保持 branching，分支保持 pending，不创建新分支。
+    result = "need_reinforce": 分支不通过，节点保持 branching，分支保持 pending。
     """
     branch = db.get(LearningPathBranch, branch_id)
     if not branch:
@@ -244,72 +613,7 @@ def evaluate_branch(db: Session, user_id: int, branch_id: int, result: str) -> d
         db.flush()
         return _pass_node(db, user_id, node, path)
     else:
-        # 不创建新分支，节点保持 branching，分支保持 pending
-        # 前端重新进入副本节点继续学习
         return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
-
-
-def _pass_node(db: Session, user_id: int, node: LearningPathNode, path) -> dict:
-    """节点通过：标记 passed，解锁下一个，更新进度。"""
-    from datetime import datetime, timezone
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    node.status = "passed"
-    node.completed_at = now
-    db.flush()
-
-    # 查找下一个节点
-    next_node = db.execute(
-        select(LearningPathNode).where(
-            LearningPathNode.path_id == node.path_id,
-            LearningPathNode.order_index > node.order_index,
-        ).order_by(LearningPathNode.order_index).limit(1)
-    ).scalar_one_or_none()
-
-    if next_node:
-        next_node.status = "active"
-        next_node.unlocked_at = now
-    else:
-        path.status = "completed"
-    db.flush()
-
-    # 更新进度
-    progress = db.execute(
-        select(StudentCourseProgress).where(
-            StudentCourseProgress.user_id == user_id,
-            StudentCourseProgress.course_id == path.course_id,
-        )
-    ).scalar_one_or_none()
-
-    if progress:
-        from sqlalchemy import func as sql_func
-
-        progress.completed_nodes_count = db.execute(
-            select(sql_func.count()).where(
-                LearningPathNode.path_id == path.id,
-                LearningPathNode.status == "passed",
-            )
-        ).scalar() or 0
-        progress.current_node_id = next_node.id if next_node else None
-        if not next_node:
-            progress.status = "completed"
-            progress.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
-
-    db.commit()
-    return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
-
-
-def _reinforce_node(db: Session, node: LearningPathNode, path, reason: str = "") -> dict:
-    """节点不牢固，创建补强分支。可选的 reason 存储补强上下文 JSON。"""
-    branch = LearningPathBranch(
-        node_id=node.id,
-        reason=reason,
-        status="pending",
-    )
-    db.add(branch)
-    node.status = "branching"
-    db.flush()
-    db.commit()
-    return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
 
 
 def get_course_progress(db: Session, user_id: int, course_id: int) -> dict:
@@ -346,6 +650,59 @@ def get_course_progress(db: Session, user_id: int, course_id: int) -> dict:
 # ---- 内部函数 ----
 
 
+def _pass_node(db: Session, user_id: int, node: LearningPathNode, path) -> dict:
+    """节点通过：标记 passed，解锁下一个，更新进度。"""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    node.status = "passed"
+    node.completed_at = now
+    db.flush()
+
+    # 查找下一个节点
+    next_node = db.execute(
+        select(LearningPathNode).where(
+            LearningPathNode.path_id == node.path_id,
+            LearningPathNode.order_index > node.order_index,
+        ).order_by(LearningPathNode.order_index).limit(1)
+    ).scalar_one_or_none()
+
+    if next_node:
+        next_node.status = "active"
+        next_node.unlocked_at = now
+    else:
+        # 检查候选池是否有节点可以自动提升
+        if path.candidate_nodes_json:
+            promoted = promote_candidate_to_node(db, path.id, count=3)
+            if promoted:
+                promoted[0].status = "active"
+                promoted[0].unlocked_at = now
+                next_node = promoted[0]
+
+        if not next_node:
+            path.status = "completed"
+
+    db.flush()
+
+    # 更新进度
+    _update_progress_counts(db, user_id, path)
+
+    db.commit()
+    return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
+
+
+def _reinforce_node(db: Session, node: LearningPathNode, path, reason: str = "") -> dict:
+    """节点不牢固，创建补强分支。"""
+    branch = LearningPathBranch(
+        node_id=node.id,
+        reason=reason,
+        status="pending",
+    )
+    db.add(branch)
+    node.status = "branching"
+    db.flush()
+    db.commit()
+    return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
+
+
 def _get_path_nodes(db: Session, path_id: int) -> list[LearningPathNode]:
     return list(
         db.execute(
@@ -356,6 +713,42 @@ def _get_path_nodes(db: Session, path_id: int) -> list[LearningPathNode]:
     )
 
 
+def _get_node_name(knowledge_node_id: str) -> str:
+    try:
+        with get_graph_session() as session:
+            detail = query_node_detail(session, knowledge_node_id)
+            if detail:
+                return detail.get("name", knowledge_node_id)
+    except Exception:
+        pass
+    return knowledge_node_id
+
+
+def _parse_candidate_nodes(candidate_json: str | None) -> list[dict]:
+    if not candidate_json:
+        return []
+    try:
+        return json.loads(candidate_json)
+    except json.JSONDecodeError:
+        return []
+
+
+def _node_to_dict(n: LearningPathNode, graph_node_map: dict) -> dict:
+    """将 LearningPathNode 转为 API 用的字典格式。"""
+    gnode = graph_node_map.get(n.knowledge_node_id, {})
+    return {
+        "id": n.id,
+        "knowledge_node_id": n.knowledge_node_id,
+        "name": gnode.get("name", n.knowledge_node_id),
+        "category": gnode.get("category", ""),
+        "order_index": n.order_index,
+        "status": n.status,
+        "depth": n.depth or "standard",
+        "node_source": n.node_source or "initial",
+        "suggested_duration_minutes": n.suggested_duration_minutes,
+    }
+
+
 def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPathNode], summary: str) -> dict:
     """将路径和节点列表转为 API 响应格式，补充 Neo4j 知识点名称和类别。"""
     node_list = []
@@ -364,7 +757,6 @@ def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPa
         category = ""
         description = ""
         branch_id = None
-        # 从 Neo4j 获取节点详情
         try:
             with get_graph_session() as session:
                 detail = query_node_detail(session, n.knowledge_node_id)
@@ -395,10 +787,16 @@ def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPa
             "order_index": n.order_index,
             "status": n.status,
             "suggested_duration_minutes": n.suggested_duration_minutes,
+            "node_source": n.node_source or "initial",
+            "depth": n.depth or "standard",
+            "adjustment_reason": n.adjustment_reason,
             "unlocked_at": n.unlocked_at.isoformat() if n.unlocked_at else None,
             "completed_at": n.completed_at.isoformat() if n.completed_at else None,
             "branch_id": branch_id,
         })
+
+    # 解析候选节点
+    candidate_nodes = _parse_candidate_nodes(path.candidate_nodes_json)
 
     return {
         "id": path.id,
@@ -406,6 +804,112 @@ def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPa
         "course_id": path.course_id,
         "status": path.status,
         "nodes": node_list,
+        "candidate_nodes": candidate_nodes,
+        "path_version": path.path_version or 1,
         "summary": summary,
         "created_at": path.created_at.isoformat() if path.created_at else None,
     }
+
+
+def _build_history_summary(db: Session, user_id: int, course_id: int) -> str:
+    """构建历史评估摘要文本。"""
+    from app.models.assessment import FeedbackEvent
+
+    events = db.execute(
+        select(FeedbackEvent).where(
+            FeedbackEvent.user_id == user_id,
+            FeedbackEvent.course_id == course_id,
+            FeedbackEvent.event_type.in_(["node_passed", "node_reinforced", "branch_passed"]),
+        ).order_by(FeedbackEvent.created_at).limit(20)
+    ).scalars().all()
+
+    if not events:
+        return "暂无历史评估数据"
+
+    lines = []
+    scores = []
+    for evt in events:
+        if evt.source_data_json:
+            try:
+                data = json.loads(evt.source_data_json)
+                name = data.get("node_name", "未知")
+                score = data.get("score", "N/A")
+                lines.append(f"- [{evt.event_type}] {name}: 得分 {score}")
+                if isinstance(score, (int, float)):
+                    scores.append(score)
+            except json.JSONDecodeError:
+                pass
+
+    trend = ""
+    if len(scores) >= 2:
+        if scores[-1] > scores[-2] + 10:
+            trend = "趋势：上升 ↑"
+        elif scores[-1] < scores[-2] - 10:
+            trend = "趋势：下降 ↓"
+        else:
+            trend = "趋势：稳定 →"
+
+    summary = "\n".join(lines[:15])
+    if trend:
+        summary += f"\n{trend}"
+    return summary
+
+
+def _update_progress(db: Session, user_id: int, course_id: int, saved_nodes: list, path: LearningPath):
+    """创建/更新课程学习进度。"""
+    progress = db.execute(
+        select(StudentCourseProgress).where(
+            StudentCourseProgress.user_id == user_id,
+            StudentCourseProgress.course_id == course_id,
+        )
+    ).scalar_one_or_none()
+
+    if not progress:
+        progress = StudentCourseProgress(
+            user_id=user_id,
+            course_id=course_id,
+            current_node_id=saved_nodes[0].id if saved_nodes else None,
+            completed_nodes_count=0,
+            total_nodes_count=len(saved_nodes),
+            status="in_progress",
+        )
+        db.add(progress)
+    else:
+        progress.current_node_id = saved_nodes[0].id if saved_nodes else None
+        progress.completed_nodes_count = 0
+        progress.total_nodes_count = len(saved_nodes)
+        progress.status = "in_progress"
+        progress.started_at = None
+        progress.completed_at = None
+    db.commit()
+
+
+def _update_progress_counts(db: Session, user_id: int, path):
+    """更新学习进度计数。"""
+    progress = db.execute(
+        select(StudentCourseProgress).where(
+            StudentCourseProgress.user_id == user_id,
+            StudentCourseProgress.course_id == path.course_id,
+        )
+    ).scalar_one_or_none()
+
+    if progress:
+        from sqlalchemy import func as sql_func
+
+        progress.completed_nodes_count = db.execute(
+            select(sql_func.count()).where(
+                LearningPathNode.path_id == path.id,
+                LearningPathNode.status.in_(["passed", "completed"]),
+            )
+        ).scalar() or 0
+
+        all_nodes = _get_path_nodes(db, path.id)
+        progress.total_nodes_count = len(all_nodes)
+
+        # 查找当前活跃节点
+        active = [n for n in all_nodes if n.status == "active"]
+        progress.current_node_id = active[0].id if active else None
+
+        if not active and path.status != "active":
+            progress.status = "completed"
+            progress.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)

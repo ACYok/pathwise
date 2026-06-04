@@ -26,6 +26,9 @@ class NodeEvaluationResponse(BaseModel):
     recommendation: str
     reinforcement_content: str | None = None
     branch_id: int | None = None
+    path: dict | None = None
+    path_adjusted: bool = False
+    path_adjustment: dict | None = None
 
 
 class BranchEvaluationRequest(BaseModel):
@@ -45,6 +48,9 @@ class BranchEvaluationResponse(BaseModel):
     recommendation: str
     reinforcement_content: str | None = None
     branch_id: int | None = None
+    path: dict | None = None
+    path_adjusted: bool = False
+    path_adjustment: dict | None = None
 
 
 class CourseAssessmentResponse(BaseModel):

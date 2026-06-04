@@ -142,6 +142,37 @@ def generate_branch_content(
     return ApiResponse(data=result)
 
 
+@router.post("/adjust", response_model=ApiResponse)
+def adjust_path(
+    path_id: int = Query(..., ge=1, description="路径 ID"),
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """手动触发学习路径动态调整（基于最近完成的节点评估数据）。"""
+    user = auth_service.get_current_user(cred.credentials, db)
+
+    result = path_service.adjust_path(db, user.id, path_id)
+
+    if result.get("error"):
+        return ApiResponse(code=-1, message=result["error"], data=result)
+
+    return ApiResponse(data=result)
+
+
+@router.get("/adjustments/{path_id}", response_model=ApiResponse)
+def get_path_adjustments(
+    path_id: int,
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """获取某路径的调整历史。"""
+    auth_service.get_current_user(cred.credentials, db)
+
+    result = path_service.get_path_adjustments(db, path_id)
+
+    return ApiResponse(data=result)
+
+
 @router.get("/progress/course", response_model=ApiResponse)
 def get_course_progress(
     course_id: int = Query(1, ge=1),

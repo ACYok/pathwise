@@ -88,7 +88,7 @@ def evaluate_node_with_llm(
     eval_data = result.data if result.data else {}
 
     if eval_data.get("passed"):
-        # 通过 → 标记节点 + 增量更新画像
+        # 通过 → 标记节点 + 增量更新画像 + 动态调整路径
         path_response = _pass_node(db, user_id, node, path)
 
         _incremental_update_profile(db, user_id, node_name, eval_data)
@@ -97,6 +97,20 @@ def evaluate_node_with_llm(
             db, user_id, path.course_id, "node_passed", node_id,
             source_data={"score": eval_data.get("score"), "node_name": node_name},
         )
+
+        # ★ 触发动态路径调整
+        path_adjustment = None
+        try:
+            from app.services.path_planner import adjust_path_after_evaluation
+            path_adjustment = adjust_path_after_evaluation(
+                db, user_id, path.id, node_id,
+                {"node_name": node_name, "score": eval_data.get("score", 0),
+                 "dimension_scores": eval_data.get("dimension_scores", {}),
+                 "weak_points": eval_data.get("weak_points", []),
+                 "recommendation": eval_data.get("recommendation", "")},
+            )
+        except Exception as e:
+            logger.warning(f"Path adjustment failed (non-critical): {e}")
 
         return {
             "node_id": node_id,
@@ -109,6 +123,8 @@ def evaluate_node_with_llm(
             "reinforcement_content": None,
             "branch_id": None,
             "path": path_response,
+            "path_adjusted": path_adjustment is not None,
+            "path_adjustment": path_adjustment,
         }
 
     else:
@@ -221,7 +237,7 @@ def evaluate_branch_with_llm(
     eval_data = result.data if result.data else {}
 
     if eval_data.get("passed"):
-        # 通过 → 标记分支完成，原始节点 passed，解锁下一个
+        # 通过 → 标记分支完成，原始节点 passed，解锁下一个 + 动态调整路径
         branch.status = "completed"
         db.flush()
 
@@ -234,6 +250,20 @@ def evaluate_branch_with_llm(
             source_data={"score": eval_data.get("score"), "node_name": node_name},
         )
 
+        # ★ 触发动态路径调整
+        path_adjustment = None
+        try:
+            from app.services.path_planner import adjust_path_after_evaluation
+            path_adjustment = adjust_path_after_evaluation(
+                db, user_id, path.id, node.id,
+                {"node_name": node_name, "score": eval_data.get("score", 0),
+                 "dimension_scores": eval_data.get("dimension_scores", {}),
+                 "weak_points": eval_data.get("weak_points", []),
+                 "recommendation": eval_data.get("recommendation", "")},
+            )
+        except Exception as e:
+            logger.warning(f"Path adjustment failed (non-critical): {e}")
+
         return {
             "node_id": node.id,
             "passed": True,
@@ -245,6 +275,8 @@ def evaluate_branch_with_llm(
             "reinforcement_content": None,
             "branch_id": branch.id,
             "path": path_response,
+            "path_adjusted": path_adjustment is not None,
+            "path_adjustment": path_adjustment,
         }
 
     else:

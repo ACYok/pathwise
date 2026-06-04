@@ -10,9 +10,21 @@ export interface PathNode {
   order_index: number;
   status: string;
   suggested_duration_minutes: number;
+  node_source: string;  // initial / adjusted / reinforced
+  depth: string;        // basic / standard / deep
+  adjustment_reason: string | null;
   unlocked_at: string | null;
   completed_at: string | null;
   branch_id: number | null;
+}
+
+export interface CandidateNode {
+  knowledge_node_id: string;
+  name: string;
+  category: string;
+  order_index: number;
+  suggested_duration_minutes: number;
+  reason: string;
 }
 
 export interface LearningPath {
@@ -21,6 +33,8 @@ export interface LearningPath {
   course_id: number;
   status: string;
   nodes: PathNode[];
+  candidate_nodes: CandidateNode[];
+  path_version: number;
   summary: string;
   created_at: string | null;
 }
@@ -42,6 +56,33 @@ export interface BranchContent {
   content: string;
   resource_id: number;
   cached: boolean;
+}
+
+export interface PathAdjustmentItem {
+  action: string;       // skip / insert / reorder / deepen / compress
+  target_node_id: string;
+  before_node_id: string | null;
+  depth: string;
+  reason: string;
+}
+
+export interface PathAdjustment {
+  adjusted: boolean;
+  reason?: string;
+  path_version?: number;
+  adjustments?: PathAdjustmentItem[];
+  summary?: string;
+  next_node_suggestion?: string;
+  path?: LearningPath;
+}
+
+export interface PathAdjustmentLog {
+  id: number;
+  trigger_event: string;
+  adjustments: PathAdjustmentItem[];
+  summary: string;
+  path_version: number;
+  created_at: string | null;
 }
 
 export function planPath(courseId: number = 1) {
@@ -78,6 +119,16 @@ export function evaluateBranch(branchId: number, result: string) {
 
 export function generateBranchContent(branchId: number) {
   return client.post<ApiResponse<BranchContent>>(`/api/path/branch/${branchId}/generate-content`);
+}
+
+export function adjustPath(pathId: number) {
+  return client.post<ApiResponse<PathAdjustment>>("/api/path/adjust", null, {
+    params: { path_id: pathId },
+  });
+}
+
+export function getAdjustmentHistory(pathId: number) {
+  return client.get<ApiResponse<PathAdjustmentLog[]>>(`/api/path/adjustments/${pathId}`);
 }
 
 export function getCourseProgress(courseId: number = 1) {

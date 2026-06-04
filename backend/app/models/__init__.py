@@ -1,7 +1,7 @@
 from app.models.user import User
 from app.models.student_profile import StudentProfile, StudentProfileVersion, Course
 from app.models.course_material import CourseKnowledgeBase, CourseMaterial, CourseMaterialChunk
-from app.models.learning_path import LearningPath, LearningPathNode, LearningPathBranch, StudentCourseProgress
+from app.models.learning_path import LearningPath, LearningPathNode, LearningPathBranch, StudentCourseProgress, PathAdjustmentLog
 from app.models.resource import ResourceTask, ResourceItem
 from app.models.assessment import ConversationLog, CourseLearningAssessment, FeedbackEvent, PathNodeResourceMap
 
@@ -23,4 +23,5 @@ __all__ = [
     "CourseLearningAssessment",
     "FeedbackEvent",
     "PathNodeResourceMap",
+    "PathAdjustmentLog",
 ]

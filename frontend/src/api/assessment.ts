@@ -33,6 +33,20 @@ export interface NodeEvaluationResult {
   reinforcement_content: string | null;
   branch_id: number | null;
   path?: Record<string, unknown>;
+  path_adjusted?: boolean;
+  path_adjustment?: {
+    adjusted: boolean;
+    path_version: number;
+    adjustments: Array<{
+      action: string;
+      target_node_id: string;
+      before_node_id: string | null;
+      depth: string;
+      reason: string;
+    }>;
+    summary: string;
+    next_node_suggestion: string;
+  } | null;
 }
 
 export interface CourseAssessmentResult {

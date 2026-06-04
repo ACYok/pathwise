@@ -330,8 +330,22 @@ onBeforeUnmount(() => { clearClassroomPolling(); if (resourcePollTimer) clearInt
               <h4>薄弱环节</h4>
               <a-tag v-for="(wp, i) in evalResult.weak_points" :key="i" color="warning" style="margin:4px;">{{ wp }}</a-tag>
             </div>
+
+            <!-- 路径调整通知 -->
+            <div v-if="evalResult.path_adjusted && evalResult.path_adjustment" class="path-adjust-notice">
+              <a-alert type="info" show-icon :message="'学习路径已自动调整'" :description="evalResult.path_adjustment.summary || '后续节点已根据你的表现进行调整'" />
+              <div v-if="evalResult.path_adjustment.adjustments?.length" class="adj-changes">
+                <div v-for="(adj, i) in evalResult.path_adjustment.adjustments" :key="i" class="adj-change-item">
+                  <a-tag :color="adj.action === 'skip' ? 'default' : adj.action === 'insert' ? 'green' : adj.action === 'deepen' ? 'orange' : 'blue'" size="small">
+                    {{ adj.action === 'skip' ? '跳过' : adj.action === 'insert' ? '新增' : adj.action === 'reorder' ? '排序' : adj.action === 'deepen' ? '深入' : adj.action === 'compress' ? '快速' : adj.action }}
+                  </a-tag>
+                  <span style="font-size:13px;color:#6b7280;">{{ adj.reason }}</span>
+                </div>
+              </div>
+            </div>
+
             <div class="eval-actions">
-              <a-button v-if="evalResult.passed" type="primary" size="large" @click="goBack">返回课程地图</a-button>
+              <a-button v-if="evalResult.passed" type="primary" size="large" @click="goBack">查看更新后的课程地图</a-button>
               <a-button v-else-if="isBranch" type="primary" size="large" @click="continueStudy">继续巩固学习</a-button>
               <a-button v-else type="primary" size="large" @click="goBack">返回查看补强分支</a-button>
             </div>
@@ -518,6 +532,28 @@ onBeforeUnmount(() => { clearClassroomPolling(); if (resourcePollTimer) clearInt
 .weak-pts { margin-top: 12px; }
 .weak-pts h4 { margin-bottom: 8px; }
 .eval-actions { margin-top: 20px; }
+
+/* ── 路径调整通知 ── */
+.path-adjust-notice {
+  margin-top: 16px;
+  padding: 12px;
+  background: #eff3ff;
+  border-radius: var(--radius-md);
+  border: 1px solid #dce5ff;
+}
+
+.adj-changes {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.adj-change-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 
 /* ── 右侧面板 ── */
 .study-sidebar {
