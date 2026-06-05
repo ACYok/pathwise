@@ -89,17 +89,6 @@ def _save_profile(db: Session, user_id: int, data: dict) -> StudentProfile:
     existing = db.query(StudentProfile).filter(StudentProfile.user_id == user_id).first()
 
     if existing:
-        old_snapshot = json.dumps({
-            "major": existing.major,
-            "grade": existing.grade,
-            "knowledge_base": existing.knowledge_base,
-            "learning_goal": existing.learning_goal,
-            "learning_pace": existing.learning_pace,
-            "cognitive_style": existing.cognitive_style,
-            "weak_points": existing.weak_points,
-            "resource_preference": existing.resource_preference,
-        }, ensure_ascii=False)
-
         existing.major = data.get("major")
         existing.grade = data.get("grade")
         existing.knowledge_base = data.get("knowledge_base")
@@ -126,10 +115,9 @@ def _save_profile(db: Session, user_id: int, data: dict) -> StudentProfile:
         )
         db.add(profile)
         db.flush()
-        old_snapshot = None
         is_update = False
 
-    # 记录版本
+    # 记录版本（存更新后的新数据，确保版本历史 = 当时的实际画像）
     version_num = 1
     if is_update:
         latest = (
@@ -141,10 +129,21 @@ def _save_profile(db: Session, user_id: int, data: dict) -> StudentProfile:
         if latest:
             version_num = latest.version + 1
 
+    new_snapshot = json.dumps({
+        "major": profile.major,
+        "grade": profile.grade,
+        "knowledge_base": profile.knowledge_base,
+        "learning_goal": profile.learning_goal,
+        "learning_pace": profile.learning_pace,
+        "cognitive_style": profile.cognitive_style,
+        "weak_points": profile.weak_points,
+        "resource_preference": profile.resource_preference,
+    }, ensure_ascii=False)
+
     version = StudentProfileVersion(
         profile_id=profile.id,
         version=version_num,
-        changes_json=old_snapshot or json.dumps(data, ensure_ascii=False),
+        changes_json=new_snapshot,
         source="chat" if not is_update else "chat_update",
     )
     db.add(version)

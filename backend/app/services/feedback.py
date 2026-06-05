@@ -94,17 +94,28 @@ def apply_feedback_to_profile(db: Session, user_id: int, course_id: int) -> dict
 
     db.commit()
 
-    # 创建版本快照
+    # 创建版本快照（存更新后的完整画像）
     from sqlalchemy import func as sql_func
 
     version_count = db.execute(
         select(sql_func.count()).where(StudentProfileVersion.profile_id == profile.id)
     ).scalar() or 0
 
+    new_snapshot = json.dumps({
+        "major": profile.major,
+        "grade": profile.grade,
+        "knowledge_base": profile.knowledge_base,
+        "learning_goal": profile.learning_goal,
+        "learning_pace": profile.learning_pace,
+        "cognitive_style": profile.cognitive_style,
+        "weak_points": profile.weak_points,
+        "resource_preference": profile.resource_preference,
+    }, ensure_ascii=False)
+
     version = StudentProfileVersion(
         profile_id=profile.id,
         version=version_count + 1,
-        changes_json=json.dumps(old_snapshot, ensure_ascii=False),
+        changes_json=new_snapshot,
         source="feedback",
     )
     db.add(version)

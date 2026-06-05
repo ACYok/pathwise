@@ -38,17 +38,19 @@ const progress = ref<CourseProgress | null>(null);
 const assessment = ref<CourseAssessmentResult | null>(null);
 const versions = ref<any[]>([]);
 const radarData = ref<{ dimensions: string[]; requirement: number[]; mastery: number[]; max: number } | null>(null);
+const studyDays = ref(0);
+const streakDays = ref(0);
 
 const profile = computed(() => profileStore.profile);
 
 const dimensionCards = computed(() => {
   if (!profile.value) return [];
   return [
-    { key: "major", label: "专业背景", icon: BookOutlined, color: "#4f6ef6", value: profile.value.major },
+    { key: "major", label: "专业背景", icon: BookOutlined, color: "#2d8c5e", value: profile.value.major },
     { key: "grade", label: "年级", icon: UserOutlined, color: "#8b5cf6", value: profile.value.grade },
     { key: "knowledge_base", label: "知识基础", icon: BulbOutlined, color: "#f59e0b", value: profile.value.knowledge_base },
     { key: "learning_goal", label: "学习目标", icon: TrophyOutlined, color: "#22c55e", value: profile.value.learning_goal },
-    { key: "learning_pace", label: "学习节奏", icon: ClockCircleOutlined, color: "#3b82f6", value: profile.value.learning_pace },
+    { key: "learning_pace", label: "学习节奏", icon: ClockCircleOutlined, color: "#2d8c5e", value: profile.value.learning_pace },
     { key: "cognitive_style", label: "认知风格", icon: RiseOutlined, color: "#ec4899", value: profile.value.cognitive_style },
     { key: "weak_points", label: "薄弱点", icon: WarningOutlined, color: "#ef4444", value: profile.value.weak_points },
     { key: "resource_preference", label: "资源偏好", icon: MobileOutlined, color: "#14b8a6", value: profile.value.resource_preference },
@@ -84,9 +86,9 @@ const radarOption = computed<EChartsOption>(() => {
         type: "radar",
         name: "学生掌握",
         data: [{ value: radarData.value.mastery, name: "学生掌握" }],
-        areaStyle: { color: "rgba(79, 110, 246, 0.15)" },
-        lineStyle: { color: "#4f6ef6", width: 2.5 },
-        itemStyle: { color: "#4f6ef6" },
+        areaStyle: { color: "rgba(45, 140, 94, 0.15)" },
+        lineStyle: { color: "#2d8c5e", width: 2.5 },
+        itemStyle: { color: "#2d8c5e" },
         symbol: "circle",
         symbolSize: 6,
       },
@@ -136,20 +138,34 @@ onMounted(async () => {
   if (results[4].status === "fulfilled" && results[4].value?.data?.code === 0) {
     radarData.value = results[4].value.data.data;
   }
+  // 学习统计
+  try {
+    const ov = await client.get<ApiResponse<any>>("/api/statistics/overview?course_id=1");
+    if (ov.data.code === 0 && ov.data.data) {
+      studyDays.value = ov.data.data.study_days || 0;
+    }
+  } catch { }
 
   loading.value = false;
 });
 
-function getVersionSource(source: string): string {
-  const map: Record<string, string> = { chat: "画像采集", chat_update: "画像更新", feedback: "评估反馈" };
-  return map[source] || source || "未知";
+const versionSourceLabels: Record<string, string> = {
+  chat: "首次采集", chat_update: "重新采集", feedback: "评估反馈",
+};
+
+function parseChangesJson(raw: string): Record<string, any> {
+  try { return JSON.parse(raw); } catch { return {}; }
 }
 
-const versionSourceLabels: Record<string, string> = {
-  chat: "首次采集",
-  chat_update: "重新采集",
-  feedback: "评估反馈",
+const dimLabelMap: Record<string, string> = {
+  major: "专业背景", grade: "年级", knowledge_base: "知识基础",
+  learning_goal: "学习目标", learning_pace: "学习节奏",
+  cognitive_style: "认知风格", weak_points: "薄弱点",
+  resource_preference: "资源偏好",
 };
+function dimensionLabel(key: string): string {
+  return dimLabelMap[key] || key;
+}
 </script>
 
 <template>
@@ -186,7 +202,7 @@ const versionSourceLabels: Record<string, string> = {
             <!-- 个人信息 -->
             <div class="info-card">
               <div class="info-avatar">
-                <a-avatar :size="56" :style="{ backgroundColor: '#4f6ef6', fontSize: '22px' }">
+                <a-avatar :size="56" :style="{ backgroundColor: '#2d8c5e', fontSize: '22px' }">
                   {{ (authStore.user?.nickname || authStore.user?.username || "?")[0].toUpperCase() }}
                 </a-avatar>
                 <div class="info-name">
@@ -213,7 +229,7 @@ const versionSourceLabels: Record<string, string> = {
             <!-- 学习概况 -->
             <div class="stats-row">
               <div class="stat-mini">
-                <CalendarOutlined style="color: #4f6ef6;" />
+                <CalendarOutlined style="color: #2d8c5e;" />
                 <span class="stat-num">{{ progress?.completed_nodes_count ?? '—' }}</span>
                 <span class="stat-lbl">完成节点</span>
               </div>
@@ -224,13 +240,13 @@ const versionSourceLabels: Record<string, string> = {
               </div>
               <div class="stat-mini">
                 <FireOutlined style="color: #ef4444;" />
-                <span class="stat-num">—</span>
+                <span class="stat-num">{{ streakDays || '—' }}<span v-if="streakDays" style="font-size:12px;color:var(--color-text-muted);">天</span></span>
                 <span class="stat-lbl">连续学习</span>
               </div>
               <div class="stat-mini">
                 <BookOutlined style="color: #22c55e;" />
-                <span class="stat-num">{{ progress?.total_nodes_count ?? '—' }}</span>
-                <span class="stat-lbl">总节点</span>
+                <span class="stat-num">{{ studyDays || '—' }}<span v-if="studyDays" style="font-size:12px;color:var(--color-text-muted);">天</span></span>
+                <span class="stat-lbl">学习天数</span>
               </div>
             </div>
 
@@ -252,7 +268,7 @@ const versionSourceLabels: Record<string, string> = {
               </div>
               <div class="dim-body">
                 <span class="dim-label">{{ dim.label }}</span>
-                <span class="dim-value">{{ dim.value || '—' }}</span>
+                <span class="dim-value" :class="{ empty: !dim.value }">{{ dim.value || '未设置' }}</span>
               </div>
             </div>
           </div>
@@ -261,29 +277,29 @@ const versionSourceLabels: Record<string, string> = {
         <!-- ═══════ 版本历史 ═══════ -->
         <div class="version-section" v-if="versions.length > 0">
           <h3 class="section-title">画像版本历史</h3>
-          <div class="version-timeline">
-            <div v-for="(v, idx) in versions" :key="v.id" class="version-item">
-              <div class="version-dot" :class="{ current: idx === 0 }">
-                <span v-if="idx === 0">●</span>
-                <span v-else>●</span>
-              </div>
-              <div class="version-line" v-if="idx < versions.length - 1" />
-              <div class="version-info">
-                <div class="version-header">
-                  <strong>v{{ v.version }}</strong>
-                  <a-tag :color="idx === 0 ? 'blue' : 'default'" size="small">
-                    {{ idx === 0 ? '当前' : '' }}
+          <a-collapse :bordered="false" :expand-icon-position="'end'" accordion>
+            <a-collapse-panel v-for="(v, idx) in versions" :key="v.id">
+              <template #header>
+                <div class="vp-header">
+                  <span class="vp-ver">v{{ v.version }}</span>
+                  <a-tag :color="idx === 0 ? 'green' : 'default'" size="small">
+                    {{ idx === 0 ? '当前版本' : '历史版本' }}
                   </a-tag>
-                  <span class="version-source">{{ versionSourceLabels[v.source] || v.source }}</span>
+                  <span class="vp-source">{{ versionSourceLabels[v.source] || v.source }}</span>
+                  <span class="vp-date">{{ v.created_at ? new Date(v.created_at).toLocaleString() : '' }}</span>
                 </div>
-                <div class="version-date">{{ v.created_at ? new Date(v.created_at).toLocaleString() : '' }}</div>
-                <div class="version-changes" v-if="v.changes_json">
-                  <span class="changes-label">画像快照</span>
-                  <pre class="changes-json">{{ v.changes_json }}</pre>
+              </template>
+              <div class="vp-body">
+                <div v-if="v.changes_json" class="vp-fields">
+                  <div class="vp-field" v-for="(val, key) in parseChangesJson(v.changes_json)" :key="key">
+                    <span class="vp-key">{{ dimensionLabel(key) }}</span>
+                    <span class="vp-val">{{ val || '—' }}</span>
+                  </div>
                 </div>
+                <div v-else class="vp-empty">暂无数据</div>
               </div>
-            </div>
-          </div>
+            </a-collapse-panel>
+          </a-collapse>
         </div>
       </template>
     </a-spin>
@@ -315,7 +331,7 @@ const versionSourceLabels: Record<string, string> = {
 /* ═══════ 顶部网格 ═══════ */
 .top-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 0.9fr 1.1fr;
   gap: 16px;
   margin-bottom: 24px;
 }
@@ -499,7 +515,7 @@ const versionSourceLabels: Record<string, string> = {
   word-break: break-word;
 }
 
-/* ═══════ 版本历史 ═══════ */
+/* ═══════ 版本历史（折叠面板） ═══════ */
 .version-section {
   background: var(--color-bg-card);
   border-radius: var(--radius-md);
@@ -507,85 +523,59 @@ const versionSourceLabels: Record<string, string> = {
   box-shadow: var(--shadow-xs);
 }
 
-.version-timeline {
-  display: flex;
-  flex-direction: column;
-  margin-top: 8px;
+.version-section :deep(.ant-collapse) {
+  background: transparent;
+  border: none;
 }
 
-.version-item {
-  display: flex;
-  gap: 14px;
+.version-section :deep(.ant-collapse-item) {
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  margin-bottom: 8px;
+  overflow: hidden;
 }
 
-.version-dot {
-  width: 24px;
-  height: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  font-size: 14px;
-  color: var(--color-text-muted);
-}
-
-.version-dot.current {
-  color: var(--color-primary-500);
-  font-size: 16px;
-}
-
-.version-line {
-  width: 2px;
-  min-height: 20px;
-  background: var(--color-border-light);
-  margin-left: 11px;
-}
-
-.version-info {
-  flex: 1;
-  padding-bottom: 16px;
-}
-
-.version-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-
-.version-header strong {
+.version-section :deep(.ant-collapse-header) {
+  padding: 12px 16px !important;
   font-size: var(--text-sm);
 }
 
-.version-source {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+.vp-header {
+  display: flex; align-items: center; gap: 10px;
 }
 
-.version-date {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  margin-bottom: 6px;
+.vp-ver {
+  font-weight: 700; font-size: 15px; color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
 }
 
-.changes-label {
-  font-size: var(--text-xs);
-  color: var(--color-primary-500);
-  font-weight: 500;
+.vp-source { font-size: var(--text-xs); color: var(--color-text-muted); }
+.vp-date { font-size: var(--text-xs); color: var(--color-text-muted); margin-left: auto; }
+
+.vp-body { padding: 4px 16px 16px; }
+
+.vp-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 24px;
 }
 
-.changes-json {
-  margin-top: 4px;
-  padding: 8px 10px;
-  background: var(--color-bg-page);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-  white-space: pre-wrap;
-  word-break: break-all;
-  max-height: 120px;
-  overflow-y: auto;
+.vp-field {
+  display: flex; gap: 8px;
+  padding: 6px 0; border-bottom: 1px solid var(--color-border-light);
 }
+
+.vp-key {
+  font-size: var(--text-xs); color: var(--color-text-muted);
+  min-width: 64px; flex-shrink: 0;
+}
+
+.vp-val {
+  font-size: var(--text-sm); color: var(--color-text-primary);
+  word-break: break-word;
+}
+
+.vp-empty { font-size: var(--text-sm); color: var(--color-text-muted); padding: 8px 0; }
 
 @media (max-width: 800px) {
   .top-grid {

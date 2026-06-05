@@ -32,17 +32,18 @@ PROFILE_EXTRACTION_PROMPT = """根据以下对话记录，抽取学生的结构�
 对话记录：
 {dialog}
 
-请输出以下 JSON 格式的画像（未提及的维度填 null）：
+请输出以下 JSON 格式的画像。**所有 8 个维度必须填写**，对话中未明确提及的请根据上下文合理推断，不可留空或填 null：
+
 ```json
 {{
   "major": "专业背景",
   "grade": "年级与学习阶段",
-  "knowledge_base": "知识基础描述",
-  "learning_goal": "学习目标",
+  "knowledge_base": "知识基础描述（已有基础+薄弱环节）",
+  "learning_goal": "学习目标（短期+长期）",
   "learning_pace": "学习节奏与时间偏好",
-  "cognitive_style": "认知风格",
-  "weak_points": "薄弱点",
-  "resource_preference": "资源偏好",
+  "cognitive_style": "认知风格（理论型/实践型/视觉型等）",
+  "weak_points": "薄弱点（具体技能或知识点）",
+  "resource_preference": "资源偏好（视频/文档/代码/练习题等）",
   "summary": "50字以内的画像总结"
 }}
 ```

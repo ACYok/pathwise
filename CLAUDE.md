@@ -28,7 +28,7 @@
 | 大模型 | DeepSeek | 画像抽取、知识整理、路径规划、资源生成 |
 | 文档解析 | MinerU API | 教材 PDF/PPT 结构化抽取（API Token 在 .env） |
 | 向量模型 | BGE-M3 (FlagEmbedding) | 本地加载 BAAI/bge-m3，模型存放 storage/models/bge-m3 |
-| 向量数据库 | ChromaDB | 向量索引与语义召回，进程内嵌入模式 |
+| 向量数据库 | Milvus Standalone (Docker) | 向量索引与语义召回，按 course_id 分区隔离 |
 | 图数据库 | Neo4j | 课程知识节点与关系边存储 |
 | AI 互动课堂 | OpenMAIC (Next.js 16 + React 19) | 多智能体沉浸式互动课堂，iframe 嵌入学习页面，按知识节点自动生成 |
 | 关系数据库 | MySQL | 所有结构化业务数据 |
@@ -46,15 +46,19 @@
 ├── frontend/                    # Vue 3 前端项目
 │   ├── src/
 │   │   ├── views/               # 页面视图（每个页面一个目录）
-│   │   │   ├── login/           # 登入/注册页面
-│   │   │   ├── profile-chat/    # 画像采集对话页面
-│   │   │   ├── profile-card/    # 学习画像卡片页面
-│   │   │   ├── knowledge/       # 课程知识库管理页面
-│   │   │   ├── knowledge-graph/ # 知识图谱可视化页面（ECharts 力导向图）
+│   │   │   ├── login/           # 登入/注册页面（Academic Green 品牌）
+│   │   │   ├── profile-chat/    # 画像采集对话（ChatGPT 式+持久化）
+│   │   │   ├── profile-card/    # 学习画像卡片（雷达图+版本历史）
+│   │   │   ├── dashboard/       # 首页仪表盘（7区域数据概览）
+│   │   │   ├── knowledge/       # 课程知识库（多课程+知识点树）
+│   │   │   ├── knowledge-graph/ # 知识图谱可视化（ECharts 力导向图）
 │   │   │   ├── learning/        # 学习页面
-│   │   │   │   ├── LearningView.vue     # 一级页面：路径总览时间轴
-│   │   │   │   └── NodeStudyView.vue    # 二级页面：节点学习+资源+AI课堂
-│   │   │   └── tutor/           # 智能辅导独立页面
+│   │   │   │   ├── LearningView.vue     # 一级：三段式（概览+时间轴+候选图）
+│   │   │   │   └── NodeStudyView.vue    # 二级：两栏布局（资源+侧边栏）
+│   │   │   ├── tutor/           # 智能辅导独立页面
+│   │   │   ├── statistics/      # 学习统计（日历+时长+趋势）
+│   │   │   ├── settings/        # 用户设置
+│   │   │   └── notifications/   # 通知中心
 │   │   ├── components/          # 通用组件（跨页面复用）
 │   │   │   ├── common/          # 基础组件（AppLayout）
 │   │   │   ├── resource/        # 资源展示组件（MindMapViewer, QuizViewer）
@@ -78,18 +82,23 @@
 │   └── package.json
 ├── backend/                     # FastAPI 后端项目
 │   ├── app/
-│   │   ├── api/                 # API 路由（11 个模块）
+│   │   ├── api/                 # API 路由（16 个模块）
 │   │   │   ├── auth.py          # 认证接口
-│   │   │   ├── chat.py          # 画像对话 SSE 流式接口
-│   │   │   ├── knowledge.py     # 知识库接口（上传/检索/列表）
-│   │   │   ├── knowledge_graph.py # 知识图谱接口（构建/查询/删除）
-│   │   │   ├── path_planner.py  # 学习路径接口（规划/评价/分支/进度/补强内容生成）
-│   │   │   ├── profile.py       # 学生画像查询接口
+│   │   │   ├── chat.py          # 画像对话 SSE 流式 + 对话持久化
+│   │   │   ├── conversation.py  # 对话管理 CRUD
+│   │   │   ├── courses.py       # 课程管理 CRUD + 级联删除
+│   │   │   ├── knowledge.py     # 知识库接口（上传/检索/知识点/材料删除）
+│   │   │   ├── knowledge_graph.py # 知识图谱接口（构建/查询/删除+资源关联）
+│   │   │   ├── path_planner.py  # 学习路径接口（规划/评价/分支/进度/补强/调整）
+│   │   │   ├── profile.py       # 学生画像接口（查询/版本历史/雷达图）
 │   │   │   ├── resource.py      # 资源生成接口（生成/查询/状态）
 │   │   │   ├── tutor.py         # 智能辅导接口（SSE 流式 + 对话历史）
 │   │   │   ├── assessment.py    # 评估接口（节点/分支/课程评估）
 │   │   │   ├── feedback.py      # 反馈闭环接口
-│   │   │   └── code.py          # 代码执行接口（在线运行 Python 代码）
+│   │   │   ├── statistics.py    # 学习统计（会话开始/结束/概览/日历）
+│   │   │   ├── notifications.py # 通知接口（列表/未读数/已读）
+│   │   │   ├── code.py          # 代码执行接口（在线运行 Python 代码）
+│   │   │   └── agents.py        # Agent 状态监控 SSE
 │   │   ├── core/                # 核心配置
 │   │   │   ├── config.py        # 配置读取（从 .env 加载）
 │   │   │   ├── database.py      # MySQL 连接管理
@@ -97,13 +106,17 @@
 │   │   │   ├── graph.py         # Neo4j 驱动管理 + CRUD
 │   │   │   ├── security.py      # JWT + bcrypt
 │   │   │   └── exceptions.py    # 全局异常处理
-│   │   ├── models/              # SQLAlchemy ORM 模型（6 文件，17 表）
+│   │   ├── models/              # SQLAlchemy ORM 模型（10 文件，22 表）
 │   │   │   ├── user.py          # User
 │   │   │   ├── student_profile.py # StudentProfile, StudentProfileVersion, Course
 │   │   │   ├── course_material.py # CourseKnowledgeBase, CourseMaterial, CourseMaterialChunk
 │   │   │   ├── learning_path.py   # LearningPath, LearningPathNode, LearningPathBranch, StudentCourseProgress
 │   │   │   ├── resource.py        # ResourceTask, ResourceItem
-│   │   │   └── assessment.py      # ConversationLog, CourseLearningAssessment, FeedbackEvent, PathNodeResourceMap
+│   │   │   ├── assessment.py      # ConversationLog, CourseLearningAssessment, FeedbackEvent, PathNodeResourceMap
+│   │   │   ├── conversation.py    # ChatConversation, ChatMessage
+│   │   │   ├── knowledge_point.py # CourseKnowledgePoint
+│   │   │   ├── study_session.py   # StudySession
+│   │   │   └── notification.py    # Notification
 │   │   ├── schemas/             # Pydantic 请求/响应模型（8 个模块，含 CodePracticeResult 等）
 │   │   │   ├── auth.py
 │   │   │   ├── chat.py
@@ -475,29 +488,28 @@ locked → active → [评估: 掌握] → passed → 解锁下一个 → ... �
 
 ## 9. 前端开发规范
 
-### 9.1 技术约束
-- 使用 Vue 3 Composition API（`<script setup lang="ts">`）
-- 状态管理统一用 Pinia
-- API 请求封装在 `api/` 目录下，禁止在组件中直接调用 `fetch`/`axios`
-- 类型定义集中在 `types/` 目录，禁止在组件内重复定义接口类型
-- 所有后端返回数据必须做类型校验，不允许使用 `any`
+### 9.1 设计系统
+- 品牌色：Academic Green `#2d8c5e`，参考中国大学 MOOC 风格
+- 背景：`#f5f6f7` 浅灰白，卡片：`#ffffff`
+- 字体：PingFang SC / Microsoft YaHei 系统字体栈
+- CSS 变量统一在 `styles/tokens.css`，Ant Design 主题在 `App.vue` ConfigProvider
 
 ### 9.2 组件规范
 - 页面组件放在 `views/`，通用组件放在 `components/`
-- 组件 Props 必须定义 TypeScript 类型
 - 异步数据加载必须处理 loading / error / empty 三种状态
-- 大模型流式输出使用 EventSource 或 fetch + ReadableStream，逐字渲染
-- Markdown 渲染使用 `markdown-it` + `highlight.js`
 
 ### 9.3 路由设计
 - `/login` — 登入/注册页面
-- `/profile/chat` — 画像采集对话（需登入）
-- `/profile/card` — 学习画像卡片（需登入）
-- `/knowledge` — 课程知识库管理（需登入）
-- `/knowledge-graph` — 课程知识图谱浏览（需登入）
-- `/learning/:courseId` — 学习路径总览（一级页面）（需登入）
-- `/learning/:courseId/node/:nodeId` — 节点学习页（二级页面，含资源+AI课堂，副本模式 `?branch=1` 只显示个性化内容+评估）（需登入）
-- `/tutor` — 智能辅导问答（需登入）（骨架）
+- `/dashboard` — 首页仪表盘（新用户引导+老用户数据）
+- `/profile/chat` — 画像采集对话（ChatGPT 式+持久化）
+- `/profile/card` — 学习画像卡片（雷达图+版本历史）
+- `/knowledge` — 课程知识库（多课程+知识点树）
+- `/knowledge-graph` — 课程知识图谱浏览
+- `/learning/:courseId` — 三段式学习路径（概览+时间轴+候选图）
+- `/learning/:courseId/node/:nodeId` — 节点学习（两栏布局）
+- `/tutor` — 智能辅导问答
+- `/statistics` — 学习统计
+- `/settings` — 用户设置
 
 ### 9.4 路由守卫
 - 未登入用户访问任何页面均重定向到 `/login`
@@ -569,7 +581,7 @@ locked → active → [评估: 掌握] → passed → 解锁下一个 → ... �
 |------|------|------|------|
 | MySQL | 8.x | 3306 | 数据库名 `learning_profile` |
 | Redis | 7.x | 6379 | 缓存 + Celery broker |
-| ChromaDB | pip 包 | 进程内 | `pip install chromadb` |
+| Milvus Standalone | v2.4.0 (Docker) | 19530 | 向量索引与语义召回 |
 | Neo4j | 5.x 社区版 | 7687(Bolt) / 7474(HTTP) | 图数据库 |
 | OpenMAIC | Next.js 16 | 3000 | AI 互动课堂，iframe 嵌入学习页面（可选） |
 
@@ -586,6 +598,8 @@ REDIS_PORT=6379
 NEO4J_URI=bolt://localhost:7687
 NEO4J_USER=neo4j
 NEO4J_PASSWORD=
+MILVUS_URI=http://localhost:19530
+MILVUS_DIM=1024
 DEEPSEEK_API_KEY=
 DEEPSEEK_BASE_URL=https://api.deepseek.com
 MINERU_API_TOKEN=<your-mineru-token>
@@ -659,3 +673,11 @@ cd frontend && npm run test
 - [x] 反馈闭环：评估结果 → 画像增量更新 → StudentProfileVersion 版本记录
 - [x] 课程级综合评估 + 反馈事件审计追踪
 - [x] 评估 Prompt 优化：四步评分法，正确率→分数映射，画像不参与打分
+- [x] ChromaDB → Milvus Standalone (Docker) 迁移，按 course_id 分区隔离
+- [x] 画像对话持久化（chat_conversation/chat_message 表 + SSE 流式保存）
+- [x] 教材知识点 LLM 提取（course_knowledge_point 表 + 章节树 API）
+- [x] 多课程管理（course CRUD + 级联删除 + 上传自动创建课程）
+- [x] 学习时长追踪（study_session 表 + 统计 API）
+- [x] 前端 Academic Green 统一设计（绿色品牌+慕课风格布局）
+- [x] 仪表盘全功能（7区域：目标/快捷/复习/建议/日历/摘要/薄弱）
+- [x] 动态学习路径（三段式布局+候选节点关系图+路径调整历史）
