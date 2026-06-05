@@ -1,81 +1,83 @@
 /* ═══════════════════════════════════════
    设计 Token — CSS Custom Properties
-   个性化学习系统 · 蓝色品牌
+   智学 · Academic Green
    ═══════════════════════════════════════ */
 
 :root {
-  /* ── 品牌色（蓝色系） ── */
-  --color-primary-50: #eff3ff;
-  --color-primary-100: #dce5ff;
-  --color-primary-200: #b9cbff;
-  --color-primary-300: #8babff;
-  --color-primary-400: #6b8ff7;
-  --color-primary-500: #4f6ef6;
-  --color-primary-600: #3b54d4;
-  --color-primary-700: #2a3fb0;
-  --color-primary-800: #1c2d8c;
-  --color-primary-900: #111d68;
+  /* ── 品牌色（森林绿系） ── */
+  --color-primary-50: #e8f5ee;
+  --color-primary-100: #c8e6d4;
+  --color-primary-200: #a0d4b9;
+  --color-primary-300: #70c19a;
+  --color-primary-400: #4db380;
+  --color-primary-500: #2d8c5e;
+  --color-primary-600: #247a4f;
+  --color-primary-700: #1b6340;
+  --color-primary-800: #144d32;
+  --color-primary-900: #0d3823;
 
   /* ── 功能色 ── */
-  --color-success: #22c55e;
-  --color-success-light: #f0fdf4;
-  --color-warning: #f59e0b;
-  --color-warning-light: #fffbeb;
-  --color-error: #ef4444;
+  --color-success: #2d8c5e;
+  --color-success-light: #e8f5ee;
+  --color-warning: #f0ad4e;
+  --color-warning-light: #fef9f0;
+  --color-error: #e74c3c;
   --color-error-light: #fef2f2;
-  --color-info: #3b82f6;
-  --color-info-light: #eff6ff;
+  --color-info: #3498db;
+  --color-info-light: #ebf5fb;
+  --color-accent: #f0ad4e;
+  --color-accent-light: #fef9f0;
 
   /* ── 中性色 ── */
-  --color-bg-page: #f5f7fa;
+  --color-bg-page: #f5f6f7;
   --color-bg-card: #ffffff;
-  --color-bg-hover: #f8f9fb;
-  --color-text-primary: #1a1a2e;
-  --color-text-secondary: #6b7280;
-  --color-text-muted: #9ca3af;
-  --color-border: #e5e7eb;
-  --color-border-light: #f3f4f6;
+  --color-bg-hover: #f8f9fa;
+  --color-text-primary: #1a1a1a;
+  --color-text-secondary: #666666;
+  --color-text-muted: #999999;
+  --color-border: #e8e8e8;
+  --color-border-light: #f0f0f0;
 
   /* ── 圆角 ── */
-  --radius-xs: 6px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
   --radius-full: 9999px;
 
   /* ── 阴影 ── */
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-md: 0 4px 6px rgba(0, 0, 0, 0.05), 0 2px 4px rgba(0, 0, 0, 0.04);
-  --shadow-lg: 0 10px 25px rgba(0, 0, 0, 0.06), 0 4px 10px rgba(0, 0, 0, 0.03);
-  --shadow-xl: 0 20px 50px rgba(0, 0, 0, 0.08), 0 8px 20px rgba(0, 0, 0, 0.04);
+  --shadow-xs: 0 1px 2px rgba(0,0,0,0.03);
+  --shadow-sm: 0 1px 4px rgba(0,0,0,0.06);
+  --shadow-md: 0 2px 8px rgba(0,0,0,0.06);
+  --shadow-lg: 0 4px 16px rgba(0,0,0,0.08);
+  --shadow-xl: 0 8px 24px rgba(0,0,0,0.1);
 
   /* ── 间距 ── */
-  --space-page-padding: 32px;
+  --space-page-padding: 24px;
   --space-card-padding: 20px;
-  --space-section-gap: 24px;
-  --space-content-max-width: 1100px;
+  --space-section-gap: 16px;
+  --space-content-max-width: 1200px;
 
   /* ── 字体 ── */
-  --font-sans: "Inter Variable", "Inter", "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "JetBrains Mono", "Consolas", "Monaco", "Courier New", monospace;
+  --font-sans: "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-mono: "SF Mono", "Monaco", "Menlo", "Consolas", monospace;
 
   /* ── 字号 ── */
   --text-xs: 12px;
   --text-sm: 13px;
   --text-base: 14px;
   --text-lg: 16px;
-  --text-xl: 20px;
-  --text-2xl: 24px;
-  --text-3xl: 30px;
-  --text-4xl: 36px;
+  --text-xl: 18px;
+  --text-2xl: 22px;
+  --text-3xl: 28px;
+  --text-4xl: 34px;
 
   /* ── 侧边栏 ── */
   --sider-bg: #ffffff;
   --sider-width: 220px;
   --sider-collapsed-width: 64px;
-  --sider-logo-height: 64px;
+  --sider-logo-height: 60px;
 
   /* ── 头部 ── */
   --header-height: 56px;
@@ -89,14 +91,14 @@
 
 /* ── 暗色模式预留 ── */
 [data-theme="dark"] {
-  --color-bg-page: #0f1117;
-  --color-bg-card: #1a1d27;
-  --color-bg-hover: #22252f;
-  --color-text-primary: #e5e7eb;
-  --color-text-secondary: #9ca3af;
-  --color-text-muted: #6b7280;
-  --color-border: #2a2d38;
-  --color-border-light: #1f212b;
-  --sider-bg: #15171f;
-  --header-bg: #15171f;
+  --color-bg-page: #1a1a1a;
+  --color-bg-card: #242424;
+  --color-bg-hover: #2a2a2a;
+  --color-text-primary: #e8e8e8;
+  --color-text-secondary: #999;
+  --color-text-muted: #666;
+  --color-border: #333;
+  --color-border-light: #2a2a2a;
+  --sider-bg: #1e1e1e;
+  --header-bg: #1e1e1e;
 }

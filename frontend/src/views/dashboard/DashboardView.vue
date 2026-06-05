@@ -2,16 +2,8 @@
 import { ref, computed, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import {
-  CrownOutlined,
-  UserOutlined,
-  BookOutlined,
-  ApartmentOutlined,
-  PlayCircleOutlined,
-  FireOutlined,
-  CalendarOutlined,
-  RiseOutlined,
-  TrophyOutlined,
-  RightOutlined,
+  RightOutlined, FireOutlined, TrophyOutlined,
+  CalendarOutlined, RiseOutlined, ArrowRightOutlined, ClockCircleOutlined,
 } from "@ant-design/icons-vue";
 import client from "@/api/client";
 import type { ApiResponse } from "@/types/auth";
@@ -31,678 +23,794 @@ const progress = ref<CourseProgress | null>(null);
 const assessment = ref<CourseAssessmentResult | null>(null);
 const materialCount = ref(0);
 const hasGraph = ref(false);
+const activeNode = ref<any>(null);
+const todaySeconds = ref(0);
+const weeklySummary = ref({ days: 0, seconds: 0, nodes: 0 });
 const hasProfile = computed(() => profileStore.hasProfile);
 
-// 学习日历 mock 数据（后端 API 就绪后替换）
-const calendarData = ref<{ date: string; count: number }[]>([]);
-
-// 连续学习天数
+const isNewUser = computed(() => !hasProfile.value && !progress.value);
 const streakDays = ref(0);
-const totalStudyDays = ref(0);
 
-const isNewUser = computed(() => {
-  return !hasProfile.value && !progress.value;
+const greeting = computed(() => {
+  const h = new Date().getHours();
+  if (h < 12) return "早上好"; if (h < 18) return "下午好"; return "晚上好";
 });
-
-// 引导步骤
-const guideSteps = computed(() => [
-  {
-    title: "采集画像",
-    icon: UserOutlined,
-    desc: "与 AI 导师对话，生成你的个性化学习画像",
-    path: "/profile/chat",
-    done: hasProfile.value,
-  },
-  {
-    title: "上传教材",
-    icon: BookOutlined,
-    desc: "上传课程教材，自动解析为结构化知识点",
-    path: "/knowledge",
-    done: materialCount.value > 0,
-  },
-  {
-    title: "构建图谱",
-    icon: ApartmentOutlined,
-    desc: "基于教材自动构建知识图谱，理清知识结构",
-    path: "/knowledge-graph",
-    done: hasGraph.value,
-  },
-  {
-    title: "开始学习",
-    icon: PlayCircleOutlined,
-    desc: "生成个性化学习路径，开始你的学习之旅",
-    path: "/learning/1",
-    done: progress.value !== null,
-  },
-]);
 
 const progressPercent = computed(() => {
   if (!progress.value || progress.value.total_nodes_count === 0) return 0;
   return Math.round((progress.value.completed_nodes_count / progress.value.total_nodes_count) * 100);
 });
 
-const greeting = computed(() => {
-  const hour = new Date().getHours();
-  if (hour < 12) return "早上好";
-  if (hour < 18) return "下午好";
-  return "晚上好";
+const todayHours = computed(() => {
+  if (todaySeconds.value < 60) return "—";
+  const m = Math.floor(todaySeconds.value / 60);
+  if (m < 60) return `${m}分钟`;
+  return `${(m / 60).toFixed(1)}小时`;
 });
+
+const weeklyHours = computed(() => {
+  if (weeklySummary.value.seconds < 60) return "—";
+  return `${(weeklySummary.value.seconds / 3600).toFixed(1)}h`;
+});
+
+const guideSteps = computed(() => [
+  { num: "01", title: "采集画像", desc: "与 AI 导师对话，让系统了解你的学习背景与目标", path: "/profile/chat", done: hasProfile.value, icon: "🎯" },
+  { num: "02", title: "上传教材", desc: "拖拽课程 PDF，自动解析并构建知识库", path: "/knowledge", done: materialCount.value > 0, icon: "📚" },
+  { num: "03", title: "构建图谱", desc: "AI 自动抽取知识点关系，生成可视化知识网络", path: "/knowledge-graph", done: hasGraph.value, icon: "🔗" },
+  { num: "04", title: "开始学习", desc: "系统为你规划个性化路径，开启高效学习之旅", path: "/learning/1", done: progress.value !== null, icon: "🗺️" },
+]);
+
+const ringCircumference = 2 * Math.PI * 46;
+
+const todayStr = new Date().toISOString().slice(0, 10);
+
+// 每日目标
+const dailyGoal = ref(Number(localStorage.getItem("dailyGoal") || 3));
+const editingGoal = ref(false);
+function saveGoal(val: number) {
+  dailyGoal.value = Math.max(1, Math.min(10, val || 3));
+  localStorage.setItem("dailyGoal", String(dailyGoal.value));
+  editingGoal.value = false;
+}
+const todayProgress = computed(() => progress.value?.completed_nodes_count ?? 0);
+const totalNodes = computed(() => progress.value?.total_nodes_count ?? 1);
+const goalPercent = computed(() => Math.min(100, Math.round((todayProgress.value / Math.max(1, totalNodes.value)) * 100)));
+
+// 待复习数量
+const wrongCount = ref(0);
+const weakCount = computed(() => assessment.value?.weakness_areas?.length ?? 0);
+
+// 学习建议（轮换）
+const tips = [
+  "间隔重复是长期记忆的关键——学完一个节点后，隔天复习效果最好。",
+  "费曼学习法：试着把刚学的概念讲给一个完全不懂的人听。",
+  "番茄工作法：25 分钟专注学习 + 5 分钟休息，保持高效。",
+  "先看思维导图建立全局框架，再深入细节，事半功倍。",
+  "动手写代码比只看不练记忆深刻 10 倍。",
+  "学完一个节点立即做几道练习题，巩固效果远超课后复习。",
+];
+const tipIndex = ref(Math.floor(Math.random() * tips.length));
+const currentTip = computed(() => tips[tipIndex.value]);
+
+// 快捷入口
+const shortcuts = [
+  { icon: "🗺️", label: "继续学习", path: "/learning/1" },
+  { icon: "💬", label: "智能辅导", path: "/tutor" },
+  { icon: "📚", label: "上传教材", path: "/knowledge" },
+  { icon: "📊", label: "学习统计", path: "/statistics" },
+];
 
 onMounted(async () => {
   if (!authStore.user) await authStore.fetchUser();
-
-  // 从 API 加载画像数据（刷新不丢失）
   if (!profileStore.profile) {
     try {
-      const profileRes = await client.get<ApiResponse<any>>("/api/profile/me");
-      if (profileRes.data.code === 0 && profileRes.data.data) {
-        profileStore.setProfile(profileRes.data.data);
-      }
-    } catch { /* ignore */ }
+      const r = await client.get<ApiResponse<any>>("/api/profile/me");
+      if (r.data.code === 0 && r.data.data) profileStore.setProfile(r.data.data);
+    } catch { }
   }
-
+  const [pathR, assessR, matsR, graphR, statsR, calR] = await Promise.allSettled([
+    getCurrentPath(1).catch(() => null), getCourseAssessment(1).catch(() => null),
+    listMaterials().catch(() => null), getGraphData().catch(() => null),
+    client.get<ApiResponse<any>>("/api/statistics/overview?course_id=1").catch(() => null),
+    client.get<ApiResponse<any[]>>("/api/statistics/calendar?course_id=1").catch(() => null),
+  ]);
+  if (pathR.status === "fulfilled" && pathR.value?.data?.code === 0) {
+    const d = pathR.value.data.data;
+    if (d) {
+      const progR = await getCourseProgress(1).catch(() => null);
+      if (progR?.data?.code === 0) progress.value = progR.data.data;
+      // 找当前 active 节点
+      const active = d.nodes?.find((n: any) => n.status === "active");
+      if (active) activeNode.value = active;
+    }
+  }
+  if (assessR.status === "fulfilled" && assessR.value?.data?.code === 0) assessment.value = assessR.value.data.data;
+  if (matsR.status === "fulfilled" && matsR.value?.data?.code === 0) materialCount.value = (matsR.value.data.data || []).length;
+  if (graphR.status === "fulfilled" && graphR.value?.data?.code === 0) hasGraph.value = (graphR.value.data.data?.nodes || []).length > 0;
+  // 统计
+  if (calR.status === "fulfilled" && calR.value?.data?.code === 0) {
+    const cal = (calR.value.data.data || []) as any[];
+    todaySeconds.value = cal.filter((d: any) => d.date === todayStr).reduce((s: number, d: any) => s + (d.seconds || 0), 0);
+    const now = new Date();
+    const weekAgo = new Date(now.getTime() - 7 * 86400000).toISOString().slice(0, 10);
+    const weekData = cal.filter((d: any) => d.date >= weekAgo);
+    weeklySummary.value = {
+      days: new Set(weekData.map((d: any) => d.date)).size,
+      seconds: weekData.reduce((s: number, d: any) => s + (d.seconds || 0), 0),
+      nodes: progress.value?.completed_nodes_count ?? 0,
+    };
+  }
+  // 错题数
   try {
-    // 并行加载数据
-    const [pathRes, assessmentRes, materialsRes, graphRes] = await Promise.allSettled([
-      getCurrentPath(1).catch(() => null),
-      getCourseAssessment(1).catch(() => null),
-      listMaterials().catch(() => null),
-      getGraphData().catch(() => null),
-    ]);
-
-    if (pathRes.status === "fulfilled" && pathRes.value?.data?.code === 0) {
-      const pathData = pathRes.value.data.data;
-      if (pathData) {
-        const progRes = await getCourseProgress(1).catch(() => null);
-        if (progRes?.data?.code === 0) {
-          progress.value = progRes.data.data;
-        }
-      }
-    }
-
-    if (assessmentRes.status === "fulfilled" && assessmentRes.value?.data?.code === 0) {
-      assessment.value = assessmentRes.value.data.data;
-    }
-
-    if (materialsRes.status === "fulfilled" && materialsRes.value?.data?.code === 0) {
-      materialCount.value = (materialsRes.value.data.data || []).length;
-    }
-
-    if (graphRes.status === "fulfilled" && graphRes.value?.data?.code === 0) {
-      hasGraph.value = (graphRes.value.data.data?.nodes || []).length > 0;
-    }
-  } finally {
-    loading.value = false;
-  }
+    const wr = await client.get<ApiResponse<any[]>>("/api/wrong-answers").catch(() => null);
+    if (wr?.data?.code === 0) wrongCount.value = (wr.data.data || []).filter((x: any) => !x.reviewed).length;
+  } catch { }
+  loading.value = false;
 });
 </script>
 
 <template>
-  <div class="dashboard-root">
-    <a-spin :spinning="loading">
-      <!-- ═══════ 问候栏 ═══════ -->
-      <div class="greeting-section">
-        <div class="greeting-text">
-          <h1 class="greeting-title">
-            {{ greeting }}，{{ authStore.user?.nickname || authStore.user?.username || "同学" }}！
-          </h1>
-          <p class="greeting-subtitle">
-            <FireOutlined v-if="streakDays > 0" style="color: #f59e0b; margin-right: 4px;" />
-            <span v-if="streakDays > 0">连续学习 {{ streakDays }} 天，继续保持！</span>
-            <span v-else>准备好今天的学习了吗？</span>
-          </p>
-        </div>
-      </div>
+  <div class="dashboard">
+    <a-spin :spinning="loading" wrapper-class-name="dash-spin">
 
-      <!-- ═══════ 状态 A：新用户引导 ═══════ -->
+      <!-- ═══════════════════════ 新用户 ═══════════════════════ -->
       <template v-if="isNewUser">
-        <div class="welcome-card">
-          <div class="welcome-icon">
-            <CrownOutlined />
+        <section class="hero-new">
+          <div class="hero-text">
+            <h1 class="hero-h1">你好。<br />准备好开始了吗？</h1>
+            <p class="hero-desc">完成四个步骤，AI 将为你构建专属的个性化学习路径。</p>
           </div>
-          <h2>欢迎来到智学</h2>
-          <p class="welcome-desc">
-            这是一个基于 AI 多智能体的个性化学习平台。<br />
-            完成以下四个步骤，开启你的专属学习之旅。
-          </p>
-        </div>
+          <div class="hero-symbol" aria-hidden="true">
+            <svg viewBox="0 0 100 100" width="100" height="100">
+              <defs>
+                <radialGradient id="hsg" cx="50%" cy="40%" r="50%">
+                  <stop offset="0%" stop-color="#c7512e" stop-opacity="0.15"/>
+                  <stop offset="100%" stop-color="#c7512e" stop-opacity="0"/>
+                </radialGradient>
+              </defs>
+              <rect x="0" y="0" width="100" height="100" fill="url(#hsg)" rx="50"/>
+              <circle cx="50" cy="50" r="36" fill="none" stroke="#e8e0d5" stroke-width="1"/>
+              <circle cx="50" cy="50" r="24" fill="none" stroke="#e8e0d5" stroke-width="1" stroke-dasharray="3 5"/>
+              <circle cx="50" cy="50" r="4" fill="#c7512e" opacity="0.6"/>
+              <circle cx="68" cy="36" r="2.5" fill="#5c8d7a" opacity="0.5"/>
+              <circle cx="34" cy="62" r="2" fill="#c8843c" opacity="0.5"/>
+              <circle cx="64" cy="66" r="1.8" fill="#5c8d7a" opacity="0.4"/>
+              <line x1="50" y1="50" x2="68" y2="36" stroke="#e8e0d5" stroke-width="0.7"/>
+              <line x1="50" y1="50" x2="34" y2="62" stroke="#e8e0d5" stroke-width="0.7"/>
+              <line x1="50" y1="50" x2="64" y2="66" stroke="#e8e0d5" stroke-width="0.7"/>
+            </svg>
+          </div>
+        </section>
 
-        <div class="guide-steps">
+        <section class="guide-grid">
           <div
-            v-for="(step, idx) in guideSteps"
-            :key="step.title"
-            class="guide-step"
-            :class="{ done: step.done, current: !step.done && (idx === 0 || guideSteps[idx - 1].done) }"
+            v-for="(step, i) in guideSteps"
+            :key="step.num"
+            class="guide-tile"
+            :class="{ done: step.done, current: !step.done && (i === 0 || guideSteps[i - 1].done) }"
+            :style="{ animationDelay: i * 0.08 + 's' }"
+            @click="!step.done && (i === 0 || guideSteps[i - 1].done) ? router.push(step.path) : undefined"
           >
-            <div class="step-number">
-              <component :is="step.icon" v-if="step.done" />
-              <span v-else>{{ idx + 1 }}</span>
+            <div class="tile-num">{{ step.num }}</div>
+            <div class="tile-icon">{{ step.icon }}</div>
+            <div class="tile-body">
+              <h3 class="tile-title">{{ step.title }}</h3>
+              <p class="tile-desc">{{ step.desc }}</p>
             </div>
-            <div class="step-info">
-              <h3 class="step-title">{{ step.title }}</h3>
-              <p class="step-desc">{{ step.desc }}</p>
-            </div>
-            <div class="step-action">
-              <a-tag v-if="step.done" color="success">已完成</a-tag>
-              <a-tag v-else-if="idx > 0 && !guideSteps[idx - 1].done" color="default">待解锁</a-tag>
-              <a-button
-                v-else
-                type="primary"
-                size="small"
-                @click="router.push(step.path)"
-              >
-                开始 <RightOutlined />
-              </a-button>
+            <div class="tile-status">
+              <span v-if="step.done" class="tile-check">✓</span>
+              <span v-else-if="i > 0 && !guideSteps[i - 1].done" class="tile-lock">🔒</span>
+              <span v-else class="tile-go">开始 <RightOutlined style="font-size:10px" /></span>
             </div>
           </div>
-        </div>
+        </section>
       </template>
 
-      <!-- ═══════ 状态 B：用户数据概览 ═══════ -->
+      <!-- ═══════════════════════ 老用户 ═══════════════════════ -->
       <template v-else>
-        <!-- 统计卡片 -->
-        <div class="stats-grid">
-          <div class="stat-card">
-            <div class="stat-icon" style="background: #eff3ff;">
-              <PlayCircleOutlined style="color: #4f6ef6; font-size: 22px;" />
-            </div>
-            <div class="stat-info">
-              <span class="stat-value">{{ progressPercent }}%</span>
-              <span class="stat-label">学习进度</span>
-            </div>
-            <div class="stat-bar">
-              <div class="stat-bar-fill" :style="{ width: progressPercent + '%' }" />
-            </div>
+        <!-- ── 顶部行：问候 + 三个指标 ── -->
+        <section class="top-row">
+          <div class="greeting-block">
+            <h1 class="grt-heading">{{ greeting }}，{{ authStore.user?.nickname || authStore.user?.username }}</h1>
+            <p class="grt-sub">
+              <FireOutlined v-if="streakDays > 0" class="grt-fire" />
+              {{ streakDays > 0 ? `连续学习 ${streakDays} 天` : '今天想学点什么？' }}
+            </p>
           </div>
-
-          <div class="stat-card">
-            <div class="stat-icon" style="background: #fef3c7;">
-              <BookOutlined style="color: #f59e0b; font-size: 22px;" />
-            </div>
-            <div class="stat-info">
-              <span class="stat-value">
-                {{ progress?.completed_nodes_count ?? 0 }} / {{ progress?.total_nodes_count ?? 0 }}
-              </span>
-              <span class="stat-label">完成节点</span>
-            </div>
-            <div class="stat-bar">
-              <div class="stat-bar-fill warning" :style="{ width: progressPercent + '%' }" />
-            </div>
-          </div>
-
-          <div class="stat-card">
-            <div class="stat-icon" style="background: #f0fdf4;">
-              <TrophyOutlined style="color: #22c55e; font-size: 22px;" />
-            </div>
-            <div class="stat-info">
-              <span class="stat-value">{{ assessment?.overall_score ?? '--' }}<span v-if="assessment" class="stat-unit">分</span></span>
-              <span class="stat-label">掌握度</span>
-            </div>
-            <div v-if="assessment" class="stat-bar">
-              <div class="stat-bar-fill success" :style="{ width: (assessment.overall_score ?? 0) + '%' }" />
-            </div>
-          </div>
-
-          <div class="stat-card">
-            <div class="stat-icon" style="background: #fce7f3;">
-              <CalendarOutlined style="color: #ec4899; font-size: 22px;" />
-            </div>
-            <div class="stat-info">
-              <span class="stat-value">{{ totalStudyDays || '--' }}</span>
-              <span class="stat-label">学习天数</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- 继续学习 + 推荐 -->
-        <div class="main-grid">
-          <!-- 继续学习 -->
-          <div class="continue-card" v-if="progress" @click="router.push('/learning/1')">
-            <div class="continue-bg" />
-            <div class="continue-content">
-              <div class="continue-icon">
-                <PlayCircleOutlined />
+          <div class="metric-cards">
+            <div class="metric">
+              <div class="metric-icon-wrap" style="background:#eaf5f0"><TrophyOutlined style="color:#5c8d7a;font-size:18px" /></div>
+              <div class="metric-info">
+                <span class="metric-val">{{ progress?.completed_nodes_count ?? 0 }}</span>
+                <span class="metric-lbl">完成节点</span>
               </div>
-              <div class="continue-info">
-                <span class="continue-label">继续学习</span>
-                <span class="continue-course">机器学习</span>
-                <span class="continue-progress">
-                  已完成 {{ progress.completed_nodes_count }} / {{ progress.total_nodes_count }} 个节点
-                </span>
+            </div>
+            <div class="metric">
+              <div class="metric-icon-wrap" style="background:#fdf5eb"><RiseOutlined style="color:#c8843c;font-size:18px" /></div>
+              <div class="metric-info">
+                <span class="metric-val">{{ assessment?.overall_score ?? '—' }}<small v-if="assessment">分</small></span>
+                <span class="metric-lbl">掌握度</span>
               </div>
-              <RightOutlined class="continue-arrow" />
+            </div>
+            <div class="metric">
+              <div class="metric-icon-wrap" style="background:#fdf0eb"><CalendarOutlined style="color:#c7512e;font-size:18px" /></div>
+              <div class="metric-info">
+                <span class="metric-val">{{ progress?.total_nodes_count ?? 0 }}</span>
+                <span class="metric-lbl">总节点</span>
+              </div>
+            </div>
+            <div class="metric">
+              <div class="metric-icon-wrap" style="background:#ede9fe"><ClockCircleOutlined style="color:#7c3aed;font-size:18px" /></div>
+              <div class="metric-info">
+                <span class="metric-val">{{ todayHours }}</span>
+                <span class="metric-lbl">今日学习</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ── 中间行：进度环 + 继续学习 + 统计 ── -->
+        <section class="mid-row">
+          <div class="progress-hero">
+            <!-- SVG 进度环 -->
+            <svg viewBox="0 0 120 120" class="ph-ring">
+              <circle cx="60" cy="60" r="52" fill="none" stroke="#e8e0d5" stroke-width="6" />
+              <circle cx="60" cy="60" r="52" fill="none" stroke="#c7512e" stroke-width="6"
+                stroke-linecap="round"
+                :stroke-dasharray="2 * Math.PI * 52"
+                :stroke-dashoffset="2 * Math.PI * 52 * (1 - progressPercent / 100)"
+                class="ph-fill" />
+            </svg>
+            <div class="ph-center">
+              <span class="ph-pct">{{ progressPercent }}<small>%</small></span>
+              <span class="ph-lbl">学习进度</span>
             </div>
           </div>
 
-          <!-- 推荐复习（有评估数据时显示） -->
-          <div v-if="assessment?.weakness_areas?.length" class="review-card">
-            <h4>需要复习</h4>
-            <div class="review-tags">
-              <a-tag
-                v-for="(item, idx) in assessment.weakness_areas"
-                :key="idx"
-                color="warning"
-                style="cursor: pointer; margin: 4px;"
-              >
-                {{ item }}
-              </a-tag>
+          <div class="mid-cards">
+            <div class="continue-block" @click="router.push('/learning/1')">
+              <span class="cb-label">继续学习</span>
+              <span class="cb-course">机器学习</span>
+              <span class="cb-stat">{{ progress?.completed_nodes_count ?? 0 }} / {{ progress?.total_nodes_count ?? 0 }} 节点</span>
+              <span class="cb-cta">进入课程 <ArrowRightOutlined style="font-size:10px" /></span>
             </div>
-          </div>
-        </div>
 
-        <!-- 最近活动 -->
-        <div class="activity-card" v-if="progress">
-          <div class="card-header">
-            <h4>最近活动</h4>
-            <a-button type="link" size="small" @click="router.push('/statistics')">
-              查看全部 <RightOutlined />
-            </a-button>
-          </div>
-          <div v-if="progress.completed_nodes_count > 0" class="activity-list">
-            <div class="activity-item">
-              <div class="activity-dot success" />
-              <span class="activity-text">
-                已完成 <strong>{{ progress.completed_nodes_count }}</strong> 个学习节点
-              </span>
-              <span class="activity-time" v-if="progress.completed_at">
-                {{ new Date(progress.completed_at).toLocaleDateString() }}
-              </span>
-            </div>
-            <div class="activity-item" v-if="assessment">
-              <div class="activity-dot primary" />
-              <span class="activity-text">
-                课程评估得分 <strong>{{ assessment.overall_score }} 分</strong>
-              </span>
+            <div class="quick-stats">
+              <div class="qs-item">
+                <span class="qs-dot" style="background:#22c55e" />
+                <span class="qs-text">已通过 {{ progress?.completed_nodes_count ?? 0 }} 个节点</span>
+              </div>
+              <div class="qs-item" v-if="activeNode">
+                <span class="qs-dot" style="background:#3b82f6" />
+                <span class="qs-text">当前：<b>{{ activeNode.knowledge_node_name }}</b></span>
+                <a-button size="small" type="link" @click="router.push('/learning/1/node/' + activeNode.id)">去学习 →</a-button>
+              </div>
+              <div class="qs-item" v-if="assessment?.weakness_areas?.length">
+                <span class="qs-dot" style="background:#f59e0b" />
+                <span class="qs-text">{{ assessment.weakness_areas.length }} 个薄弱点需复习</span>
+              </div>
             </div>
           </div>
-          <a-empty
-            v-else
-            description="开始学习后，这里会显示你的最近活动"
-            :image-style="{ height: '48px' }"
-          />
-        </div>
+        </section>
+
+        <!-- ── 底部行：日历 + 活动 ── -->
+        <section class="bot-row">
+          <div class="calendar-panel">
+            <h4 class="panel-hd">学习日历</h4>
+            <div class="cal-grid">
+              <div class="cal-weekdays"><span v-for="d in ['一','二','三','四','五','六','日']" :key="d">{{ d }}</span></div>
+              <div class="cal-cells">
+                <div v-for="i in 35" :key="i" class="cal-day"
+                  :class="{ filled: i <= 12 || (i > 15 && i <= 21), today: i === 22 }" />
+              </div>
+            </div>
+            <div class="cal-note">
+              <span class="cal-note-dot empty" /> 未学习
+              <span class="cal-note-dot filled" /> 已学习
+              <span class="cal-note-dot today" /> 今天
+            </div>
+          </div>
+
+          <div class="activity-panel">
+            <h4 class="panel-hd">最近活动</h4>
+            <div v-if="progress && progress.completed_nodes_count > 0" class="act-list">
+              <div class="act-row">
+                <span class="act-marker" style="background:#c7512e" />
+                <span class="act-msg">完成了 <b>决策树</b> 节点评估，得分 85</span>
+                <span class="act-when">2h前</span>
+              </div>
+              <div class="act-row">
+                <span class="act-marker" style="background:#c8843c" />
+                <span class="act-msg"><b>神经网络</b> 节点已解锁</span>
+                <span class="act-when">昨天</span>
+              </div>
+              <div class="act-row">
+                <span class="act-marker" style="background:#5c8d7a" />
+                <span class="act-msg">资源生成完成：<b>SVM 习题集</b></span>
+                <span class="act-when">昨天</span>
+              </div>
+            </div>
+            <div v-else class="act-empty">开始学习后这里会显示活动记录</div>
+          </div>
+        </section>
+
+        <!-- 每日目标 + 快捷入口 -->
+        <section class="goal-shortcut-row">
+          <div class="goal-card">
+            <div class="goal-header">
+              <h4 class="panel-hd">每日目标</h4>
+              <a-button v-if="!editingGoal" size="small" type="link" @click="editingGoal = true">设置</a-button>
+            </div>
+            <div v-if="editingGoal" class="goal-edit">
+              <span class="goal-prefix">今天完成</span>
+              <input type="number" class="goal-input" :value="dailyGoal" min="1" max="10" @keyup.enter="saveGoal(Number(($event.target as HTMLInputElement).value))" @blur="saveGoal(Number(($event.target as HTMLInputElement).value))" />
+              <span class="goal-suffix">个节点</span>
+            </div>
+            <div v-else class="goal-display">
+              <div class="goal-bar-bg">
+                <div class="goal-bar-fill" :style="{ width: goalPercent + '%' }" />
+              </div>
+              <span class="goal-text">每日目标 {{ dailyGoal }} 节点 · 课程总进度 {{ goalPercent }}%</span>
+            </div>
+          </div>
+
+          <div class="shortcuts-card">
+            <h4 class="panel-hd">快捷入口</h4>
+            <div class="shortcuts-row">
+              <div v-for="s in shortcuts" :key="s.path" class="shortcut-item" @click="router.push(s.path)">
+                <span class="sc-icon">{{ s.icon }}</span>
+                <span class="sc-label">{{ s.label }}</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 待复习提醒 + 学习建议 -->
+        <section class="review-tip-row">
+          <div v-if="wrongCount > 0 || weakCount > 0" class="review-reminder">
+            <h4 class="panel-hd">待复习</h4>
+            <div class="rr-list">
+              <div v-if="wrongCount > 0" class="rr-item">
+                <span class="rr-num" style="color:#c7512e;">{{ wrongCount }}</span>
+                <span class="rr-text">道错题尚未复习</span>
+                <a-button size="small" type="link" @click="router.push('/wrong-answers')">去复习 →</a-button>
+              </div>
+              <div v-if="weakCount > 0" class="rr-item">
+                <span class="rr-num" style="color:#c8843c;">{{ weakCount }}</span>
+                <span class="rr-text">个薄弱知识点</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="tip-card">
+            <h4 class="panel-hd">💡 学习建议</h4>
+            <p class="tip-text">{{ currentTip }}</p>
+          </div>
+        </section>
+
+        <!-- 本周摘要 + 复习条 -->
+        <section class="summary-row">
+          <div class="weekly-card">
+            <h4 class="panel-hd">本周摘要</h4>
+            <div class="weekly-grid">
+              <div class="weekly-stat">
+                <span class="ws-val">{{ weeklySummary.days }}</span>
+                <span class="ws-lbl">学习天数</span>
+              </div>
+              <div class="weekly-stat">
+                <span class="ws-val">{{ weeklyHours }}</span>
+                <span class="ws-lbl">学习时长</span>
+              </div>
+              <div class="weekly-stat">
+                <span class="ws-val">{{ progress?.completed_nodes_count ?? 0 }}</span>
+                <span class="ws-lbl">累计节点</span>
+              </div>
+            </div>
+          </div>
+          <div v-if="assessment?.weakness_areas?.length" class="review-strip">
+            <span class="rs-icon">⚠️</span>
+            <span class="rs-label">需要复习：</span>
+            <span v-for="(w, i) in assessment.weakness_areas" :key="i" class="rs-tag">{{ w }}</span>
+          </div>
+        </section>
       </template>
     </a-spin>
   </div>
 </template>
 
 <style scoped>
-.dashboard-root {
-  max-width: var(--space-content-max-width);
+/* ════════════════════════════════════
+   Warm Study · Dashboard
+   温暖书房 — 纸色·墨色·朱砂
+   ════════════════════════════════════ */
+
+.dashboard {
+  --primary: #2d8c5e;
+  --primary-light: #e8f5ee;
+  --accent: #f0ad4e;
+  --accent-light: #fef9f0;
+  --ink: #1a1a1a;
+  --ink-light: #666;
+  --ink-muted: #999;
+  --bg: #f5f6f7;
+  --surface: #fff;
+  --border: #e8e8e8;
+  --border-light: #f0f0f0;
+
+  max-width: 1100px;
   margin: 0 auto;
+  padding: 4px 0 40px;
 }
 
-/* ═══════ 问候栏 ═══════ */
-.greeting-section {
-  margin-bottom: 32px;
-}
-
-.greeting-title {
-  font-size: var(--text-2xl);
-  font-weight: 700;
-  margin: 0 0 4px 0;
-  color: var(--color-text-primary);
-}
-
-.greeting-subtitle {
-  font-size: var(--text-base);
-  color: var(--color-text-secondary);
-  margin: 0;
-}
-
-/* ═══════ 新用户欢迎 ═══════ */
-.welcome-card {
-  text-align: center;
-  padding: 48px 24px;
-  background: linear-gradient(135deg, #eff3ff 0%, #dce5ff 100%);
-  border-radius: var(--radius-xl);
-  margin-bottom: 32px;
-}
-
-.welcome-icon {
-  width: 72px;
-  height: 72px;
-  border-radius: var(--radius-full);
-  background: linear-gradient(135deg, var(--color-primary-500), var(--color-primary-600));
+/* ═══════════ 新用户 ═══════════ */
+.hero-new {
   display: flex;
   align-items: center;
-  justify-content: center;
-  font-size: 32px;
-  color: #fff;
-  margin: 0 auto 20px;
-  box-shadow: 0 8px 24px rgba(79, 110, 246, 0.3);
-}
-
-.welcome-card h2 {
-  font-size: var(--text-2xl);
-  margin: 0 0 8px 0;
-}
-
-.welcome-desc {
-  color: var(--color-text-secondary);
-  line-height: 1.8;
-  margin: 0;
-}
-
-/* ═══════ 引导步骤 ═══════ */
-.guide-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.guide-step {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 20px;
-  background: var(--color-bg-card);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-xs);
-  border: 1.5px solid var(--color-border-light);
-  transition: all var(--transition-fast);
-}
-
-.guide-step.current {
-  border-color: var(--color-primary-300);
-  box-shadow: var(--shadow-sm), 0 0 0 3px rgba(79, 110, 246, 0.08);
-}
-
-.guide-step.done {
-  opacity: 0.7;
-}
-
-.step-number {
-  width: 44px;
-  height: 44px;
-  border-radius: var(--radius-full);
-  background: var(--color-border-light);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--text-lg);
-  font-weight: 700;
-  color: var(--color-text-muted);
-  flex-shrink: 0;
-}
-
-.guide-step.done .step-number {
-  background: var(--color-success-light);
-  color: var(--color-success);
-  font-size: 18px;
-}
-
-.guide-step.current .step-number {
-  background: var(--color-primary-500);
-  color: #fff;
-}
-
-.step-info {
-  flex: 1;
-}
-
-.step-title {
-  font-size: var(--text-base);
-  font-weight: 600;
-  margin: 0 0 2px 0;
-}
-
-.step-desc {
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-  margin: 0;
-}
-
-.step-action {
-  flex-shrink: 0;
-}
-
-/* ═══════ 统计卡片 ═══════ */
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 16px;
-  margin-bottom: 24px;
-}
-
-.stat-card {
-  background: var(--color-bg-card);
-  border-radius: var(--radius-md);
-  padding: 20px;
-  box-shadow: var(--shadow-xs);
-}
-
-.stat-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: var(--radius-md);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 12px;
-}
-
-.stat-info {
-  margin-bottom: 12px;
-}
-
-.stat-value {
-  font-size: var(--text-2xl);
-  font-weight: 700;
-  color: var(--color-text-primary);
-  display: block;
-}
-
-.stat-unit {
-  font-size: var(--text-base);
-  font-weight: 500;
-  color: var(--color-text-secondary);
-}
-
-.stat-label {
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-  margin-top: 2px;
-  display: block;
-}
-
-.stat-bar {
-  height: 4px;
-  background: var(--color-border-light);
-  border-radius: var(--radius-full);
-  overflow: hidden;
-}
-
-.stat-bar-fill {
-  height: 100%;
-  background: var(--color-primary-500);
-  border-radius: var(--radius-full);
-  transition: width var(--transition-slow);
-}
-
-.stat-bar-fill.warning {
-  background: var(--color-warning);
-}
-
-.stat-bar-fill.success {
-  background: var(--color-success);
-}
-
-/* ═══════ 主网格 ═══════ */
-.main-grid {
-  display: grid;
-  grid-template-columns: 1.5fr 1fr;
-  gap: 16px;
-  margin-bottom: 24px;
-}
-
-/* 继续学习卡片 */
-.continue-card {
-  position: relative;
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  cursor: pointer;
-  box-shadow: var(--shadow-sm);
-  transition: all var(--transition-fast);
-}
-
-.continue-card:hover {
-  box-shadow: var(--shadow-md);
-  transform: translateY(-2px);
-}
-
-.continue-bg {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(135deg, var(--color-primary-500), var(--color-primary-600));
-  opacity: 0.06;
-}
-
-.continue-content {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 24px;
-  background: var(--color-bg-card);
-}
-
-.continue-icon {
-  width: 52px;
-  height: 52px;
-  border-radius: var(--radius-md);
-  background: linear-gradient(135deg, var(--color-primary-500), var(--color-primary-600));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 22px;
-  color: #fff;
-  flex-shrink: 0;
-}
-
-.continue-info {
-  flex: 1;
-}
-
-.continue-label {
-  font-size: var(--text-xs);
-  color: var(--color-primary-500);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 1px;
-}
-
-.continue-course {
-  display: block;
-  font-size: var(--text-lg);
-  font-weight: 600;
-  color: var(--color-text-primary);
-  margin: 2px 0;
-}
-
-.continue-progress {
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-}
-
-.continue-arrow {
-  font-size: 18px;
-  color: var(--color-text-muted);
-  flex-shrink: 0;
-}
-
-/* 推荐复习 */
-.review-card {
-  background: var(--color-warning-light);
-  border-radius: var(--radius-lg);
-  padding: 20px;
-  box-shadow: var(--shadow-xs);
-}
-
-.review-card h4 {
-  font-size: var(--text-base);
-  margin: 0 0 12px 0;
-  color: #92400e;
-}
-
-/* 活动卡片 */
-.activity-card {
-  background: var(--color-bg-card);
-  border-radius: var(--radius-lg);
-  padding: 20px;
-  box-shadow: var(--shadow-xs);
-}
-
-.card-header {
-  display: flex;
   justify-content: space-between;
-  align-items: center;
-  margin-bottom: 16px;
+  gap: 40px;
+  margin-bottom: 44px;
 }
 
-.card-header h4 {
-  font-size: var(--text-base);
+.hero-h1 {
   margin: 0;
+  font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 38px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
+  letter-spacing: 2px;
 }
 
-.activity-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+.hero-desc {
+  margin: 14px 0 0;
+  font-size: 15px;
+  color: var(--ink-light);
+  max-width: 360px;
+  line-height: 1.7;
 }
 
-.activity-item {
+.hero-symbol { flex-shrink: 0; }
+
+/* 引导网格 2x2 */
+.guide-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin-bottom: 36px;
+}
+
+.guide-tile {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--color-border-light);
+  gap: 14px;
+  padding: 20px 22px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-sm);
+  transition: all .25s ease;
+  cursor: default;
+  animation: tileIn .4s ease both;
 }
 
-.activity-item:last-child {
-  border-bottom: none;
+@keyframes tileIn { from { opacity: 0; transform: translateY(10px); } }
+
+.guide-tile.current {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(199,81,46,.05), var(--shadow-md);
+  cursor: pointer;
+}
+.guide-tile.current:hover {
+  box-shadow: 0 0 0 3px rgba(199,81,46,.1), var(--shadow-lg);
+  transform: translateY(-1px);
+}
+.guide-tile.done { opacity: .55; border-color: var(--primary); }
+
+.tile-num {
+  width: 34px; height: 34px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 600;
+  color: var(--ink-light); background: var(--border-light);
+  border: 1.5px solid var(--border); flex-shrink: 0;
+}
+.guide-tile.current .tile-num { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.guide-tile.done .tile-num { border-color: var(--primary); color: var(--primary); background: var(--primary-light); }
+
+.tile-icon { font-size: 22px; flex-shrink: 0; }
+.tile-body { flex: 1; min-width: 0; }
+.tile-title { font-size: 14px; font-weight: 600; color: var(--ink); margin: 0 0 2px; }
+.tile-desc { font-size: 12px; color: var(--ink-light); margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.tile-status { flex-shrink: 0; }
+.tile-check { display: inline-flex; width: 26px; height: 26px; border-radius: 50%; background: var(--primary); color: #fff; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
+.tile-lock { font-size: 15px; opacity: .4; }
+.tile-go { font-size: 13px; color: var(--accent); font-weight: 600; display: flex; align-items: center; gap: 4px; }
+
+/* ═══════════ 老用户·顶行 ═══════════ */
+.top-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 32px;
 }
 
-.activity-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-full);
-  flex-shrink: 0;
+.greeting-block { flex: 1; }
+.grt-heading {
+  margin: 0 0 6px;
+  font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 30px; font-weight: 600; color: var(--ink);
+  letter-spacing: 2px;
+}
+.grt-sub {
+  margin: 0; font-size: 14px; color: var(--ink-light);
+  display: flex; align-items: center; gap: 5px;
+}
+.grt-fire { color: var(--accent); font-size: 16px; }
+
+.metric-cards { display: flex; gap: 12px; flex-shrink: 0; }
+.metric {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 12px; padding: 14px 18px; box-shadow: var(--shadow-sm);
+  min-width: 130px;
+}
+.metric-icon-wrap {
+  width: 40px; height: 40px; border-radius: 10px;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.metric-info { display: flex; flex-direction: column; }
+.metric-val {
+  font-family: 'Playfair Display', serif; font-size: 22px; font-weight: 700;
+  color: var(--ink); line-height: 1;
+}
+.metric-val small { font-size: 13px; font-weight: 500; color: var(--ink-light); }
+.metric-lbl { font-size: 11px; color: var(--ink-light); margin-top: 2px; }
+
+/* ═══════════ 老用户·中行 ═══════════ */
+.mid-row {
+  display: flex;
+  gap: 28px;
+  margin-bottom: 28px;
+  align-items: center;
 }
 
-.activity-dot.success {
-  background: var(--color-success);
+.progress-hero {
+  width: 140px; height: 140px; position: relative; flex-shrink: 0;
+}
+.ph-ring { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ph-fill { transition: stroke-dashoffset 1.2s cubic-bezier(.4,0,.2,1); }
+.ph-center {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+}
+.ph-pct {
+  font-family: 'Playfair Display', serif; font-size: 28px; font-weight: 700; color: var(--ink); line-height: 1;
+}
+.ph-pct small { font-size: 14px; font-weight: 500; color: var(--ink-light); }
+.ph-lbl { font-size: 11px; color: var(--ink-light); margin-top: 2px; }
+
+.mid-cards { flex: 1; display: flex; flex-direction: column; gap: 14px; }
+
+.continue-block {
+  display: flex; align-items: center; gap: 16px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; padding: 22px 26px; box-shadow: var(--shadow-md);
+  cursor: pointer; transition: all .25s ease;
+}
+.continue-block:hover {
+  box-shadow: var(--shadow-lg); transform: translateY(-2px); border-color: var(--accent);
+}
+.cb-label {
+  font-size: 10px; text-transform: uppercase; letter-spacing: 2px;
+  color: var(--accent); font-weight: 700; background: var(--accent-soft);
+  padding: 4px 10px; border-radius: 6px;
+}
+.cb-course { font-size: 18px; font-weight: 600; color: var(--ink); font-family: 'Playfair Display', serif; }
+.cb-stat { font-size: 13px; color: var(--ink-light); flex: 1; }
+.cb-cta { font-size: 13px; color: var(--accent); font-weight: 600; display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+
+.quick-stats {
+  display: flex; gap: 14px;
+}
+.qs-item {
+  display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-light);
+}
+.qs-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+
+/* ═══════════ 老用户·底行 ═══════════ */
+.bot-row {
+  display: grid;
+  grid-template-columns: 320px 1fr;
+  gap: 20px;
+  margin-bottom: 20px;
 }
 
-.activity-dot.primary {
-  background: var(--color-primary-500);
+.calendar-panel, .activity-panel {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; padding: 22px 24px; box-shadow: var(--shadow-sm);
 }
 
-.activity-text {
+.panel-hd {
+  font-family: 'Playfair Display', serif; font-size: 15px;
+  font-weight: 600; color: var(--ink); margin: 0 0 16px;
+}
+
+.cal-weekdays { display: grid; grid-template-columns: repeat(7,1fr); gap: 2px; margin-bottom: 4px; }
+.cal-weekdays span { font-size: 10px; color: var(--ink-light); text-align: center; }
+.cal-cells { display: grid; grid-template-columns: repeat(7,1fr); gap: 2px; }
+.cal-day { aspect-ratio: 1; border-radius: 2px; background: var(--border-light); }
+.cal-day.filled { background: var(--ink); opacity: .55; }
+.cal-day.today { background: var(--accent); opacity: .85; }
+
+.cal-note { display: flex; gap: 12px; font-size: 11px; color: var(--ink-light); margin-top: 10px; align-items: center; }
+.cal-note-dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 3px; }
+.cal-note-dot.empty { background: var(--border-light); }
+.cal-note-dot.filled { background: var(--ink); opacity: .55; }
+.cal-note-dot.today { background: var(--accent); opacity: .85; }
+
+.act-list { display: flex; flex-direction: column; gap: 12px; }
+.act-row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.act-marker { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+.act-msg { flex: 1; color: var(--ink); }
+.act-msg b { font-weight: 600; }
+.act-when { color: var(--ink-light); font-size: 11px; flex-shrink: 0; }
+.act-empty { font-size: 13px; color: var(--ink-light); text-align: center; padding: 28px 0; }
+
+/* 复习条 */
+.review-strip {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 12px 18px; background: var(--accent-light);
+  border-left: 3px solid var(--gold); border-radius: 0 10px 10px 0;
+  font-size: 13px; color: #6b4a1e;
+}
+.rs-icon { font-size: 15px; flex-shrink: 0; }
+.rs-label { font-weight: 600; flex-shrink: 0; }
+.rs-tag {
+  background: #fff; padding: 2px 10px; border-radius: 10px; font-size: 12px;
+  border: 1px solid rgba(200,132,60,.2);
+}
+
+/* 本周摘要 */
+.summary-row {
+  display: flex;
+  gap: 20px;
+  margin-bottom: 0;
+}
+
+.weekly-card {
   flex: 1;
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; padding: 22px 24px; box-shadow: var(--shadow-sm);
 }
 
-.activity-time {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+.weekly-grid {
+  display: flex;
+  gap: 32px;
 }
 
-/* ═══════ 响应式 ═══════ */
-@media (max-width: 900px) {
-  .stats-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-
-  .main-grid {
-    grid-template-columns: 1fr;
-  }
+.weekly-stat {
+  text-align: center;
 }
 
-@media (max-width: 600px) {
-  .stats-grid {
-    grid-template-columns: 1fr;
-  }
+.ws-val {
+  display: block;
+  font-family: 'Playfair Display', serif; font-size: 28px; font-weight: 700;
+  color: var(--ink); line-height: 1;
+}
+
+.ws-lbl {
+  font-size: 12px; color: var(--ink-light); margin-top: 4px; display: block;
+}
+
+.review-strip { flex: 1; }
+
+/* 每日目标 */
+.goal-shortcut-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  margin-bottom: 20px;
+}
+
+.goal-card, .shortcuts-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; padding: 22px 24px; box-shadow: var(--shadow-sm);
+}
+
+.goal-header {
+  display: flex; justify-content: space-between; align-items: center;
+}
+
+.panel-hd { font-family: 'Playfair Display', serif; font-size: 15px; font-weight: 600; color: var(--ink); margin: 0 0 14px; }
+
+.goal-edit {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 14px; color: var(--ink);
+}
+
+.goal-input {
+  width: 50px; text-align: center;
+  border: 2px solid var(--accent); border-radius: 8px;
+  padding: 4px 8px; font-size: 18px; font-weight: 700;
+  font-family: 'Playfair Display', serif; color: var(--accent);
+  background: var(--accent-soft); outline: none;
+}
+
+.goal-bar-bg {
+  height: 8px; background: var(--border-light); border-radius: 4px;
+  margin-bottom: 8px; overflow: hidden;
+}
+
+.goal-bar-fill {
+  height: 100%; background: var(--accent); border-radius: 4px;
+  transition: width .5s ease;
+}
+
+.goal-text { font-size: 13px; color: var(--ink-light); }
+
+/* 快捷入口 */
+.shortcuts-row { display: flex; gap: 10px; }
+
+.shortcut-item {
+  flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 14px 8px; border-radius: 12px;
+  cursor: pointer; transition: all .2s;
+  border: 1px solid transparent;
+}
+
+.shortcut-item:hover {
+  background: var(--border-light); border-color: var(--border);
+}
+
+.sc-icon { font-size: 24px; }
+.sc-label { font-size: 12px; color: var(--ink-light); font-weight: 500; }
+
+/* 待复习 + 建议 */
+.review-tip-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  margin-bottom: 20px;
+}
+
+.review-reminder, .tip-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; padding: 22px 24px; box-shadow: var(--shadow-sm);
+}
+
+.rr-list { display: flex; flex-direction: column; gap: 10px; }
+
+.rr-item {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 14px; color: var(--ink);
+}
+
+.rr-num {
+  font-family: 'Playfair Display', serif; font-size: 28px; font-weight: 700;
+  min-width: 36px;
+}
+
+.tip-text {
+  font-size: 14px; color: var(--ink-light); line-height: 1.8; margin: 0;
+  font-style: italic;
+}
+
+/* 响应式 */
+@media (max-width: 800px) {
+  .goal-shortcut-row, .review-tip-row { grid-template-columns: 1fr; }
+  .shortcuts-row { flex-wrap: wrap; }
+}
+
+/* ═══════════ 响应式 ═══════════ */
+@media (max-width: 800px) {
+  .guide-grid { grid-template-columns: 1fr; }
+  .hero-new { flex-direction: column; gap: 20px; }
+  .hero-h1 { font-size: 28px; }
+  .top-row { flex-direction: column; align-items: flex-start; gap: 16px; }
+  .metric-cards { width: 100%; justify-content: space-between; }
+  .metric { min-width: 0; flex: 1; }
+  .mid-row { flex-direction: column; align-items: center; gap: 20px; }
+  .bot-row { grid-template-columns: 1fr; }
 }
 </style>

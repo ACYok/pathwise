@@ -175,7 +175,7 @@ function handleUserMenuClick({ key }: { key: string }) {
     </a-layout-sider>
 
     <!-- ═══════ 主区域 ═══════ -->
-    <a-layout>
+    <a-layout class="main-area">
       <!-- 顶部 Header -->
       <a-layout-header class="app-header">
         <div class="header-inner">
@@ -260,7 +260,8 @@ function handleUserMenuClick({ key }: { key: string }) {
 <style scoped>
 /* ═══════ 全局布局 ═══════ */
 .app-layout {
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
 }
 
 /* ═══════ 侧边栏 ═══════ */
@@ -269,6 +270,11 @@ function handleUserMenuClick({ key }: { key: string }) {
   box-shadow: var(--shadow-xs) !important;
   z-index: 15;
   background: var(--color-bg-card) !important;
+  overflow-y: auto;
+  height: 100vh;
+  position: sticky;
+  top: 0;
+  left: 0;
 }
 
 .app-sider :deep(.ant-layout-sider-children) {
@@ -290,7 +296,7 @@ function handleUserMenuClick({ key }: { key: string }) {
   width: 36px;
   height: 36px;
   border-radius: var(--radius-md);
-  background: linear-gradient(135deg, var(--color-primary-500), var(--color-primary-600));
+  background: linear-gradient(135deg, #2d8c5e, #1b6340);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -370,6 +376,13 @@ function handleUserMenuClick({ key }: { key: string }) {
 }
 
 /* ═══════ Header ═══════ */
+.main-area {
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
 .app-header {
   height: var(--header-height) !important;
   line-height: var(--header-height) !important;
@@ -379,6 +392,8 @@ function handleUserMenuClick({ key }: { key: string }) {
   z-index: 10;
   display: flex;
   align-items: center;
+  position: sticky;
+  top: 0;
 }
 
 .header-inner {
@@ -490,7 +505,7 @@ function handleUserMenuClick({ key }: { key: string }) {
   padding: var(--space-page-padding);
   background: var(--color-bg-page);
   overflow-y: auto;
-  min-height: calc(100vh - var(--header-height));
+  height: calc(100vh - var(--header-height));
 }
 
 /* ═══════ Agent 面板 ═══════ */
