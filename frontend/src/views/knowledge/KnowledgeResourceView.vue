@@ -4,7 +4,6 @@ import { useRoute, useRouter } from "vue-router";
 import { message } from "ant-design-vue";
 import {
   ArrowLeftOutlined,
-  ApartmentOutlined,
   StarOutlined,
   PlayCircleOutlined,
 } from "@ant-design/icons-vue";
@@ -20,33 +19,29 @@ const resource = ref<ResourceItem | null>(null);
 const loading = ref(false);
 
 const TYPE_CONFIG: Record<string, { label: string; color: string }> = {
-  doc: { label: "文档", color: "#4f6ef6" },
-  mindmap: { label: "思维导图", color: "#2d8c5e" },
-  quiz: { label: "题库", color: "#8b5cf6" },
-  code: { label: "代码", color: "#f59e0b" },
-  video: { label: "视频", color: "#06b6d4" },
+  doc:      { label: "文档",     color: "#4a6fa5" },
+  mindmap:  { label: "思维导图", color: "#3d8c6e" },
+  quiz:     { label: "题库",     color: "#7c5cbf" },
+  code:     { label: "代码",     color: "#e07b39" },
+  video:    { label: "视频",     color: "#2e9e9e" },
 };
 
 const DIFFICULTY_CONFIG: Record<string, { label: string; color: string }> = {
-  easy: { label: "简单", color: "green" },
-  medium: { label: "中等", color: "orange" },
-  hard: { label: "困难", color: "red" },
+  easy:   { label: "简单", color: "#3d8c6e" },
+  medium: { label: "中等", color: "#e07b39" },
+  hard:   { label: "困难", color: "#c4625a" },
 };
 
 const AGENT_NAME_MAP: Record<string, string> = {
-  doc: "文档Agent",
-  mindmap: "思维导图Agent",
-  quiz: "题库Agent",
-  code: "代码Agent",
-  video: "视频Agent",
+  doc: "文档Agent", mindmap: "思维导图Agent",
+  quiz: "题库Agent", code: "代码Agent", video: "视频Agent",
 };
 
 function getTypeConfig(type: string) {
   return TYPE_CONFIG[type] || TYPE_CONFIG.doc;
 }
-
 function getDiffInfo(d: string) {
-  return DIFFICULTY_CONFIG[d] || { label: d || "中等", color: "default" };
+  return DIFFICULTY_CONFIG[d] || { label: d || "中等", color: "#9b8c78" };
 }
 
 async function fetchResource() {
@@ -77,14 +72,15 @@ onMounted(() => fetchResource());
 
 <template>
   <div class="rdr-root">
-    <!-- 顶部导航 -->
+    <!-- 顶部导航 — 面包屑式 -->
     <div class="rdr-topbar">
-      <a-button type="text" size="large" @click="goBack">
-        <ArrowLeftOutlined /> 返回知识库
+      <a-button type="text" class="rdr-back" @click="goBack">
+        <ArrowLeftOutlined /> 知识库
       </a-button>
-      <a-tag v-if="resource" :color="getTypeConfig(resource.resource_type).color">
+      <span class="rdr-breadcrumb">/ 资源详情</span>
+      <span v-if="resource" class="rdr-type-badge" :style="{ color: getTypeConfig(resource.resource_type).color }">
         {{ getTypeConfig(resource.resource_type).label }}
-      </a-tag>
+      </span>
     </div>
 
     <a-spin :spinning="loading">
@@ -103,41 +99,36 @@ onMounted(() => fetchResource());
             <pre><code>{{ resource.content }}</code></pre>
           </div>
           <div v-else-if="resource.resource_type === 'video'" class="rdr-video">
-            <PlayCircleOutlined style="font-size: 64px; color: #06b6d4; margin-bottom: 16px;" />
+            <PlayCircleOutlined style="font-size: 56px; color: #4a8c8c; margin-bottom: 16px;" />
             <p>教学视频脚本</p>
             <div class="rdr-video-text">{{ resource.content }}</div>
           </div>
-          <div v-else class="rdr-markdown markdown-body" v-html="renderMarkdown(resource.content || '')" />
+          <div v-else class="rdr-markdown" v-html="renderMarkdown(resource.content || '')" />
         </div>
 
         <!-- 元信息 -->
         <div class="rdr-meta">
-          <h2 class="rdr-title">{{ resource.title }}</h2>
+          <h1 class="rdr-title">{{ resource.title }}</h1>
           <div class="rdr-meta-row">
-            <span class="rdr-kp">
-              <ApartmentOutlined /> 关联知识点：{{ resource.knowledge_point_name }}
-            </span>
+            <span class="rdr-kp">关联知识点：{{ resource.knowledge_point_name }}</span>
           </div>
           <div class="rdr-meta-row">
-            <a-tag :color="getDiffInfo(resource.difficulty).color" size="small">
-              {{ getDiffInfo(resource.difficulty).label }}
-            </a-tag>
-            <span class="rdr-source">
-              由 {{ AGENT_NAME_MAP[resource.resource_type] || resource.source_model }} 生成
-            </span>
-            <span class="rdr-time">
-              生成时间：{{ resource.created_at
-                ? new Date(resource.created_at).toLocaleString("zh-CN")
-                : "未知" }}
-            </span>
+            <span class="rdr-diff-dot" :style="{ background: getDiffInfo(resource.difficulty).color }" />
+            <span class="rdr-diff-label">{{ getDiffInfo(resource.difficulty).label }}</span>
+            <span class="rdr-sep">·</span>
+            <span class="rdr-source">由 {{ AGENT_NAME_MAP[resource.resource_type] || resource.source_model }} 生成</span>
+            <span class="rdr-sep">·</span>
+            <span class="rdr-time">{{ resource.created_at
+              ? new Date(resource.created_at).toLocaleString("zh-CN")
+              : "未知" }}</span>
           </div>
         </div>
 
         <!-- 操作 -->
         <div class="rdr-actions">
-          <a-button size="large">
+          <button class="rdr-btn-outline">
             <StarOutlined /> 标记完成
-          </a-button>
+          </button>
         </div>
       </template>
     </a-spin>
@@ -145,147 +136,53 @@ onMounted(() => fetchResource());
 </template>
 
 <style scoped>
-.rdr-root {
-  max-width: 960px;
-  margin: 0 auto;
-  padding: 20px 24px;
-}
+.rdr-root { max-width:920px; margin:0 auto; padding:32px 24px; }
 
-/* 顶部导航 */
-.rdr-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 20px;
-}
+.rdr-topbar { display:flex; align-items:center; gap:8px; margin-bottom:28px; }
+.rdr-back { font-size:14px; color:#6b5e4a; padding:4px 8px; }
+.rdr-back:hover { color:#4a6fa5; }
+.rdr-breadcrumb { font-size:13px; color:#b8a890; }
+.rdr-type-badge { margin-left:auto; font-size:11px; font-weight:600; letter-spacing:1.2px; }
 
-/* 预览区 */
 .rdr-preview {
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  padding: 24px;
-  min-height: 400px;
+  background:#fff; border:1px solid #e8e0d5; border-radius:16px;
+  padding:36px; min-height:500px; box-shadow:0 2px 20px rgba(44,36,22,.05);
 }
-
 .rdr-code {
-  background: #1e1e1e;
-  color: #d4d4d4;
-  border-radius: 8px;
-  padding: 20px;
-  overflow: auto;
-  font-family: Consolas, "SF Mono", monospace;
-  font-size: 14px;
-  line-height: 1.6;
+  background:#2c2416; color:#d4c8b0; border-radius:10px;
+  padding:28px; overflow:auto; font-family:"SF Mono",Consolas,monospace;
+  font-size:14px; line-height:1.7;
 }
+.rdr-code pre { margin:0; white-space:pre-wrap; word-break:break-word; }
+.rdr-video { text-align:center; padding:48px 24px; }
+.rdr-video p { color:#6b5e4a; font-size:16px; margin:0 0 20px; font-weight:600; }
+.rdr-video-text { text-align:left; font-size:14px; color:#6b5e4a; line-height:1.85; white-space:pre-wrap; max-height:400px; overflow-y:auto; }
 
-.rdr-code pre {
-  margin: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
+.rdr-markdown { line-height:1.95; font-size:15.5px; color:#2c2416; }
+.rdr-markdown :deep(h1),.rdr-markdown :deep(h2),.rdr-markdown :deep(h3) { margin-top:28px; margin-bottom:14px; color:#2c2416; }
+.rdr-markdown :deep(pre) { background:#2c2416; color:#d4c8b0; border-radius:10px; padding:22px 26px; overflow:auto; font-size:13.5px; line-height:1.65; }
+.rdr-markdown :deep(code) { font-family:"SF Mono",Consolas,monospace; font-size:13px; background:#f0ebe0; padding:2px 6px; border-radius:4px; color:#5b4a3a; }
+.rdr-markdown :deep(pre code) { background:transparent; padding:0; color:#d4c8b0; }
 
-.rdr-video {
-  text-align: center;
-  padding: 40px 20px;
-}
-
-.rdr-video p {
-  color: var(--color-text-muted);
-  font-size: var(--text-lg);
-  margin: 0 0 20px;
-}
-
-.rdr-video-text {
-  text-align: left;
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-  line-height: 1.8;
-  white-space: pre-wrap;
-  max-height: 400px;
-  overflow-y: auto;
-}
-
-.rdr-markdown {
-  line-height: 1.9;
-  font-size: var(--text-base);
-}
-
-.rdr-markdown :deep(h1),
-.rdr-markdown :deep(h2),
-.rdr-markdown :deep(h3) {
-  margin-top: 20px;
-  margin-bottom: 10px;
-}
-
-.rdr-markdown :deep(pre) {
-  background: #1e1e1e;
-  color: #d4d4d4;
-  border-radius: 8px;
-  padding: 16px 20px;
-  overflow: auto;
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.rdr-markdown :deep(code) {
-  font-family: Consolas, "SF Mono", monospace;
-  font-size: 13px;
-  background: #f0f0f0;
-  padding: 2px 6px;
-  border-radius: 4px;
-}
-
-.rdr-markdown :deep(pre code) {
-  background: transparent;
-  padding: 0;
-}
-
-/* 元信息 */
 .rdr-meta {
-  margin-top: 24px;
-  padding: 20px 24px;
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
+  margin-top:32px; padding:32px 36px;
+  background:#fff; border:1px solid #e8e0d5; border-radius:16px;
+  box-shadow:0 2px 16px rgba(44,36,22,.04);
 }
+.rdr-title { font-size:28px; font-weight:700; color:#2c2416; margin:0 0 16px; line-height:1.3; letter-spacing:-.4px; }
+.rdr-meta-row { display:flex; align-items:center; gap:8px; margin-bottom:4px; flex-wrap:wrap; }
+.rdr-kp { font-size:13px; color:#9b8c78; }
+.rdr-diff-dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; }
+.rdr-diff-label { font-size:13px; color:#6b5e4a; }
+.rdr-sep { color:#d9d0c0; margin:0 2px; }
+.rdr-source { font-size:13px; color:#9b8c78; }
+.rdr-time { font-size:13px; color:#b8a890; }
 
-.rdr-title {
-  font-size: var(--text-2xl);
-  font-weight: 700;
-  color: var(--color-text-primary);
-  margin: 0 0 12px;
-  line-height: 1.3;
+.rdr-actions { margin-top:28px; }
+.rdr-btn-outline {
+  padding:12px 36px; border:1px solid #d9d0c0; border-radius:10px;
+  background:#fff; color:#6b5e4a; font-size:14px; cursor:pointer;
+  display:inline-flex; align-items:center; justify-content:center; gap:6px; transition:all .2s;
 }
-
-.rdr-meta-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 6px;
-  flex-wrap: wrap;
-}
-
-.rdr-kp {
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-}
-
-.rdr-source {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-.rdr-time {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-/* 操作 */
-.rdr-actions {
-  display: flex;
-  gap: 16px;
-  margin-top: 24px;
-  padding-bottom: 40px;
-}
+.rdr-btn-outline:hover { border-color:#4a6fa5; color:#4a6fa5; background:#faf7f2; }
 </style>
