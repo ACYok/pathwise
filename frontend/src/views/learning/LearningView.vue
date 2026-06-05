@@ -124,18 +124,6 @@ async function loadAdjustmentHistory() {
   adjustmentDrawerVisible.value = true;
 }
 
-async function fetchData() {
-  loading.value = true;
-  try {
-    const [pathRes, progressRes] = await Promise.all([
-      getCurrentPath(courseId.value).catch(() => null),
-      getCourseProgress(courseId.value).catch(() => null),
-    ]);
-    if (pathRes?.data?.code === 0) path.value = pathRes.data.data;
-    if (progressRes?.data?.code === 0) progress.value = progressRes.data.data;
-  } catch { /* ignore */ } finally { loading.value = false; }
-}
-
 async function handlePlanPath() {
   loading.value = true;
   try {
@@ -179,170 +167,454 @@ async function handleAssessCourse() {
   } catch { message.error("评估失败"); } finally { assessing.value = false; }
 }
 
-onMounted(() => { fetchData(); loadAssessment(); });
+/* ────── 候选节点关系图计算 ────── */
+interface GraphNode {
+  id: string; name: string; category: string; x: number; y: number; r: number;
+  labelAbove?: boolean;
+}
+interface GraphEdge {
+  from: string; to: string; type: 'prereq' | 'assoc' | 'extend';
+}
+
+const candidateGraph = computed(() => {
+  const nodes = path.value?.candidate_nodes || [];
+  if (nodes.length === 0) return { nodes: [] as GraphNode[], edges: [] as GraphEdge[] };
+
+  const w = 340, h = 280; // SVG viewport
+  const cats = [...new Set(nodes.map((n) => n.category).filter(Boolean))];
+  // 每个分类分配一个松散 x 区间中心
+  const catCenter = new Map<string, number>();
+  const totalCats = cats.length || 1;
+  cats.forEach((cat, ci) => {
+    // 分类中心均匀分布，留充足边距
+    catCenter.set(cat, 50 + (ci / (totalCats - 1 || 1)) * (w - 100));
+  });
+  if (cats.length === 1) catCenter.set(cats[0], w / 2);
+
+  // 按 order_index 排序后分配位置
+  const graphNodes: GraphNode[] = nodes.map((n, ni) => {
+    const cx = catCenter.get(n.category) || w / 2;
+    // 同分类节点：纵向分散 + 横向扇形散开
+    const sameCat = nodes.filter((x) => (x.category || '') === (n.category || ''));
+    const idxInCat = sameCat.findIndex((x) => x.knowledge_node_id === n.knowledge_node_id);
+    const catCount = sameCat.length;
+
+    // 纵向：充分利用全高
+    const topPad = 36, bottomPad = 36;
+    const usableH = h - topPad - bottomPad;
+    const cy = catCount <= 1
+      ? h / 2
+      : topPad + (idxInCat / (catCount - 1)) * usableH;
+
+    // 横向：同分类节点左右错开，避免竖线感
+    const stagger = catCount <= 1 ? 0 : (idxInCat % 2 === 0 ? -1 : 1) * 28;
+    const px = cx + stagger + (ni * 7 % 11 - 5); // 伪随机偏移
+
+    return {
+      id: n.knowledge_node_id,
+      name: n.name || n.knowledge_node_id,
+      category: n.category || '',
+      x: Math.max(24, Math.min(w - 24, px)),
+      y: Math.max(20, Math.min(h - 20, cy)),
+      r: 7,
+      labelAbove: idxInCat % 2 === 1, // 奇偶交替标签位置
+    };
+  });
+
+  // 推断关系边
+  const edges: GraphEdge[] = [];
+  const sorted = [...graphNodes].sort((a, b) => {
+    const oa = nodes.findIndex((x) => x.knowledge_node_id === a.id);
+    const ob = nodes.findIndex((x) => x.knowledge_node_id === b.id);
+    return oa - ob;
+  });
+  // 前置：相邻 order_index
+  for (let si = 0; si < sorted.length - 1; si++) {
+    if (sorted[si].category !== sorted[si + 1].category) {
+      edges.push({ from: sorted[si].id, to: sorted[si + 1].id, type: 'prereq' });
+    }
+  }
+  // 关联：同分类非相邻
+  for (let i = 0; i < graphNodes.length; i++) {
+    for (let j = i + 1; j < graphNodes.length; j++) {
+      if (graphNodes[i].category === graphNodes[j].category && graphNodes[i].category) {
+        // 检查是否已经有前置边连接
+        const alreadyPrereq = edges.some(
+          (e) =>
+            (e.from === graphNodes[i].id && e.to === graphNodes[j].id) ||
+            (e.from === graphNodes[j].id && e.to === graphNodes[i].id)
+        );
+        if (!alreadyPrereq) {
+          edges.push({ from: graphNodes[i].id, to: graphNodes[j].id, type: 'assoc' });
+        }
+      }
+    }
+  }
+  // 扩展：跨分类但 order_index 不连续（随机选 1-2 条作为视觉丰富）
+  const crossCat = graphNodes.filter((n) => n.category !== graphNodes[0]?.category);
+  if (crossCat.length > 0 && graphNodes.length > 2) {
+    const src = graphNodes[0];
+    const tgt = crossCat[crossCat.length - 1];
+    const already = edges.some((e) =>
+      (e.from === src.id && e.to === tgt.id) || (e.from === tgt.id && e.to === src.id)
+    );
+    if (!already) edges.push({ from: src.id, to: tgt.id, type: 'extend' });
+  }
+
+  return { nodes: graphNodes, edges };
+});
+
+/* ────── 缓存 + 生命周期 ────── */
+const CACHE_KEY = 'learning_path_cache';
+
+function cachePath(data: LearningPath | null) {
+  if (data) {
+    try { sessionStorage.setItem(CACHE_KEY, JSON.stringify(data)); } catch { /* quota */ }
+  }
+}
+
+function loadCachedPath(): LearningPath | null {
+  try {
+    const raw = sessionStorage.getItem(CACHE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+
+async function fetchData() {
+  loading.value = true;
+  try {
+    const [pathRes, progressRes] = await Promise.all([
+      getCurrentPath(courseId.value).catch(() => null),
+      getCourseProgress(courseId.value).catch(() => null),
+    ]);
+    if (pathRes?.data?.code === 0) {
+      path.value = pathRes.data.data;
+      cachePath(pathRes.data.data);
+    }
+    if (progressRes?.data?.code === 0) progress.value = progressRes.data.data;
+  } catch { /* ignore */ } finally { loading.value = false; }
+}
+
+onMounted(() => {
+  const cached = loadCachedPath();
+  if (cached) path.value = cached; // 先从缓存恢复，避免闪现空状态
+  fetchData();
+  loadAssessment();
+});
 </script>
 
 <template>
-  <div class="learning-root">
-    <a-spin :spinning="loading">
-      <!-- ═══════ 顶部标题栏 ═══════ -->
-      <div class="page-header">
-        <div class="header-left">
-          <h2>机器学习</h2>
-          <span class="header-subtitle">学习路径</span>
-          <a-tag v-if="path" color="blue" class="header-tag">{{ confirmedCount }} 节点</a-tag>
-          <a-tag v-if="path && candidateCount > 0" color="processing" class="header-tag">+{{ candidateCount }} 待定</a-tag>
-          <a-tag v-if="path" :color="(path.path_version || 1) > 1 ? 'purple' : 'default'" class="header-tag">v{{ path.path_version || 1 }}</a-tag>
-          <a-tag v-if="path?.status === 'completed'" color="success" class="header-tag">已完成</a-tag>
+  <div class="learning-root" :class="{
+    'has-path': path,
+    'has-sidebar': path && candidateCount > 0 && !isAllCompleted
+  }">
+    <!-- ═══════ 左侧：路径概览迷你导航 ═══════ -->
+    <div v-if="path" class="path-overview">
+      <div class="overview-card">
+        <!-- 进度环 -->
+        <div class="overview-ring">
+          <svg viewBox="0 0 100 100" class="ring-svg">
+            <circle cx="50" cy="50" r="42" fill="none" stroke="var(--border-light)" stroke-width="6" />
+            <circle
+              cx="50" cy="50" r="42"
+              fill="none"
+              stroke="var(--accent)"
+              stroke-width="6"
+              stroke-linecap="round"
+              :stroke-dasharray="2 * Math.PI * 42"
+              :stroke-dashoffset="2 * Math.PI * 42 * (1 - progressPercent / 100)"
+              class="ring-progress"
+            />
+          </svg>
+          <div class="ring-inner">
+            <span class="ring-percent">{{ progressPercent }}%</span>
+          </div>
         </div>
-        <div class="header-actions">
-          <a-button v-if="!path" type="primary" size="large" :loading="loading" @click="handlePlanPath">
-            生成学习路径
-          </a-button>
-          <template v-else>
-            <a-button size="small" @click="loadAdjustmentHistory">
-              <HistoryOutlined /> 调整历史
+
+        <!-- 统计 -->
+        <div class="overview-stats">
+          <div class="ostat">
+            <span class="ostat-val">{{ completedCount }}/{{ totalCount }}</span>
+            <span class="ostat-label">已通过</span>
+          </div>
+          <div class="ostat" v-if="candidateCount > 0">
+            <span class="ostat-val sub">{{ candidateCount }}</span>
+            <span class="ostat-label">待定</span>
+          </div>
+          <div class="ostat" v-if="(path.path_version || 1) > 1">
+            <span class="ostat-val sub">v{{ path.path_version }}</span>
+            <span class="ostat-label">版本</span>
+          </div>
+        </div>
+
+        <!-- 节点快览列表 -->
+        <div class="overview-nodes">
+          <div
+            v-for="(n, i) in path.nodes"
+            :key="'ov-' + n.id"
+            class="ov-node"
+            :class="{
+              'ov-done': n.status === 'passed' || n.status === 'completed',
+              'ov-active': n.status === 'active' || n.status === 'branching',
+              'ov-locked': n.status === 'locked',
+            }"
+            @click="handleNodeClick(n)"
+          >
+            <span class="ov-dot">
+              <CheckCircleFilled v-if="n.status === 'passed' || n.status === 'completed'" style="font-size:10px;color:var(--success);" />
+              <LockOutlined v-else-if="n.status === 'locked'" style="font-size:9px;color:var(--ink-muted);" />
+              <span v-else style="font-size:10px;font-weight:700;color:#fff;">{{ i + 1 }}</span>
+            </span>
+            <span class="ov-name">{{ n.knowledge_node_name }}</span>
+          </div>
+        </div>
+
+        <!-- 图例 -->
+        <div class="overview-legend">
+          <span class="leg-item"><span class="leg-dot done"></span>已通过</span>
+          <span class="leg-item"><span class="leg-dot active"></span>当前</span>
+          <span class="leg-item"><span class="leg-dot locked"></span>待解锁</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════ 中间：主内容区（时间轴） ═══════ -->
+    <div class="main-content">
+      <a-spin :spinning="loading">
+        <!-- ═══════ 顶部标题栏 ═══════ -->
+        <div class="page-header">
+          <div class="header-left">
+            <h2>机器学习</h2>
+            <span class="header-subtitle">学习路径</span>
+            <a-tag v-if="path" color="blue" class="header-tag">{{ confirmedCount }} 节点</a-tag>
+            <a-tag v-if="path && candidateCount > 0" color="processing" class="header-tag">+{{ candidateCount }} 待定</a-tag>
+            <a-tag v-if="path" :color="(path.path_version || 1) > 1 ? 'purple' : 'default'" class="header-tag">v{{ path.path_version || 1 }}</a-tag>
+            <a-tag v-if="path?.status === 'completed'" color="success" class="header-tag">已完成</a-tag>
+          </div>
+          <div class="header-actions">
+            <a-button v-if="!path" type="primary" size="large" :loading="loading" @click="handlePlanPath">
+              生成学习路径
             </a-button>
-            <a-button size="small" :loading="adjusting" @click="handleAdjustPath">手动调整</a-button>
-            <a-button size="small" danger @click="handleRegeneratePath">
-              <FormOutlined /> 重新规划
-            </a-button>
-            <a-button size="small" @click="fetchData" :loading="loading"><ReloadOutlined /></a-button>
+            <template v-else>
+              <a-button size="small" @click="loadAdjustmentHistory">
+                <HistoryOutlined /> 调整历史
+              </a-button>
+              <a-button size="small" :loading="adjusting" @click="handleAdjustPath">手动调整</a-button>
+              <a-button size="small" danger @click="handleRegeneratePath">
+                <FormOutlined /> 重新规划
+              </a-button>
+              <a-button size="small" @click="fetchData" :loading="loading"><ReloadOutlined /></a-button>
+            </template>
+          </div>
+        </div>
+
+        <!-- ═══════ 进度条 ═══════ -->
+        <div v-if="path" class="progress-section">
+          <div class="progress-stats">
+            <span class="progress-label">学习进度</span>
+            <span class="progress-text">{{ completedCount }}/{{ totalCount + candidateCount }}</span>
+          </div>
+          <a-progress
+            :percent="progressPercent"
+            :stroke-color="{ from: '#4f6ef6', to: '#22c55e' }"
+            :show-info="false"
+            :status="isAllCompleted ? 'success' : 'active'"
+            :stroke-width="8"
+          />
+        </div>
+
+        <!-- ═══════ 动态路径提示 ═══════ -->
+        <div v-if="path && !isAllCompleted" class="dynamic-tip">
+          <span class="dynamic-tip-icon">🔄</span>
+          <span class="dynamic-tip-text">
+            <strong>动态学习路径</strong>
+            — 每完成一个节点评估后，系统会根据你的表现自动调整后续路径
+          </span>
+        </div>
+
+        <!-- ═══════ 空状态 ═══════ -->
+        <div v-if="!path && !loading" class="empty-state">
+          <div class="empty-icon">
+            <PlayCircleFilled />
+          </div>
+          <h3>尚未生成学习路径</h3>
+          <p>需要先完成画像采集和知识图谱构建</p>
+          <a-button type="primary" size="large" @click="handlePlanPath">生成学习路径</a-button>
+        </div>
+
+        <!-- ═══════ 已确认节点时间轴 ═══════ -->
+        <div v-if="path" class="timeline">
+          <template v-for="(node, idx) in path.nodes" :key="node.id">
+            <div class="tl-row">
+              <!-- 时间轴左侧：连接线 + 圆点 -->
+              <div class="tl-left">
+                <div :class="getTimelineDotClass(node)">
+                  <CheckCircleFilled v-if="node.status === 'passed' || node.status === 'completed'" style="font-size:18px;color:#22c55e;" />
+                  <LockOutlined v-else-if="node.status === 'locked'" style="font-size:12px;color:#c0c0c0;" />
+                  <span v-else style="font-size:12px;font-weight:700;color:#fff;">{{ idx + 1 }}</span>
+                </div>
+                <!-- 连接线 -->
+                <div v-if="idx < path.nodes.length - 1" class="tl-line" :class="{
+                  'line-done': node.status === 'passed' || node.status === 'completed',
+                  'line-pending': node.status !== 'passed' && node.status !== 'completed'
+                }"></div>
+              </div>
+
+              <!-- 时间轴右侧：节点卡片 -->
+              <div class="tl-right">
+                <div
+                  class="tl-card"
+                  :class="{
+                    'card-done': node.status === 'passed' || node.status === 'completed',
+                    'card-active': node.status === 'active',
+                    'card-branching': node.status === 'branching',
+                    'card-locked': node.status === 'locked',
+                  }"
+                  @click="handleNodeClick(node)"
+                >
+                  <div class="card-body">
+                    <!-- 节点信息 -->
+                    <div class="card-main">
+                      <div class="card-title-row">
+                        <span class="card-num">{{ idx + 1 }}.</span>
+                        <span class="card-name">{{ node.knowledge_node_name }}</span>
+                        <!-- 调整来源标记 -->
+                        <span v-if="node.node_source === 'adjusted'" class="card-source" title="动态调整插入">
+                          <ReloadOutlined style="font-size:10px;" /> 动态插入
+                        </span>
+                        <!-- 深度标记 -->
+                        <span v-if="node.depth === 'deep'" class="card-depth deep">深入</span>
+                        <span v-else-if="node.depth === 'basic'" class="card-depth basic">快速</span>
+                      </div>
+                      <div class="card-meta">
+                        <span v-if="node.category" class="meta-category" :style="{ color: categoryColors[node.category], background: categoryColors[node.category] + '18' }">
+                          {{ categoryLabels[node.category] || node.category }}
+                        </span>
+                        <span class="meta-duration">⏱ {{ node.suggested_duration_minutes }}分钟</span>
+                        <span v-if="node.description" class="meta-desc">{{ node.description }}</span>
+                      </div>
+                    </div>
+
+                    <!-- 右侧：状态 + 操作 -->
+                    <div class="card-actions">
+                      <a-tag v-if="node.status === 'active'" color="blue">学习中</a-tag>
+                      <a-tag v-else-if="node.status === 'branching'" color="warning">补强中</a-tag>
+                      <a-tag v-else-if="node.status === 'passed'" color="success">已通过</a-tag>
+                      <span v-else-if="node.status === 'locked'" class="locked-hint">
+                        <LockOutlined style="font-size:11px;" /> 待解锁
+                      </span>
+                      <a-button
+                        v-if="node.status !== 'locked'"
+                        :type="node.status === 'passed' ? 'default' : 'primary'"
+                        size="small"
+                        class="card-btn"
+                      >
+                        {{ getNodeActionLabel(node) }}
+                        <RightOutlined style="font-size:10px;" />
+                      </a-button>
+                    </div>
+                  </div>
+
+                  <!-- 补强分支提示 -->
+                  <div v-if="node.status === 'branching'" class="branch-strip" @click.stop="goToBranch(node)">
+                    <ReloadOutlined style="font-size:12px;color:#f59e0b;" />
+                    <span>进入巩固练习</span>
+                    <ArrowRightOutlined style="font-size:10px;color:#ccc;margin-left:auto;" />
+                  </div>
+                </div>
+              </div>
+            </div>
           </template>
         </div>
-      </div>
 
-      <!-- ═══════ 进度条 ═══════ -->
-      <div v-if="path" class="progress-section">
-        <div class="progress-stats">
-          <span class="progress-label">学习进度</span>
-          <span class="progress-text">{{ completedCount }}/{{ totalCount + candidateCount }}</span>
-        </div>
-        <a-progress
-          :percent="progressPercent"
-          :stroke-color="{ from: '#4f6ef6', to: '#22c55e' }"
-          :show-info="false"
-          :status="isAllCompleted ? 'success' : 'active'"
-          :stroke-width="8"
-        />
-      </div>
-
-      <!-- ═══════ 动态路径提示 ═══════ -->
-      <div v-if="path && !isAllCompleted" class="dynamic-tip">
-        <span class="dynamic-tip-icon">🔄</span>
-        <span class="dynamic-tip-text">
-          <strong>动态学习路径</strong>
-          — 每完成一个节点评估后，系统会根据你的表现自动调整后续路径
-        </span>
-      </div>
-
-      <!-- ═══════ 空状态 ═══════ -->
-      <div v-if="!path && !loading" class="empty-state">
-        <div class="empty-icon">
-          <PlayCircleFilled />
-        </div>
-        <h3>尚未生成学习路径</h3>
-        <p>需要先完成画像采集和知识图谱构建</p>
-        <a-button type="primary" size="large" @click="handlePlanPath">生成学习路径</a-button>
-      </div>
-
-      <!-- ═══════ 纵向时间轴 ═══════ -->
-      <div v-if="path" class="timeline">
-        <!-- 已确定节点 -->
-        <template v-for="(node, idx) in path.nodes" :key="node.id">
-          <div class="tl-row">
-            <!-- 时间轴左侧：连接线 + 圆点 -->
-            <div class="tl-left">
-              <div :class="getTimelineDotClass(node)">
-                <CheckCircleFilled v-if="node.status === 'passed' || node.status === 'completed'" style="font-size:18px;color:#22c55e;" />
-                <LockOutlined v-else-if="node.status === 'locked'" style="font-size:12px;color:#c0c0c0;" />
-                <span v-else style="font-size:12px;font-weight:700;color:#fff;">{{ idx + 1 }}</span>
-              </div>
-              <!-- 连接线 -->
-              <div v-if="idx < path.nodes.length - 1" class="tl-line" :class="{
-                'line-done': node.status === 'passed' || node.status === 'completed',
-                'line-pending': node.status !== 'passed' && node.status !== 'completed'
-              }"></div>
-            </div>
-
-            <!-- 时间轴右侧：节点卡片 -->
-            <div class="tl-right">
-              <div
-                class="tl-card"
-                :class="{
-                  'card-done': node.status === 'passed' || node.status === 'completed',
-                  'card-active': node.status === 'active',
-                  'card-branching': node.status === 'branching',
-                  'card-locked': node.status === 'locked',
-                }"
-                @click="handleNodeClick(node)"
-              >
-                <div class="card-body">
-                  <!-- 节点信息 -->
-                  <div class="card-main">
-                    <div class="card-title-row">
-                      <span class="card-num">{{ idx + 1 }}.</span>
-                      <span class="card-name">{{ node.knowledge_node_name }}</span>
-                      <!-- 调整来源标记 -->
-                      <span v-if="node.node_source === 'adjusted'" class="card-source" title="动态调整插入">
-                        <ReloadOutlined style="font-size:10px;" /> 动态插入
-                      </span>
-                      <!-- 深度标记 -->
-                      <span v-if="node.depth === 'deep'" class="card-depth deep">深入</span>
-                      <span v-else-if="node.depth === 'basic'" class="card-depth basic">快速</span>
-                    </div>
-                    <div class="card-meta">
-                      <span v-if="node.category" class="meta-category" :style="{ color: categoryColors[node.category], background: categoryColors[node.category] + '18' }">
-                        {{ categoryLabels[node.category] || node.category }}
-                      </span>
-                      <span class="meta-duration">⏱ {{ node.suggested_duration_minutes }}分钟</span>
-                      <span v-if="node.description" class="meta-desc">{{ node.description }}</span>
-                    </div>
-                  </div>
-
-                  <!-- 右侧：状态 + 操作 -->
-                  <div class="card-actions">
-                    <a-tag v-if="node.status === 'active'" color="blue">学习中</a-tag>
-                    <a-tag v-else-if="node.status === 'branching'" color="warning">补强中</a-tag>
-                    <a-tag v-else-if="node.status === 'passed'" color="success">已通过</a-tag>
-                    <span v-else-if="node.status === 'locked'" class="locked-hint">
-                      <LockOutlined style="font-size:11px;" /> 待解锁
-                    </span>
-                    <a-button
-                      v-if="node.status !== 'locked'"
-                      :type="node.status === 'passed' ? 'default' : 'primary'"
-                      size="small"
-                      class="card-btn"
-                    >
-                      {{ getNodeActionLabel(node) }}
-                      <RightOutlined style="font-size:10px;" />
-                    </a-button>
-                  </div>
-                </div>
-
-                <!-- 补强分支提示 -->
-                <div v-if="node.status === 'branching'" class="branch-strip" @click.stop="goToBranch(node)">
-                  <ReloadOutlined style="font-size:12px;color:#f59e0b;" />
-                  <span>进入巩固练习</span>
-                  <ArrowRightOutlined style="font-size:10px;color:#ccc;margin-left:auto;" />
-                </div>
+        <!-- ═══════ 全部完成 → 课程评估 ═══════ -->
+        <div v-if="path && isAllCompleted" class="assessment-section">
+          <a-divider />
+          <div v-if="courseAssessment" class="assessment-card">
+            <a-result
+              :status="courseAssessment.overall_score >= 80 ? 'success' : courseAssessment.overall_score >= 60 ? 'info' : 'warning'"
+              :title="`综合得分：${courseAssessment.overall_score} 分`"
+            />
+            <div class="dimension-scores">
+              <h4>各维度评分</h4>
+              <div v-for="(val, key) in courseAssessment.dimension_scores" :key="key" class="dim-row">
+                <span class="dim-label">{{ key }}</span>
+                <a-progress :percent="val" :size="'small'" :stroke-color="val >= 70 ? '#22c55e' : '#f59e0b'" style="flex:1;margin:0 12px;" />
+                <span>{{ val }}分</span>
               </div>
             </div>
           </div>
-        </template>
+          <div v-else class="assess-trigger">
+            <TrophyFilled style="font-size: 48px; color: #f59e0b; margin-bottom: 16px;" />
+            <h3>恭喜完成所有学习节点！</h3>
+            <p>生成课程综合评估，AI 将分析你的学习效果</p>
+            <a-button type="primary" size="large" :loading="assessing" @click="handleAssessCourse">
+              完成课程评估
+            </a-button>
+          </div>
+        </div>
+      </a-spin>
+    </div>
 
-      </div>
-
-      <!-- ═══════ 候选节点：虚化卡片独立区域 ═══════ -->
-      <div v-if="path && candidateCount > 0 && !isAllCompleted" class="candidate-area">
-        <div class="candidate-area-header">
-          <span class="candidate-area-icon">📋</span>
-          <span class="candidate-area-title">后续待定节点</span>
+    <!-- 右侧：后续待定节点（独立于 a-spin） -->
+    <div v-if="path && candidateCount > 0 && !isAllCompleted" class="candidate-sidebar">
+      <div class="candidate-panel">
+        <div class="candidate-panel-header">
+          <span class="candidate-panel-icon">📋</span>
+          <span class="candidate-panel-title">后续待定节点</span>
           <a-tag color="processing">动态规划中</a-tag>
         </div>
-        <p class="candidate-area-tip">
+        <p class="candidate-panel-tip">
           以下节点尚未确定，完成当前节点评估后，系统将根据你的表现<strong>自动调整</strong>（可能增删、调序、调整深度）
         </p>
+
+        <!-- 关系图 -->
+        <div v-if="candidateGraph.nodes.length > 0" class="relation-graph">
+          <svg :viewBox="'0 0 340 280'" class="graph-svg">
+            <!-- 边 -->
+            <line
+              v-for="(edge, ei) in candidateGraph.edges"
+              :key="'e-'+ei"
+              :x1="candidateGraph.nodes.find(n => n.id === edge.from)?.x || 0"
+              :y1="candidateGraph.nodes.find(n => n.id === edge.from)?.y || 0"
+              :x2="candidateGraph.nodes.find(n => n.id === edge.to)?.x || 0"
+              :y2="candidateGraph.nodes.find(n => n.id === edge.to)?.y || 0"
+              :class="'graph-edge edge-' + edge.type"
+            />
+            <!-- 节点 -->
+            <g
+              v-for="gn in candidateGraph.nodes"
+              :key="gn.id"
+              class="graph-node-group"
+              :transform="'translate(' + gn.x + ',' + gn.y + ')'"
+            >
+              <circle
+                :r="gn.r"
+                class="graph-node-circle"
+                :class="'gn-circle-' + gn.category"
+                :style="{ fill: (categoryColors[gn.category] || '#5b6e8a'), stroke: (categoryColors[gn.category] || '#5b6e8a') }"
+              />
+              <circle
+                :r="gn.r + 6"
+                class="graph-node-halo"
+                :style="{ stroke: (categoryColors[gn.category] || '#5b6e8a') }"
+              />
+              <text
+                :dy="gn.labelAbove ? -(gn.r + 7) : (gn.r + 14)"
+                text-anchor="middle"
+                class="graph-node-label"
+              >{{ gn.name.length > 6 ? gn.name.slice(0,6)+'…' : gn.name }}</text>
+            </g>
+          </svg>
+
+          <!-- 图例 -->
+          <div class="graph-legend">
+            <span class="gleg-item"><span class="gleg-line prereq"></span>前置</span>
+            <span class="gleg-item"><span class="gleg-line assoc"></span>关联</span>
+            <span class="gleg-item"><span class="gleg-line extend"></span>扩展</span>
+          </div>
+        </div>
+
         <div class="candidate-cards">
           <div
             v-for="(cn, ci) in path.candidate_nodes"
@@ -363,34 +635,7 @@ onMounted(() => { fetchData(); loadAssessment(); });
           </div>
         </div>
       </div>
-
-      <!-- ═══════ 全部完成 → 课程评估 ═══════ -->
-      <div v-if="path && isAllCompleted" class="assessment-section">
-        <a-divider />
-        <div v-if="courseAssessment" class="assessment-card">
-          <a-result
-            :status="courseAssessment.overall_score >= 80 ? 'success' : courseAssessment.overall_score >= 60 ? 'info' : 'warning'"
-            :title="`综合得分：${courseAssessment.overall_score} 分`"
-          />
-          <div class="dimension-scores">
-            <h4>各维度评分</h4>
-            <div v-for="(val, key) in courseAssessment.dimension_scores" :key="key" class="dim-row">
-              <span class="dim-label">{{ key }}</span>
-              <a-progress :percent="val" :size="'small'" :stroke-color="val >= 70 ? '#22c55e' : '#f59e0b'" style="flex:1;margin:0 12px;" />
-              <span>{{ val }}分</span>
-            </div>
-          </div>
-        </div>
-        <div v-else class="assess-trigger">
-          <TrophyFilled style="font-size: 48px; color: #f59e0b; margin-bottom: 16px;" />
-          <h3>恭喜完成所有学习节点！</h3>
-          <p>生成课程综合评估，AI 将分析你的学习效果</p>
-          <a-button type="primary" size="large" :loading="assessing" @click="handleAssessCourse">
-            完成课程评估
-          </a-button>
-        </div>
-      </div>
-    </a-spin>
+    </div>
 
     <!-- ═══════ 调整历史抽屉 ═══════ -->
     <a-drawer v-model:visible="adjustmentDrawerVisible" title="路径调整历史" :width="420" placement="right">
@@ -432,10 +677,222 @@ onMounted(() => { fetchData(); loadAssessment(); });
 </template>
 
 <style scoped>
+/* ═════════════════════════════════════════════════════════
+   Design System — Scholarly Modern
+   学术现代主义：沉静、温润、有书卷气
+   ═════════════════════════════════════════════════════════ */
 .learning-root {
-  max-width: 820px;
-  margin: 0 auto;
+  --ink: #2d2a26;
+  --ink-secondary: #5c5853;
+  --ink-muted: #9c9792;
+  --surface: #fefdfb;
+  --surface-warm: #faf8f5;
+  --surface-cool: #f6f8fa;
+  --border: #e8e4df;
+  --border-light: #f0ece7;
+  --accent: #5b6e8a;
+  --accent-soft: #eef1f5;
+  --accent-glow: rgba(91,110,138,0.08);
+  --success: #5c8d7a;
+  --success-soft: #eaf5f0;
+  --warning: #c8843c;
+  --warning-soft: #fdf5eb;
+  --danger: #c4625a;
+  --brand-gradient: linear-gradient(135deg, #5b6e8a 0%, #7d8fa8 100%);
 }
+
+/* ═══════════════════════════════════════════
+   Layout — 三段式（有候选时）/ 两段式（无候选时）
+   ═══════════════════════════════════════════ */
+.learning-root.has-path {
+  display: flex;
+  gap: 28px;
+  align-items: flex-start;
+}
+
+/* 左侧：路径概览迷你导航 */
+.path-overview {
+  width: 200px;
+  flex-shrink: 0;
+  position: sticky;
+  top: 24px;
+}
+
+/* 中间：主内容（时间轴） */
+.main-content {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 右侧：候选面板 */
+.candidate-sidebar {
+  width: 370px;
+  flex-shrink: 0;
+  position: sticky;
+  top: 24px;
+}
+
+/* ═══════════════════════════════════════════
+   左侧路径概览迷你导航
+   ═══════════════════════════════════════════ */
+.overview-card {
+  background: var(--surface);
+  border: 1px solid var(--border-light);
+  border-radius: 14px;
+  padding: 20px 16px;
+}
+
+/* 进度环 */
+.overview-ring {
+  position: relative;
+  width: 80px;
+  height: 80px;
+  margin: 0 auto 16px;
+}
+
+.ring-svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.ring-progress {
+  transition: stroke-dashoffset 0.8s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.ring-inner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ring-percent {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 统计小方块 */
+.overview-stats {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.ostat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 48px;
+}
+
+.ostat-val {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.ostat-val.sub {
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.ostat-label {
+  font-size: 10px;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-top: 2px;
+}
+
+/* 节点快览列表 */
+.overview-nodes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 14px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.ov-node {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.ov-node:hover { background: var(--surface-warm); }
+
+.ov-node.ov-locked {
+  opacity: 0.4;
+  cursor: default;
+}
+.ov-node.ov-locked:hover { background: transparent; }
+
+.ov-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--surface-warm);
+  border: 1.5px solid var(--border);
+}
+
+.ov-node.ov-done .ov-dot { background: var(--success-soft); border-color: var(--success); }
+.ov-node.ov-active .ov-dot { background: var(--accent); border-color: var(--accent); }
+
+.ov-name {
+  font-size: 12px;
+  color: var(--ink-secondary);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ov-node.ov-active .ov-name {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* 图例 */
+.overview-legend {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.leg-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+
+.leg-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.leg-dot.done { background: var(--success); }
+.leg-dot.active { background: var(--accent); }
+.leg-dot.locked { background: var(--border); }
 
 /* ═══════════════════════════════════════════
    顶部标题栏
@@ -444,25 +901,27 @@ onMounted(() => { fetchData(); loadAssessment(); });
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 20px;
+  margin-bottom: 28px;
 }
 
 .header-left {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  align-items: baseline;
+  gap: 14px;
 }
 
 .header-left h2 {
   margin: 0;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 700;
-  color: #1a1a2e;
+  color: var(--ink);
+  letter-spacing: -0.3px;
 }
 
 .header-subtitle {
-  font-size: 14px;
-  color: #9ca3af;
+  font-size: 15px;
+  color: var(--ink-muted);
+  font-weight: 400;
 }
 
 .header-tag {
@@ -478,25 +937,33 @@ onMounted(() => { fetchData(); loadAssessment(); });
    进度条
    ═══════════════════════════════════════════ */
 .progress-section {
-  margin-bottom: 16px;
+  margin-bottom: 24px;
+  padding: 20px 24px;
+  background: var(--surface);
+  border: 1px solid var(--border-light);
+  border-radius: 14px;
 }
 
 .progress-stats {
   display: flex;
   justify-content: space-between;
-  margin-bottom: 6px;
+  align-items: center;
+  margin-bottom: 10px;
 }
 
 .progress-label {
   font-size: 13px;
-  color: #6b7280;
+  color: var(--ink-secondary);
   font-weight: 500;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
 }
 
 .progress-text {
-  font-size: 13px;
-  color: #4f6ef6;
-  font-weight: 600;
+  font-size: 15px;
+  color: var(--accent);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ═══════════════════════════════════════════
@@ -505,23 +972,26 @@ onMounted(() => { fetchData(); loadAssessment(); });
 .dynamic-tip {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  margin-bottom: 24px;
-  background: linear-gradient(135deg, #eff3ff, #f5f7ff);
-  border: 1px solid #dce5ff;
-  border-radius: 10px;
+  gap: 10px;
+  padding: 12px 18px;
+  margin-bottom: 32px;
+  background: var(--accent-soft);
+  border: 1px solid transparent;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 10px 10px 0;
   font-size: 13px;
-  color: #6b7280;
+  color: var(--ink-secondary);
+  line-height: 1.6;
 }
 
 .dynamic-tip-icon {
-  font-size: 18px;
+  font-size: 16px;
   flex-shrink: 0;
+  opacity: 0.7;
 }
 
 .dynamic-tip-text strong {
-  color: #4f6ef6;
+  color: var(--ink);
   font-weight: 600;
 }
 
@@ -530,33 +1000,41 @@ onMounted(() => { fetchData(); loadAssessment(); });
    ═══════════════════════════════════════════ */
 .empty-state {
   text-align: center;
-  padding: 80px 24px;
+  padding: 100px 24px;
 }
 
 .empty-icon {
-  font-size: 56px;
-  color: #e5e7eb;
-  margin-bottom: 16px;
+  font-size: 64px;
+  color: var(--border);
+  margin-bottom: 20px;
 }
 
-.empty-state h3 { margin: 0 0 8px; font-size: 18px; color: #374151; }
-.empty-state p { color: #9ca3af; margin: 0 0 24px; font-size: 14px; }
+.empty-state h3 {
+  margin: 0 0 10px;
+  font-size: 20px;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.empty-state p {
+  color: var(--ink-muted);
+  margin: 0 0 28px;
+  font-size: 15px;
+}
 
 /* ═══════════════════════════════════════════
-   时间轴
+   时间轴系统
    ═══════════════════════════════════════════ */
-.timeline {
-  padding: 0;
-}
+.timeline { padding: 0; }
 
 .tl-row {
   display: flex;
   gap: 0;
 }
 
-/* 左侧：时间轴圆点 + 连接线 */
+/* 圆点 + 连接线 */
 .tl-left {
-  width: 40px;
+  width: 44px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -564,400 +1042,617 @@ onMounted(() => { fetchData(); loadAssessment(); });
 }
 
 .tl-dot {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
   z-index: 1;
-  transition: all 0.3s;
+  transition: all 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+  position: relative;
 }
 
 .tl-dot.tl-done {
-  background: #f0fdf4;
-  border: 2px solid #22c55e;
+  background: var(--success-soft);
+  border: 2px solid var(--success);
 }
 
 .tl-dot.tl-active {
-  background: #4f6ef6;
-  border: 2px solid #4f6ef6;
-  box-shadow: 0 0 0 4px rgba(79, 110, 246, 0.15);
+  background: var(--accent);
+  border: 2px solid var(--accent);
+  box-shadow: 0 0 0 6px var(--accent-glow);
+  animation: dotPulse 2.5s ease-in-out infinite;
+}
+
+@keyframes dotPulse {
+  0%, 100% { box-shadow: 0 0 0 4px var(--accent-glow); }
+  50% { box-shadow: 0 0 0 10px rgba(91,110,138,0.03); }
 }
 
 .tl-dot.tl-locked {
-  background: #f9fafb;
-  border: 2px solid #e5e7eb;
+  background: var(--surface-warm);
+  border: 2px solid var(--border);
 }
 
 /* 连接线 */
 .tl-line {
   width: 2px;
   flex: 1;
-  min-height: 24px;
-  margin: 4px 0;
+  min-height: 20px;
+  margin: 6px 0;
+  border-radius: 1px;
+  transition: background 0.4s;
 }
 
-.tl-line.line-done {
-  background: #22c55e;
-}
+.tl-line.line-done { background: var(--success); }
+.tl-line.line-pending { background: var(--border); }
 
-.tl-line.line-pending {
-  background: #e5e7eb;
-}
-
-/* 右侧：节点卡片 */
+/* ═══════════════════════════════════════════
+   节点卡片
+   ═══════════════════════════════════════════ */
 .tl-right {
   flex: 1;
   min-width: 0;
-  padding-bottom: 4px;
+  padding-bottom: 12px;
 }
 
 .tl-card {
-  background: #fff;
-  border-radius: 12px;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.05);
-  border: 1.5px solid #e5e7eb;
-  margin-left: 16px;
-  transition: all 0.2s;
+  background: var(--surface);
+  border-radius: 14px;
+  border: 1px solid var(--border-light);
+  margin-left: 20px;
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
   overflow: hidden;
+  position: relative;
 }
 
-/* 卡片状态样式 */
+/* 卡片左侧色条 */
+.tl-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: transparent;
+  transition: background 0.25s;
+}
+
+.tl-card.card-active::before { background: var(--accent); }
+.tl-card.card-branching::before { background: var(--warning); }
+
+/* done */
 .tl-card.card-done {
-  border-color: #e5e7eb;
-  opacity: 0.9;
+  opacity: 0.85;
 }
-
 .tl-card.card-done:hover {
-  border-color: #4f6ef6;
-  box-shadow: 0 2px 8px rgba(79,110,246,0.1);
+  border-color: var(--accent);
   opacity: 1;
   cursor: pointer;
 }
 
+/* active */
 .tl-card.card-active {
-  border-color: #4f6ef6;
-  box-shadow: 0 2px 12px rgba(79,110,246,0.12);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-glow), 0 4px 20px rgba(91,110,138,0.06);
   cursor: pointer;
 }
-
 .tl-card.card-active:hover {
-  box-shadow: 0 4px 16px rgba(79,110,246,0.18);
+  box-shadow: 0 0 0 1px var(--accent-glow), 0 8px 30px rgba(91,110,138,0.1);
   transform: translateY(-1px);
 }
 
+/* branching */
 .tl-card.card-branching {
-  border-color: #f59e0b;
-  box-shadow: 0 2px 8px rgba(245,158,11,0.1);
+  border-color: var(--warning);
+  box-shadow: 0 0 0 1px rgba(200,132,60,0.06), 0 4px 16px rgba(200,132,60,0.04);
   cursor: pointer;
 }
-
 .tl-card.card-branching:hover {
-  box-shadow: 0 4px 16px rgba(245,158,11,0.15);
+  box-shadow: 0 0 0 1px rgba(200,132,60,0.1), 0 8px 24px rgba(200,132,60,0.08);
   transform: translateY(-1px);
 }
 
+/* locked */
 .tl-card.card-locked {
-  opacity: 0.55;
+  opacity: 0.45;
   cursor: default;
+  filter: grayscale(0.3);
 }
 
-/* 卡片主体 */
+/* ── 卡片内部 ── */
 .card-body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 20px;
-  gap: 16px;
+  padding: 18px 22px;
+  gap: 20px;
 }
 
-.card-main {
-  flex: 1;
-  min-width: 0;
-}
+.card-main { flex: 1; min-width: 0; }
 
 .card-title-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   margin-bottom: 8px;
   flex-wrap: wrap;
 }
 
 .card-num {
-  font-size: 13px;
-  font-weight: 600;
-  color: #9ca3af;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+  min-width: 24px;
 }
 
 .card-name {
-  font-size: 15px;
-  font-weight: 600;
-  color: #1a1a2e;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--ink);
+  letter-spacing: -0.2px;
 }
 
 .card-source {
   font-size: 10px;
-  color: #8b5cf6;
-  background: #f5f3ff;
-  padding: 2px 6px;
-  border-radius: 4px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-weight: 600;
   white-space: nowrap;
+  letter-spacing: 0.2px;
 }
 
 .card-depth {
   font-size: 10px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-weight: 650;
   white-space: nowrap;
+  letter-spacing: 0.3px;
 }
 
-.card-depth.deep {
-  color: #d97706;
-  background: #fffbeb;
-}
-
-.card-depth.basic {
-  color: #16a34a;
-  background: #f0fdf4;
-}
+.card-depth.deep { color: #b0702e; background: var(--warning-soft); }
+.card-depth.basic { color: #4a7c65; background: var(--success-soft); }
 
 .card-meta {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
 .meta-category {
   font-size: 11px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 4px;
+  font-weight: 650;
+  padding: 3px 10px;
+  border-radius: 5px;
   white-space: nowrap;
+  letter-spacing: 0.2px;
 }
 
 .meta-duration {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--ink-muted);
 }
 
 .meta-desc {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--ink-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 200px;
+  max-width: 220px;
 }
 
-/* 卡片右侧 */
+/* 卡片操作区 */
 .card-actions {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 8px;
+  gap: 10px;
   flex-shrink: 0;
 }
 
-.card-btn {
-  white-space: nowrap;
-}
+.card-btn { white-space: nowrap; }
 
 .locked-hint {
   font-size: 12px;
-  color: #c0c0c0;
+  color: var(--ink-muted);
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  opacity: 0.6;
 }
 
-/* 补强分支条 */
+/* ── 补强分支条 ── */
 .branch-strip {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 20px;
-  background: #fffbeb;
-  border-top: 1px solid #fde68a;
-  font-size: 12px;
-  color: #92400e;
+  gap: 8px;
+  padding: 10px 22px;
+  background: var(--warning-soft);
+  border-top: 1px solid rgba(200,132,60,0.12);
+  font-size: 13px;
+  color: #8b5e2e;
   cursor: pointer;
-  transition: background 0.2s;
+  transition: all 0.2s;
 }
 
 .branch-strip:hover {
-  background: #fef3c7;
+  background: #fdf0df;
+  padding-left: 26px;
 }
 
 /* ═══════════════════════════════════════════
-   候选节点独立区域（虚化卡片）
+   右侧候选面板
    ═══════════════════════════════════════════ */
-.candidate-area {
-  margin-top: 24px;
-  padding: 20px;
-  background: #fafafa;
-  border: 1px dashed #d9d9d9;
-  border-radius: 12px;
+.candidate-panel {
+  padding: 26px;
+  background: var(--surface);
+  border: 1px solid var(--border-light);
+  border-radius: 14px;
 }
 
-.candidate-area-header {
+.candidate-panel-header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: 10px;
+  margin-bottom: 12px;
 }
 
-.candidate-area-icon {
+.candidate-panel-icon { font-size: 18px; }
+
+.candidate-panel-title {
   font-size: 16px;
+  font-weight: 650;
+  color: var(--ink);
 }
 
-.candidate-area-title {
-  font-size: 14px;
+.candidate-panel-tip {
+  font-size: 13px;
+  color: var(--ink-muted);
+  margin: 0 0 22px 0;
+  line-height: 1.7;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.candidate-panel-tip strong {
+  color: var(--accent);
   font-weight: 600;
-  color: #6b7280;
 }
 
-.candidate-area-tip {
-  font-size: 12px;
-  color: #9ca3af;
-  margin: 0 0 16px 0;
-  line-height: 1.6;
+/* ── 关系图 ── */
+.relation-graph {
+  margin-bottom: 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-light);
 }
 
-.candidate-area-tip strong {
-  color: #4f6ef6;
+.graph-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  margin-bottom: 10px;
+}
+
+/* 边 */
+.graph-edge {
+  transition: all 0.3s;
+}
+
+.graph-edge.edge-prereq {
+  stroke: var(--accent);
+  stroke-width: 1.8;
+  stroke-dasharray: none;
+  opacity: 0.5;
+}
+
+.graph-edge.edge-assoc {
+  stroke: var(--ink-muted);
+  stroke-width: 1.2;
+  stroke-dasharray: 4 3;
+  opacity: 0.4;
+}
+
+.graph-edge.edge-extend {
+  stroke: var(--warning);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+  opacity: 0.35;
+}
+
+/* 节点组 */
+.graph-node-group {
+  cursor: pointer;
+}
+
+.graph-node-circle {
+  fill-opacity: 0.85;
+  stroke-width: 2;
+  stroke-opacity: 0.9;
+  transition: r 0.25s ease, fill-opacity 0.25s;
+}
+
+.graph-node-group:hover .graph-node-circle {
+  r: 11;
+  fill-opacity: 1;
+}
+
+/* hover 光晕 */
+.graph-node-halo {
+  fill: none;
+  stroke-width: 1;
+  stroke-opacity: 0;
+  transition: r 0.3s ease, stroke-opacity 0.3s;
+}
+
+.graph-node-group:hover .graph-node-halo {
+  r: 16;
+  stroke-width: 1.5;
+  stroke-opacity: 0.25;
+}
+
+/* 节点标签 */
+.graph-node-label {
+  font-size: 10px;
+  fill: var(--ink-muted);
+  transition: fill 0.2s;
+  pointer-events: none;
+  user-select: none;
+}
+
+.graph-node-group:hover .graph-node-label {
+  fill: var(--ink);
+  font-weight: 600;
+}
+
+/* 图例 */
+.graph-legend {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.gleg-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+
+.gleg-line {
+  width: 16px;
+  height: 0;
+  border-top-width: 1.5px;
+  flex-shrink: 0;
+}
+
+.gleg-line.prereq {
+  border-top-style: solid;
+  border-top-color: var(--accent);
+  opacity: 0.5;
+}
+
+.gleg-line.assoc {
+  border-top-style: dashed;
+  border-top-color: var(--ink-muted);
+  opacity: 0.5;
+}
+
+.gleg-line.extend {
+  border-top-style: dotted;
+  border-top-color: var(--warning);
+  border-top-width: 2px;
+  opacity: 0.5;
 }
 
 .candidate-cards {
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .candidate-ghost-card {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  background: #fff;
-  border: 1px dashed #e5e7eb;
-  border-radius: 8px;
-  opacity: 0.7;
-  min-width: 180px;
-  transition: opacity 0.2s;
+  gap: 12px;
+  padding: 13px 16px;
+  background: var(--surface-warm);
+  border: 1px solid transparent;
+  border-radius: 10px;
+  transition: all 0.2s;
+  cursor: default;
 }
 
 .candidate-ghost-card:hover {
-  opacity: 0.9;
-  border-color: #b9cbff;
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.03);
 }
 
 .cand-num {
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
-  background: #f5f5f5;
+  background: var(--surface);
+  border: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 10px;
-  font-weight: 600;
-  color: #b0b0b0;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink-muted);
   flex-shrink: 0;
 }
 
 .cand-info {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
+  flex: 1;
 }
 
 .cand-name {
-  font-size: 13px;
-  font-weight: 500;
-  color: #9ca3af;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--ink-secondary);
+  line-height: 1.4;
 }
 
 .cand-meta {
   display: flex;
-  gap: 8px;
-  font-size: 11px;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
 }
 
 .cand-cat {
-  font-weight: 600;
+  font-weight: 650;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
 }
 
-.cand-dur {
-  color: #b0b0b0;
-}
+.cand-dur { color: var(--ink-muted); }
 
 .cand-badge {
-  font-size: 10px;
-  color: #b0b0b0;
-  background: #f5f5f5;
-  padding: 2px 6px;
-  border-radius: 4px;
+  font-size: 11px;
+  color: var(--ink-muted);
+  background: var(--surface);
+  border: 1px solid var(--border-light);
+  padding: 3px 10px;
+  border-radius: 5px;
   flex-shrink: 0;
+  font-weight: 500;
 }
 
 /* ═══════════════════════════════════════════
    评估区域
    ═══════════════════════════════════════════ */
-.assessment-section {
-  margin-top: 8px;
-}
+.assessment-section { margin-top: 8px; }
 
 .assessment-card {
-  background: #fff;
-  border-radius: 12px;
-  padding: 20px;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  background: var(--surface);
+  border: 1px solid var(--border-light);
+  border-radius: 14px;
+  padding: 24px;
 }
 
 .dimension-scores h4 {
-  margin-bottom: 12px;
-  font-size: 15px;
+  margin-bottom: 14px;
+  font-size: 16px;
+  color: var(--ink);
 }
 
 .dim-row {
   display: flex;
   align-items: center;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 
 .dim-label {
   width: 100px;
   font-size: 13px;
-  color: #6b7280;
+  color: var(--ink-secondary);
   flex-shrink: 0;
 }
 
 .assess-trigger {
   text-align: center;
-  padding: 40px 24px;
-  background: #fff;
-  border-radius: 12px;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  padding: 56px 24px;
+  background: var(--surface);
+  border: 1px solid var(--border-light);
+  border-radius: 14px;
 }
 
-.assess-trigger h3 { margin: 0 0 8px; font-size: 18px; }
-.assess-trigger p { color: #9ca3af; margin: 0 0 20px; font-size: 14px; }
+.assess-trigger h3 {
+  margin: 0 0 10px;
+  font-size: 20px;
+  color: var(--ink);
+}
+.assess-trigger p {
+  color: var(--ink-muted);
+  margin: 0 0 24px;
+  font-size: 15px;
+}
 
 /* ═══════════════════════════════════════════
    调整历史
    ═══════════════════════════════════════════ */
 .log-item { font-size: 13px; }
 .log-header { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-.log-version { color: #4f6ef6; font-weight: 600; font-size: 12px; }
-.log-time { color: #9ca3af; font-size: 12px; }
-.log-summary { margin: 4px 0 8px; color: #6b7280; line-height: 1.6; }
+.log-version { color: var(--accent); font-weight: 600; font-size: 12px; }
+.log-time { color: var(--ink-muted); font-size: 12px; }
+.log-summary { margin: 4px 0 8px; color: var(--ink-secondary); line-height: 1.6; }
 .log-adjustments { margin-top: 4px; }
 .adj-row { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 13px; }
+
+/* ═══════════════════════════════════════════
+   响应式
+   ═══════════════════════════════════════════ */
+@media (max-width: 1100px) {
+  /* 缩小三栏间距 */
+  .learning-root.has-path {
+    gap: 20px;
+  }
+  .path-overview {
+    width: 170px;
+  }
+  .candidate-sidebar {
+    width: 280px;
+  }
+}
+
+@media (max-width: 900px) {
+  .learning-root.has-path {
+    flex-direction: column;
+    gap: 24px;
+  }
+  .path-overview {
+    width: 100%;
+    position: static;
+  }
+  /* 窄屏下概览卡片改为横排 */
+  .overview-card {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 14px 18px;
+  }
+  .overview-ring {
+    width: 52px;
+    height: 52px;
+    margin: 0;
+    flex-shrink: 0;
+  }
+  .ring-percent { font-size: 14px; }
+  .overview-stats {
+    flex-direction: row;
+    gap: 16px;
+    margin: 0;
+    padding: 0 12px;
+    border: none;
+    border-left: 1px solid var(--border-light);
+    border-right: 1px solid var(--border-light);
+  }
+  .overview-nodes { display: none; }
+  .overview-legend { display: none; }
+
+  .main-content,
+  .candidate-sidebar {
+    flex: 1 1 auto;
+    width: 100%;
+    position: static;
+  }
+}
 </style>
