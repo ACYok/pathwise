@@ -5,7 +5,7 @@ import logging
 import threading
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from app.agents.resource_agents import (
@@ -233,6 +233,117 @@ def get_node_resources(db: Session, knowledge_node_id: str) -> list[dict]:
         }
         for item in items
     ]
+
+
+def list_user_path_resources(
+    db: Session, user_id: int, course_id: int, page: int, page_size: int
+) -> dict:
+    """获取用户学习路径中已生成资源列表（分页）。
+
+    查询逻辑：
+    1. 找用户在该课程的最新 active 学习路径
+    2. 提取路径中所有节点的 knowledge_node_id
+    3. 用这些 node_id 过滤已发布的 ResourceItem
+    4. LEFT JOIN CourseKnowledgePoint 获取知识点中文名称
+    """
+    from app.models.learning_path import LearningPath, LearningPathNode
+    from app.models.knowledge_point import CourseKnowledgePoint
+    from sqlalchemy import and_
+
+    # Step 1: 获取当前用户的最新 active 学习路径
+    path = db.execute(
+        select(LearningPath).where(
+            LearningPath.user_id == user_id,
+            LearningPath.course_id == course_id,
+            LearningPath.status == "active",
+        ).order_by(LearningPath.created_at.desc()).limit(1)
+    ).scalars().first()
+
+    if not path:
+        return {"total": 0, "page": page, "page_size": page_size, "items": []}
+
+    # Step 2: 提取该路径所有 knowledge_node_id（去重）
+    node_ids = db.execute(
+        select(LearningPathNode.knowledge_node_id).where(
+            LearningPathNode.path_id == path.id,
+        ).distinct()
+    ).scalars().all()
+
+    if not node_ids:
+        return {"total": 0, "page": page, "page_size": page_size, "items": []}
+
+    # Step 3: 总数
+    total = db.execute(
+        select(func.count(ResourceItem.id)).where(
+            ResourceItem.knowledge_node_id.in_(node_ids),
+            ResourceItem.status == "published",
+        )
+    ).scalar() or 0
+
+    # Step 4: 分页查询 + LEFT JOIN 知识点名称
+    rows = db.execute(
+        select(ResourceItem, CourseKnowledgePoint.name).outerjoin(
+            CourseKnowledgePoint,
+            and_(
+                CourseKnowledgePoint.neo4j_node_id == ResourceItem.knowledge_node_id,
+                CourseKnowledgePoint.course_id == course_id,
+            )
+        ).where(
+            ResourceItem.knowledge_node_id.in_(node_ids),
+            ResourceItem.status == "published",
+        ).order_by(ResourceItem.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+
+    items = []
+    for item, point_name in rows:
+        items.append({
+            "id": item.id,
+            "knowledge_node_id": item.knowledge_node_id,
+            "knowledge_point_name": point_name or item.knowledge_node_id,
+            "course_id": item.course_id,
+            "resource_type": item.resource_type,
+            "title": item.title,
+            "content": item.content,
+            "difficulty": item.difficulty,
+            "source_model": item.source_model,
+            "created_at": item.created_at.isoformat() if item.created_at else None,
+        })
+
+    return {"total": total, "page": page, "page_size": page_size, "items": items}
+
+
+def get_resource_by_id(db: Session, resource_id: int) -> dict | None:
+    """按 ID 获取单个资源，含知识点名称。"""
+    from app.models.knowledge_point import CourseKnowledgePoint
+    from sqlalchemy import and_
+
+    row = db.execute(
+        select(ResourceItem, CourseKnowledgePoint.name).outerjoin(
+            CourseKnowledgePoint,
+            and_(
+                CourseKnowledgePoint.neo4j_node_id == ResourceItem.knowledge_node_id,
+                CourseKnowledgePoint.course_id == ResourceItem.course_id,
+            )
+        ).where(ResourceItem.id == resource_id, ResourceItem.status == "published")
+    ).first()
+
+    if not row:
+        return None
+    item, point_name = row
+    return {
+        "id": item.id,
+        "knowledge_node_id": item.knowledge_node_id,
+        "knowledge_point_name": point_name or item.knowledge_node_id,
+        "course_id": item.course_id,
+        "resource_type": item.resource_type,
+        "title": item.title,
+        "content": item.content,
+        "difficulty": item.difficulty,
+        "source_model": item.source_model,
+        "created_at": item.created_at.isoformat() if item.created_at else None,
+    }
 
 
 def get_generation_status(db: Session, knowledge_node_id: str) -> dict:

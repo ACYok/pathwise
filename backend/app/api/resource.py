@@ -2,7 +2,7 @@
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -65,6 +65,34 @@ def get_node_resources(
         "knowledge_node_id": knowledge_node_id,
         "resources": resources,
     })
+
+
+@router.get("/list", response_model=ApiResponse)
+def list_resources(
+    course_id: int = Query(..., ge=1, description="课程ID"),
+    page: int = Query(1, ge=1, description="页码"),
+    page_size: int = Query(20, ge=1, le=100, description="每页条数"),
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """获取当前用户学习路径中已生成的资源列表（分页）。"""
+    user = auth_service.get_current_user(cred.credentials, db)
+    result = resource_service.list_user_path_resources(db, user.id, course_id, page, page_size)
+    return ApiResponse(data=result)
+
+
+@router.get("/item/{resource_id}", response_model=ApiResponse)
+def get_resource_item(
+    resource_id: int,
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """按 ID 获取单个资源详情。"""
+    auth_service.get_current_user(cred.credentials, db)
+    item = resource_service.get_resource_by_id(db, resource_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="资源不存在")
+    return ApiResponse(data=item)
 
 
 @router.get("/status/{knowledge_node_id}", response_model=ApiResponse)

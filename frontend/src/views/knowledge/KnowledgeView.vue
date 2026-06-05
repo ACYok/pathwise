@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, watch } from "vue";
+import { useRouter } from "vue-router";
 import { message, Modal } from "ant-design-vue";
 import {
   BookOutlined,
@@ -10,6 +11,9 @@ import {
   InboxOutlined,
   ApartmentOutlined,
   ReloadOutlined,
+  ExperimentOutlined,
+  StarOutlined,
+  PlayCircleOutlined,
 } from "@ant-design/icons-vue";
 import { getToken } from "@/utils/token";
 import { listCourses, createCourse, deleteCourse, type CourseItem } from "@/api/courses";
@@ -19,6 +23,13 @@ import {
   type MaterialItem, type ChunkResult,
   type KnowledgeChapter, type KnowledgePoint, type KnowledgePointDetail,
 } from "@/api/knowledge";
+import { listResources, type ResourceItem } from "@/api/resource";
+import { renderMarkdown } from "@/utils/markdown";
+import ResourceCardGrid from "@/components/resource/ResourceCardGrid.vue";
+import MindMapViewer from "@/components/resource/MindMapViewer.vue";
+import QuizViewer from "@/components/resource/QuizViewer.vue";
+
+const router = useRouter();
 
 // ── 课程 ──
 const courses = ref<CourseItem[]>([]);
@@ -217,6 +228,81 @@ async function handleDeleteMaterial(m: MaterialItem) {
 }
 
 onMounted(() => fetchCourses());
+
+// ── 学习资源 ──
+const resources = ref<ResourceItem[]>([]);
+const resourcesTotal = ref(0);
+const resourcesPage = ref(1);
+const resourcesPageSize = ref(20);
+const resourcesLoading = ref(false);
+const selectedResource = ref<ResourceItem | null>(null);
+
+const AGENT_NAME_MAP: Record<string, string> = {
+  doc: "文档Agent",
+  mindmap: "思维导图Agent",
+  quiz: "题库Agent",
+  code: "代码Agent",
+  video: "视频Agent",
+};
+
+const DIFFICULTY_CONFIG: Record<string, { label: string; color: string }> = {
+  easy: { label: "简单", color: "green" },
+  medium: { label: "中等", color: "orange" },
+  hard: { label: "困难", color: "red" },
+};
+
+function getDifficultyInfo(d: string) {
+  return DIFFICULTY_CONFIG[d] || { label: d || "中等", color: "default" };
+}
+
+function getContentExcerpt(content: string | null): string {
+  if (!content) return "暂无描述";
+  const plain = content.replace(/[#*`>\[\]!\-|]/g, "").slice(0, 500);
+  return plain || "暂无描述";
+}
+
+watch(selectedCourseId, (id) => {
+  if (id) {
+    resourcesPage.value = 1;
+    fetchResources();
+  } else {
+    resources.value = [];
+    resourcesTotal.value = 0;
+  }
+});
+
+async function fetchResources() {
+  if (!selectedCourseId.value) return;
+  resourcesLoading.value = true;
+  try {
+    const { data } = await listResources(
+      selectedCourseId.value,
+      resourcesPage.value,
+      resourcesPageSize.value,
+    );
+    if (data.code === 0 && data.data) {
+      resources.value = data.data.items;
+      resourcesTotal.value = data.data.total;
+    }
+  } catch {
+    /* ignore */
+  } finally {
+    resourcesLoading.value = false;
+  }
+}
+
+function viewResource(resource: ResourceItem) {
+  selectedResource.value = resource;
+}
+
+function handleResourcePageChange(page: number) {
+  resourcesPage.value = page;
+  fetchResources();
+}
+
+function handleStartStudy(resource: ResourceItem) {
+  router.push(`/knowledge/resource/${resource.id}`);
+}
 </script>
 
 <template>
@@ -400,14 +486,112 @@ onMounted(() => fetchCourses());
           </div>
         </div>
       </div>
+
+      <!-- ═══════ 学习资源区：Master-Detail ═══════ -->
+      <div class="resources-section">
+        <h4>
+          <ExperimentOutlined style="margin-right: 6px; color: #2d8c5e;" />学习资源
+          <span v-if="resourcesTotal" class="resource-count">（共 {{ resourcesTotal }} 条）</span>
+        </h4>
+        <div class="resources-layout">
+          <!-- 左侧：卡片网格 -->
+          <div class="resources-left">
+            <ResourceCardGrid
+              :items="resources"
+              :loading="resourcesLoading"
+              :total="resourcesTotal"
+              :page="resourcesPage"
+              :page-size="resourcesPageSize"
+              :selected-id="selectedResource?.id ?? null"
+              @view="viewResource"
+              @page-change="handleResourcePageChange"
+            />
+          </div>
+          <!-- 右侧：持久化详情面板 -->
+          <div class="resources-right">
+            <div v-if="!selectedResource" class="rd-empty">
+              <ApartmentOutlined style="font-size: 40px; color: #d9d9d9; margin-bottom: 12px;" />
+              <span>点击左侧资源卡片查看详情</span>
+            </div>
+            <div v-else class="rd-body">
+              <!-- 预览区 -->
+              <div class="rd-preview">
+                <MindMapViewer
+                  v-if="selectedResource.resource_type === 'mindmap'"
+                  :content="selectedResource.content || ''"
+                />
+                <QuizViewer
+                  v-else-if="selectedResource.resource_type === 'quiz'"
+                  :content="selectedResource.content || ''"
+                />
+                <div v-else-if="selectedResource.resource_type === 'code'" class="rd-code-block">
+                  <pre><code>{{ selectedResource.content }}</code></pre>
+                </div>
+                <div v-else-if="selectedResource.resource_type === 'video'" class="rd-video-placeholder">
+                  <PlayCircleOutlined style="font-size: 48px; color: #06b6d4;" />
+                  <p>视频脚本已生成</p>
+                  <div class="rd-video-script">{{ selectedResource.content }}</div>
+                </div>
+                <div v-else class="rd-markdown-body" v-html="renderMarkdown(selectedResource.content || '')" />
+              </div>
+
+              <a-divider style="margin: 12px 0;" />
+
+              <!-- 基础信息 -->
+              <div class="rd-info">
+                <div class="rd-info-title">{{ selectedResource.title }}</div>
+                <div class="rd-info-kp">
+                  <ApartmentOutlined /> 关联知识点：{{ selectedResource.knowledge_point_name }}
+                </div>
+                <div class="rd-info-tags">
+                  <a-tag :color="getDifficultyInfo(selectedResource.difficulty).color" size="small">
+                    {{ getDifficultyInfo(selectedResource.difficulty).label }}
+                  </a-tag>
+                  <span class="rd-source">
+                    由 {{ AGENT_NAME_MAP[selectedResource.resource_type] || selectedResource.source_model }} 生成
+                  </span>
+                </div>
+              </div>
+
+              <a-divider style="margin: 12px 0;" />
+
+              <!-- 内容描述 -->
+              <div class="rd-desc">
+                <h5>内容描述</h5>
+                <p>{{ getContentExcerpt(selectedResource.content) }}</p>
+              </div>
+
+              <!-- 生成时间 -->
+              <div class="rd-time">
+                生成时间：{{ selectedResource.created_at
+                  ? new Date(selectedResource.created_at).toLocaleString("zh-CN")
+                  : "未知" }}
+              </div>
+
+              <a-divider style="margin: 12px 0;" />
+
+              <!-- 操作按钮 -->
+              <div class="rd-actions">
+                <a-button @click="selectedResource = null">
+                  <StarOutlined /> 标记完成
+                </a-button>
+                <a-button type="primary" @click="handleStartStudy(selectedResource)">
+                  开始学习
+                </a-button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </template>
   </div>
 </template>
 
 <style scoped>
 .knowledge-root {
-  max-width: var(--space-content-max-width);
-  margin: 0 auto;
+  /* full-width: fill content area */
+  margin: 0;
+  padding: 0 24px;
 }
 
 /* 课程栏 */
@@ -706,5 +890,198 @@ onMounted(() => fetchCourses());
   color: var(--color-text-secondary);
   line-height: 1.8;
   white-space: pre-wrap;
+}
+
+/* ═══════ 学习资源区：Master-Detail ═══════ */
+.resources-section {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--color-border-light);
+}
+
+.resources-section > h4 {
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+}
+
+.resource-count {
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--color-text-muted);
+  margin-left: 6px;
+}
+
+.resources-layout {
+  display: flex;
+  gap: 20px;
+  min-height: 500px;
+}
+
+.resources-left {
+  flex: 1;
+  min-width: 0;
+}
+
+.resources-right {
+  width: 320px;
+  flex-shrink: 0;
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+  overflow-y: auto;
+}
+
+/* ── 右侧面板空状态 ── */
+.rd-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 400px;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* ── 右侧面板详情体 ── */
+.rd-body {
+  padding: 16px;
+}
+
+.rd-preview {
+  background: var(--color-bg-page);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.rd-code-block {
+  background: #1e1e1e;
+  color: #d4d4d4;
+  border-radius: 8px;
+  padding: 16px;
+  overflow: auto;
+  max-height: 320px;
+  font-family: Consolas, "SF Mono", monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 0;
+}
+
+.rd-code-block pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.rd-video-placeholder {
+  text-align: center;
+  padding: 24px 16px;
+}
+
+.rd-video-placeholder p {
+  margin: 12px 0 12px;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.rd-video-script {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  line-height: 1.8;
+  text-align: left;
+  max-height: 200px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
+.rd-markdown-body {
+  max-height: 320px;
+  overflow-y: auto;
+  line-height: 1.8;
+}
+
+.rd-markdown-body :deep(h1),
+.rd-markdown-body :deep(h2),
+.rd-markdown-body :deep(h3) {
+  margin-top: 16px;
+  margin-bottom: 8px;
+}
+
+.rd-markdown-body :deep(pre) {
+  background: #1e1e1e;
+  color: #d4d4d4;
+  border-radius: 8px;
+  padding: 12px 16px;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.rd-markdown-body :deep(code) {
+  font-family: Consolas, "SF Mono", monospace;
+  font-size: 13px;
+  background: #f0f0f0;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.rd-markdown-body :deep(pre code) {
+  background: transparent;
+  padding: 0;
+}
+
+.rd-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rd-info-title {
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.rd-info-kp {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.rd-info-tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rd-source {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.rd-desc h5 {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+
+.rd-desc p {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  line-height: 1.7;
+  margin: 0;
+}
+
+.rd-time {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  padding: 6px 0;
+}
+
+.rd-actions {
+  display: flex;
+  gap: 12px;
 }
 </style>

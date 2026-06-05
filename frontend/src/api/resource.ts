@@ -4,16 +4,26 @@ import type { ApiResponse } from "@/types/auth";
 export interface ResourceItem {
   id: number;
   knowledge_node_id: string;
+  knowledge_point_name: string;
+  course_id: number;
   resource_type: string;
   title: string;
   content: string | null;
   difficulty: string;
+  source_model: string;
   created_at: string | null;
 }
 
 export interface ResourceList {
   knowledge_node_id: string;
   resources: ResourceItem[];
+}
+
+export interface PaginatedResources {
+  total: number;
+  page: number;
+  page_size: number;
+  items: ResourceItem[];
 }
 
 export interface GenerationStatus {
@@ -43,4 +53,16 @@ export function getGenerationStatus(knowledgeNodeId: string) {
   return client.get<ApiResponse<GenerationStatus>>(
     `/api/resource/status/${encodeURIComponent(knowledgeNodeId)}`,
   );
+}
+
+/** 获取当前用户学习路径中的分页资源列表 */
+export function listResources(courseId: number, page = 1, pageSize = 20) {
+  return client.get<ApiResponse<PaginatedResources>>("/api/resource/list", {
+    params: { course_id: courseId, page, page_size: pageSize },
+  });
+}
+
+/** 按 ID 获取单个资源详情 */
+export function getResourceById(resourceId: number) {
+  return client.get<ApiResponse<ResourceItem>>(`/api/resource/item/${resourceId}`);
 }

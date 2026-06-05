@@ -37,6 +37,11 @@ const router = createRouter({
           component: () => import("@/views/knowledge/KnowledgeView.vue"),
         },
         {
+          path: "knowledge/resource/:resourceId",
+          name: "knowledge-resource",
+          component: () => import("@/views/knowledge/KnowledgeResourceView.vue"),
+        },
+        {
           path: "knowledge-graph",
           name: "knowledge-graph",
           component: () => import("@/views/knowledge-graph/KnowledgeGraphView.vue"),
