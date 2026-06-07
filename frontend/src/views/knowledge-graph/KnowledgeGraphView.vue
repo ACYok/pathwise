@@ -23,8 +23,28 @@ import {
   type GraphNode,
   type NodeDetail,
 } from "@/api/knowledgeGraph";
+import { listCourses, type CourseItem } from "@/api/courses";
+import { BookOutlined } from "@ant-design/icons-vue";
 
 use([GraphChart, TooltipComponent, LegendComponent, CanvasRenderer]);
+
+// 课程选择
+const courses = ref<CourseItem[]>([]);
+const selectedCourseId = ref<number>(1);
+
+async function fetchCourses() {
+  try {
+    const { data } = await listCourses();
+    if (data.code === 0 && data.data) {
+      courses.value = data.data;
+      if (courses.value.length > 0 && !courses.value.find(c => c.id === selectedCourseId.value)) {
+        selectedCourseId.value = courses.value[0].id;
+      }
+    }
+  } catch { /* ignore */ }
+}
+
+watch(selectedCourseId, () => fetchGraph());
 
 // 状态
 const graphData = ref<GraphData>({ nodes: [], edges: [] });
@@ -34,6 +54,8 @@ const building = ref(false);
 const error = ref<string | null>(null);
 const searchKeyword = ref("");
 const categoryFilter = ref<string | null>(null);
+const chapterFilter = ref<string | null>(null);
+const viewMode = ref<"category" | "chapter">("category");
 
 // 分类颜色映射
 const categoryColors: Record<string, string> = {
@@ -52,6 +74,33 @@ const categoryLabels: Record<string, string> = {
   tool: "工具",
 };
 
+// 章节调色板（10色循环）
+const CHAPTER_PALETTE = [
+  "#5470c6", "#91cc75", "#fac858", "#ee6666", "#73c0de",
+  "#3ba272", "#fc8452", "#9a60b4", "#ea7ccc", "#6e7074",
+];
+
+// 章节列表
+const chapterList = computed(() => {
+  const chMap = new Map<string, number>();
+  for (const n of graphData.value.nodes) {
+    const ch = n.chapter_name || "未分类";
+    chMap.set(ch, (chMap.get(ch) || 0) + 1);
+  }
+  return Array.from(chMap.entries()).map(([name, count], i) => ({
+    name,
+    count,
+    color: CHAPTER_PALETTE[i % CHAPTER_PALETTE.length],
+  }));
+});
+
+// 章节颜色映射
+const chapterColorMap = computed(() => {
+  const m: Record<string, string> = {};
+  chapterList.value.forEach((ch) => { m[ch.name] = ch.color; });
+  return m;
+});
+
 // 关系标签
 const relationLabels: Record<string, string> = {
   prerequisite_of: "前置知识",
@@ -68,9 +117,15 @@ const relationLineStyle = {
 };
 
 const categories = computed(() => {
+  if (viewMode.value === "chapter") {
+    return chapterList.value.map((ch) => ({
+      name: ch.name,
+      itemStyle: { color: ch.color },
+    }));
+  }
   const cats = new Set(graphData.value.nodes.map((n) => n.category));
   return Array.from(cats).map((name) => ({
-    name,
+    name: categoryLabels[name] || name,
     itemStyle: { color: categoryColors[name] || "#999" },
   }));
 });
@@ -85,11 +140,14 @@ const filteredData = computed(() => {
         (n.description && n.description.toLowerCase().includes(kw))
     );
   }
-  if (categoryFilter.value) {
+  if (viewMode.value === "category" && categoryFilter.value) {
     nodes = nodes.filter((n) => n.category === categoryFilter.value);
   }
+  if (viewMode.value === "chapter" && chapterFilter.value) {
+    nodes = nodes.filter((n) => (n.chapter_name || "未分类") === chapterFilter.value);
+  }
 
-  if (searchKeyword.value || categoryFilter.value) {
+  if (searchKeyword.value || categoryFilter.value || chapterFilter.value) {
     const nodeIds = new Set(nodes.map((n) => n.id));
     const edges = graphData.value.edges.filter(
       (e) => nodeIds.has(e.source) && nodeIds.has(e.target)
@@ -101,24 +159,28 @@ const filteredData = computed(() => {
 
 const chartOption = computed<EChartsOption>(() => {
   const { nodes, edges } = filteredData.value;
+  const isChapter = viewMode.value === "chapter";
+  const colorMap = chapterColorMap.value;
 
   return {
     tooltip: {
       trigger: "item",
       formatter: (params: any) => {
         if (params.dataType === "node") {
-          const cat = categoryLabels[params.data.category] || params.data.category;
-          return `<b>${params.data.name}</b><br/>类别: ${cat}<br/>${params.data.description || ""}`;
+          const catLabel = categoryLabels[params.data.rawCategory] || params.data.rawCategory || "";
+          const chLabel = params.data.rawChapter || "";
+          let info = `<b>${params.data.name}</b><br/>`;
+          if (catLabel) info += `类别: ${catLabel}<br/>`;
+          if (chLabel) info += `章节: ${chLabel}<br/>`;
+          info += params.data.description || "";
+          return info;
         }
         const rel = relationLabels[params.data.relation] || params.data.relation;
         return `${params.data.source} → ${params.data.target}<br/>${rel}: ${params.data.description || ""}`;
       },
     },
     legend: {
-      data: categories.value.map((c) => ({
-        name: categoryLabels[c.name] || c.name,
-        icon: "circle",
-      })),
+      data: categories.value.map((c) => c.name),
       bottom: 10,
     },
     series: [
@@ -127,19 +189,27 @@ const chartOption = computed<EChartsOption>(() => {
         layout: "force",
         roam: true,
         draggable: true,
-        categories: categories.value.map((c) => ({
-          ...c,
-          name: categoryLabels[c.name] || c.name,
-        })),
-        data: nodes.map((n) => ({
-          id: n.id,
-          name: n.name,
-          category: categoryLabels[n.category] || n.category,
-          symbolSize: 30,
-          description: n.description,
-          itemStyle: { color: categoryColors[n.category] || "#999" },
-          label: { show: true, fontSize: 12, color: "#333" },
-        })),
+        categories: categories.value,
+        data: nodes.map((n) => {
+          const chName = n.chapter_name || "未分类";
+          const nodeColor = isChapter
+            ? (colorMap[chName] || "#999")
+            : (categoryColors[n.category] || "#999");
+          const nodeCat = isChapter
+            ? chName
+            : (categoryLabels[n.category] || n.category);
+          return {
+            id: n.id,
+            name: n.name,
+            category: nodeCat,
+            symbolSize: 30,
+            description: n.description,
+            rawCategory: n.category,
+            rawChapter: chName,
+            itemStyle: { color: nodeColor },
+            label: { show: true, fontSize: 12, color: "#333" },
+          };
+        }),
         links: edges.map((e) => {
           const style = relationLineStyle[e.relation as keyof typeof relationLineStyle] || relationLineStyle.related_to;
           return {
@@ -181,7 +251,7 @@ async function fetchGraph() {
   loading.value = true;
   error.value = null;
   try {
-    const res = await getGraphData();
+    const res = await getGraphData(selectedCourseId.value);
     if (res.data.code === 0 && res.data.data) {
       graphData.value = res.data.data;
       if (!res.data.data.nodes.length) {
@@ -203,7 +273,7 @@ async function handleBuild() {
   building.value = true;
   error.value = null;
   try {
-    const res = await buildGraph();
+    const res = await buildGraph(selectedCourseId.value);
     if (res.data.code !== 0) {
       message.error(res.data.message || "构建失败");
       return;
@@ -244,7 +314,7 @@ async function handleBuild() {
 
 async function handleDelete() {
   try {
-    await deleteGraph();
+    await deleteGraph(selectedCourseId.value);
     graphData.value = { nodes: [], edges: [] };
     selectedNode.value = null;
     error.value = "empty";
@@ -275,7 +345,8 @@ const showEmpty = computed(
   () => error.value === "empty" || (!loading.value && !graphData.value.nodes.length && !building.value)
 );
 
-onMounted(() => {
+onMounted(async () => {
+  await fetchCourses();
   fetchGraph();
 });
 </script>
@@ -284,7 +355,16 @@ onMounted(() => {
   <a-card title="课程知识图谱">
     <!-- 工具栏 -->
     <template #extra>
-      <a-space>
+      <a-space wrap>
+        <a-select
+          v-model:value="selectedCourseId"
+          style="width: 200px"
+          size="small"
+        >
+          <a-select-option v-for="c in courses" :key="c.id" :value="c.id">
+            <BookOutlined style="margin-right:6px;" />{{ c.name }}
+          </a-select-option>
+        </a-select>
         <a-button type="primary" :loading="building" @click="handleBuild">
           <BuildOutlined /> 构建图谱
         </a-button>
@@ -296,7 +376,13 @@ onMounted(() => {
             <DeleteOutlined /> 删除
           </a-button>
         </a-popconfirm>
+        <a-divider type="vertical" />
+        <a-radio-group v-model:value="viewMode" size="small" button-style="solid">
+          <a-radio-button value="category">按类别</a-radio-button>
+          <a-radio-button value="chapter">按章节</a-radio-button>
+        </a-radio-group>
         <a-select
+          v-if="viewMode === 'category'"
           v-model:value="categoryFilter"
           placeholder="按类别筛选"
           allowClear
@@ -308,6 +394,22 @@ onMounted(() => {
             :value="cat"
           >
             {{ label }}
+          </a-select-option>
+        </a-select>
+        <a-select
+          v-if="viewMode === 'chapter'"
+          v-model:value="chapterFilter"
+          placeholder="按章节筛选"
+          allowClear
+          style="width: 180px"
+        >
+          <a-select-option
+            v-for="ch in chapterList"
+            :key="ch.name"
+            :value="ch.name"
+          >
+            <span :style="{ display:'inline-block', width:'10px', height:'10px', borderRadius:'50%', background:ch.color, marginRight:'8px' }" />
+            {{ ch.name }} ({{ ch.count }})
           </a-select-option>
         </a-select>
         <a-input-search
@@ -371,6 +473,9 @@ onMounted(() => {
               <a-tag :color="categoryColors[selectedNode.category]">
                 {{ categoryLabels[selectedNode.category] || selectedNode.category }}
               </a-tag>
+            </a-descriptions-item>
+            <a-descriptions-item label="章节">
+              {{ (selectedNode as any).chapter_name || "未分类" }}
             </a-descriptions-item>
             <a-descriptions-item label="描述">
               {{ selectedNode.description || "暂无描述" }}

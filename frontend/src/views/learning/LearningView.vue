@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from "vue";
+import { ref, computed, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   LockOutlined,
@@ -12,6 +12,7 @@ import {
   ArrowRightOutlined,
   FormOutlined,
   ExclamationCircleOutlined,
+  BookOutlined,
 } from "@ant-design/icons-vue";
 import { message, Modal } from "ant-design-vue";
 import { h } from "vue";
@@ -31,10 +32,13 @@ import {
   getCourseAssessment,
   type CourseAssessmentResult,
 } from "@/api/assessment";
+import { listCourses, type CourseItem } from "@/api/courses";
 
 const route = useRoute();
 const router = useRouter();
-const courseId = computed(() => Number(route.params.courseId) || 1);
+const routeCourseId = computed(() => Number(route.params.courseId) || 1);
+const courseId = ref(routeCourseId.value);
+const courses = ref<CourseItem[]>([]);
 
 const path = ref<LearningPath | null>(null);
 const progress = ref<CourseProgress | null>(null);
@@ -44,6 +48,9 @@ const assessing = ref(false);
 const adjustmentDrawerVisible = ref(false);
 const adjustmentHistory = ref<PathAdjustmentLog[]>([]);
 const adjusting = ref(false);
+
+// 章节折叠状态
+const collapsedChapters = ref<Set<string>>(new Set());
 
 const categoryColors: Record<string, string> = {
   concept: "#4f6ef6", technique: "#14b8a6", algorithm: "#8b5cf6", theory: "#f59e0b", tool: "#22c55e",
@@ -67,6 +74,35 @@ const progressPercent = computed(() => {
 const isAllCompleted = computed(() =>
   path.value?.status === "completed" || (totalCount.value > 0 && completedCount.value === totalCount.value)
 );
+
+// 章节分组（用于时间轴显示）
+interface ChapterGroupDisplay {
+  chapter_name: string;
+  chapter_order: number;
+  nodes: PathNode[];
+  completed_count: number;
+  total_count: number;
+  expanded: boolean;
+  isActive: boolean;  // 包含当前活跃节点
+}
+const chapterGroups = computed<ChapterGroupDisplay[]>(() => {
+  if (!path.value?.chapters?.length) return [];
+  return path.value.chapters.map((ch) => ({
+    ...ch,
+    expanded: !collapsedChapters.value.has(ch.chapter_name),
+    isActive: ch.nodes.some((n) => n.status === "active" || n.status === "branching"),
+  }));
+});
+
+function toggleChapter(chapterName: string) {
+  if (collapsedChapters.value.has(chapterName)) {
+    collapsedChapters.value.delete(chapterName);
+  } else {
+    collapsedChapters.value.add(chapterName);
+  }
+  // 触发响应式更新
+  collapsedChapters.value = new Set(collapsedChapters.value);
+}
 
 function goToStudy(node: PathNode) {
   router.push(`/learning/${courseId.value}/node/${node.id}`);
@@ -295,9 +331,27 @@ async function fetchData() {
   } catch { /* ignore */ } finally { loading.value = false; }
 }
 
-onMounted(() => {
+async function fetchCourseList() {
+  try {
+    const { data } = await listCourses();
+    if (data.code === 0 && data.data) {
+      courses.value = data.data;
+      if (courses.value.length > 0 && !courses.value.find(c => c.id === courseId.value)) {
+        courseId.value = courses.value[0].id;
+      }
+    }
+  } catch { /* ignore */ }
+}
+
+watch(courseId, () => {
+  fetchData();
+  loadAssessment();
+});
+
+onMounted(async () => {
+  await fetchCourseList();
   const cached = loadCachedPath();
-  if (cached) path.value = cached; // 先从缓存恢复，避免闪现空状态
+  if (cached) path.value = cached;
   fetchData();
   loadAssessment();
 });
@@ -384,7 +438,15 @@ onMounted(() => {
         <!-- ═══════ 顶部标题栏 ═══════ -->
         <div class="page-header">
           <div class="header-left">
-            <h2>机器学习</h2>
+            <a-select
+              v-model:value="courseId"
+              style="width: 200px"
+              size="small"
+            >
+              <a-select-option v-for="c in courses" :key="c.id" :value="c.id">
+                <BookOutlined style="margin-right:6px;" />{{ c.name }}
+              </a-select-option>
+            </a-select>
             <span class="header-subtitle">学习路径</span>
             <a-tag v-if="path" color="blue" class="header-tag">{{ confirmedCount }} 节点</a-tag>
             <a-tag v-if="path && candidateCount > 0" color="processing" class="header-tag">+{{ candidateCount }} 待定</a-tag>
@@ -442,25 +504,119 @@ onMounted(() => {
           <a-button type="primary" size="large" @click="handlePlanPath">生成学习路径</a-button>
         </div>
 
-        <!-- ═══════ 已确认节点时间轴 ═══════ -->
+        <!-- ═══════ 已确认节点时间轴（按章节分组） ═══════ -->
         <div v-if="path" class="timeline">
-          <template v-for="(node, idx) in path.nodes" :key="node.id">
-            <div class="tl-row">
-              <!-- 时间轴左侧：连接线 + 圆点 -->
+          <!-- 有章节数据时按章节分组显示 -->
+          <template v-if="chapterGroups.length > 0">
+            <div v-for="(chapter, chIdx) in chapterGroups" :key="'ch-' + chIdx" class="chapter-group">
+              <!-- 章节头部 -->
+              <div
+                class="chapter-header"
+                :class="{ 'ch-active': chapter.isActive }"
+                @click="toggleChapter(chapter.chapter_name)"
+              >
+                <span class="ch-caret">{{ chapter.expanded ? '▼' : '▶' }}</span>
+                <span class="ch-icon">📁</span>
+                <span class="ch-name">{{ chapter.chapter_name }}</span>
+                <span class="ch-progress">{{ chapter.completed_count }}/{{ chapter.total_count }}</span>
+              </div>
+
+              <!-- 章节内的节点 -->
+              <template v-if="chapter.expanded">
+                <div v-for="node in chapter.nodes" :key="node.id" class="tl-row">
+                  <div class="tl-left">
+                    <div :class="getTimelineDotClass(node)">
+                      <CheckCircleFilled v-if="node.status === 'passed' || node.status === 'completed'" style="font-size:18px;color:#22c55e;" />
+                      <LockOutlined v-else-if="node.status === 'locked'" style="font-size:12px;color:#c0c0c0;" />
+                      <span v-else style="font-size:12px;font-weight:700;color:#fff;">{{ node.order_index + 1 }}</span>
+                    </div>
+                    <!-- 章内连接线（仅当前章节内部） -->
+                    <div
+                      v-if="chapter.nodes.indexOf(node) < chapter.nodes.length - 1"
+                      class="tl-line"
+                      :class="{
+                        'line-done': node.status === 'passed' || node.status === 'completed',
+                        'line-pending': node.status !== 'passed' && node.status !== 'completed'
+                      }"
+                    ></div>
+                  </div>
+
+                  <div class="tl-right">
+                    <div
+                      class="tl-card"
+                      :class="{
+                        'card-done': node.status === 'passed' || node.status === 'completed',
+                        'card-active': node.status === 'active',
+                        'card-branching': node.status === 'branching',
+                        'card-locked': node.status === 'locked',
+                      }"
+                      @click="handleNodeClick(node)"
+                    >
+                      <div class="card-body">
+                        <div class="card-main">
+                          <div class="card-title-row">
+                            <span class="card-num">{{ node.order_index + 1 }}.</span>
+                            <span class="card-name">{{ node.knowledge_node_name }}</span>
+                            <span v-if="node.node_source === 'adjusted'" class="card-source" title="动态调整插入">
+                              <ReloadOutlined style="font-size:10px;" /> 动态插入
+                            </span>
+                            <span v-if="node.depth === 'deep'" class="card-depth deep">深入</span>
+                            <span v-else-if="node.depth === 'basic'" class="card-depth basic">快速</span>
+                          </div>
+                          <div class="card-meta">
+                            <span v-if="node.category" class="meta-category" :style="{ color: categoryColors[node.category], background: categoryColors[node.category] + '18' }">
+                              {{ categoryLabels[node.category] || node.category }}
+                            </span>
+                            <span class="meta-duration">⏱ {{ node.suggested_duration_minutes }}分钟</span>
+                            <span v-if="node.description" class="meta-desc">{{ node.description }}</span>
+                          </div>
+                        </div>
+
+                        <div class="card-actions">
+                          <a-tag v-if="node.status === 'active'" color="blue">学习中</a-tag>
+                          <a-tag v-else-if="node.status === 'branching'" color="warning">补强中</a-tag>
+                          <a-tag v-else-if="node.status === 'passed'" color="success">已通过</a-tag>
+                          <span v-else-if="node.status === 'locked'" class="locked-hint">
+                            <LockOutlined style="font-size:11px;" /> 待解锁
+                          </span>
+                          <a-button
+                            v-if="node.status !== 'locked'"
+                            :type="node.status === 'passed' ? 'default' : 'primary'"
+                            size="small"
+                            class="card-btn"
+                          >
+                            {{ getNodeActionLabel(node) }}
+                            <RightOutlined style="font-size:10px;" />
+                          </a-button>
+                        </div>
+                      </div>
+
+                      <div v-if="node.status === 'branching'" class="branch-strip" @click.stop="goToBranch(node)">
+                        <ReloadOutlined style="font-size:12px;color:#f59e0b;" />
+                        <span>进入巩固练习</span>
+                        <ArrowRightOutlined style="font-size:10px;color:#ccc;margin-left:auto;" />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </template>
+
+          <!-- 无章节数据时回退到扁平列表 -->
+          <template v-else>
+            <div v-for="(node, idx) in path.nodes" :key="node.id" class="tl-row">
               <div class="tl-left">
                 <div :class="getTimelineDotClass(node)">
                   <CheckCircleFilled v-if="node.status === 'passed' || node.status === 'completed'" style="font-size:18px;color:#22c55e;" />
                   <LockOutlined v-else-if="node.status === 'locked'" style="font-size:12px;color:#c0c0c0;" />
                   <span v-else style="font-size:12px;font-weight:700;color:#fff;">{{ idx + 1 }}</span>
                 </div>
-                <!-- 连接线 -->
                 <div v-if="idx < path.nodes.length - 1" class="tl-line" :class="{
                   'line-done': node.status === 'passed' || node.status === 'completed',
                   'line-pending': node.status !== 'passed' && node.status !== 'completed'
                 }"></div>
               </div>
-
-              <!-- 时间轴右侧：节点卡片 -->
               <div class="tl-right">
                 <div
                   class="tl-card"
@@ -473,49 +629,28 @@ onMounted(() => {
                   @click="handleNodeClick(node)"
                 >
                   <div class="card-body">
-                    <!-- 节点信息 -->
                     <div class="card-main">
                       <div class="card-title-row">
                         <span class="card-num">{{ idx + 1 }}.</span>
                         <span class="card-name">{{ node.knowledge_node_name }}</span>
-                        <!-- 调整来源标记 -->
-                        <span v-if="node.node_source === 'adjusted'" class="card-source" title="动态调整插入">
-                          <ReloadOutlined style="font-size:10px;" /> 动态插入
-                        </span>
-                        <!-- 深度标记 -->
+                        <span v-if="node.node_source === 'adjusted'" class="card-source"><ReloadOutlined style="font-size:10px;" /> 动态插入</span>
                         <span v-if="node.depth === 'deep'" class="card-depth deep">深入</span>
                         <span v-else-if="node.depth === 'basic'" class="card-depth basic">快速</span>
                       </div>
                       <div class="card-meta">
-                        <span v-if="node.category" class="meta-category" :style="{ color: categoryColors[node.category], background: categoryColors[node.category] + '18' }">
-                          {{ categoryLabels[node.category] || node.category }}
-                        </span>
+                        <span v-if="node.category" class="meta-category" :style="{ color: categoryColors[node.category], background: categoryColors[node.category] + '18' }">{{ categoryLabels[node.category] || node.category }}</span>
                         <span class="meta-duration">⏱ {{ node.suggested_duration_minutes }}分钟</span>
                         <span v-if="node.description" class="meta-desc">{{ node.description }}</span>
                       </div>
                     </div>
-
-                    <!-- 右侧：状态 + 操作 -->
                     <div class="card-actions">
                       <a-tag v-if="node.status === 'active'" color="blue">学习中</a-tag>
                       <a-tag v-else-if="node.status === 'branching'" color="warning">补强中</a-tag>
                       <a-tag v-else-if="node.status === 'passed'" color="success">已通过</a-tag>
-                      <span v-else-if="node.status === 'locked'" class="locked-hint">
-                        <LockOutlined style="font-size:11px;" /> 待解锁
-                      </span>
-                      <a-button
-                        v-if="node.status !== 'locked'"
-                        :type="node.status === 'passed' ? 'default' : 'primary'"
-                        size="small"
-                        class="card-btn"
-                      >
-                        {{ getNodeActionLabel(node) }}
-                        <RightOutlined style="font-size:10px;" />
-                      </a-button>
+                      <span v-else-if="node.status === 'locked'" class="locked-hint"><LockOutlined style="font-size:11px;" /> 待解锁</span>
+                      <a-button v-if="node.status !== 'locked'" :type="node.status === 'passed' ? 'default' : 'primary'" size="small" class="card-btn">{{ getNodeActionLabel(node) }}<RightOutlined style="font-size:10px;" /></a-button>
                     </div>
                   </div>
-
-                  <!-- 补强分支提示 -->
                   <div v-if="node.status === 'branching'" class="branch-strip" @click.stop="goToBranch(node)">
                     <ReloadOutlined style="font-size:12px;color:#f59e0b;" />
                     <span>进入巩固练习</span>
@@ -1026,6 +1161,65 @@ onMounted(() => {
    时间轴系统
    ═══════════════════════════════════════════ */
 .timeline { padding: 0; }
+
+/* ── 章节分组 ── */
+.chapter-group {
+  margin-bottom: 28px;
+}
+
+.chapter-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  background: var(--surface-warm);
+  border: 1px solid var(--border-light);
+  border-radius: 12px;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.2s;
+  margin-bottom: 4px;
+}
+
+.chapter-header:hover {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.03);
+}
+
+.chapter-header.ch-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent-glow);
+}
+
+.ch-caret {
+  font-size: 10px;
+  color: var(--ink-muted);
+  transition: transform 0.2s;
+  width: 14px;
+  flex-shrink: 0;
+}
+
+.ch-icon { font-size: 16px; flex-shrink: 0; }
+
+.ch-name {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--ink);
+  flex: 1;
+}
+
+.ch-progress {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--surface);
+  padding: 3px 12px;
+  border-radius: 20px;
+  border: 1px solid var(--border-light);
+  font-variant-numeric: tabular-nums;
+}
 
 .tl-row {
   display: flex;

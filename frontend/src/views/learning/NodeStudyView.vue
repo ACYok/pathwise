@@ -228,7 +228,17 @@ onBeforeUnmount(() => { clearClassroomPolling(); if (resourcePollTimer) clearInt
     <a-spin :spinning="loading">
       <!-- ═══════ 顶部返回 ═══════ -->
       <div class="topbar">
-        <a-button type="text" @click="goBack"><ArrowLeftOutlined /> 返回课程地图</a-button>
+        <a-breadcrumb>
+          <a-breadcrumb-item>
+            <a @click="goBack">机器学习</a>
+          </a-breadcrumb-item>
+          <a-breadcrumb-item v-if="node?.chapter_name">
+            {{ node.chapter_name }}
+          </a-breadcrumb-item>
+          <a-breadcrumb-item>
+            <strong>{{ node?.knowledge_node_name }}</strong>
+          </a-breadcrumb-item>
+        </a-breadcrumb>
         <a-tag v-if="isBranch" color="warning">巩固练习</a-tag>
       </div>
 

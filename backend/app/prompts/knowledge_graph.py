@@ -22,6 +22,8 @@ KNOWLEDGE_EXTRACTION_SYSTEM_PROMPT = """你是一位课程知识图谱专家。�
 4. 每个知识点给出 1-2 句简洁的中文描述
 5. 不要抽取教材元信息（如章节标题），只抽取实质知识内容
 6. 避免创建同义词重复节点，合并含义相同的知识点
+7. 为每个知识点标注所属章节（chapter_name），参考教材内容中的章节标题
+8. 如果一个知识点跨多个章节出现，选择首次引入的章节
 """
 
 KNOWLEDGE_EXTRACTION_USER_PROMPT = """请分析以下教材内容，提取知识点及其关系。
@@ -38,7 +40,8 @@ KNOWLEDGE_EXTRACTION_USER_PROMPT = """请分析以下教材内容，提取知识
       "node_id": "kebab-case-id",
       "name": "知识点名称",
       "category": "concept|technique|algorithm|theory|tool",
-      "description": "1-2句简洁中文描述"
+      "description": "1-2句简洁中文描述",
+      "chapter_name": "所属章节标题（如无法判断则为null）"
     }}
   ],
   "edges": [

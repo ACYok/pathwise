@@ -1,4 +1,5 @@
 import io as io_mod
+import logging
 import os
 import re
 import time
@@ -14,6 +15,8 @@ from app.core.milvus import add_chunks, get_or_create_collection, search_chunks,
 from app.core.config import settings
 from app.models.course_material import CourseKnowledgeBase, CourseMaterial, CourseMaterialChunk
 from app.services.embedding import embed_query, embed_texts
+
+logger = logging.getLogger(__name__)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 MATERIALS_DIR = os.path.join(BASE_DIR, "storage", "materials")
@@ -82,19 +85,32 @@ def process_material(db: Session, material_id: int):
     # MinerU 结构化解析
     file_path = material.file_path
     file_name = material.file_name
+    logger.info(f"[process_material:{material_id}] Starting MinerU parse: {file_name}")
     final_text = _mineru_parse(file_path, file_name)
 
     # MinerU 失败则回退到 PyPDF2
     if not final_text:
+        logger.warning(f"[process_material:{material_id}] MinerU failed, falling back to PyPDF2")
         try:
             final_text = _extract_pdf_text(file_path)
-        except Exception:
+            logger.info(f"[process_material:{material_id}] PyPDF2 extracted {len(final_text)} chars")
+        except Exception as e:
+            logger.error(f"[process_material:{material_id}] PyPDF2 failed: {e}")
             final_text = ""
 
     if not final_text:
         material.status = "failed"
         db.commit()
         return
+
+    # 提取章节树（S1）
+    chapter_tree = _extract_chapter_tree(final_text)
+    if chapter_tree:
+        kb = db.get(CourseKnowledgeBase, material.knowledge_base_id)
+        if kb:
+            import json as _json
+            kb.chapter_tree_json = _json.dumps(chapter_tree, ensure_ascii=False)
+            db.commit()
 
     # 分块
     chunks = _split_chunks(final_text)
@@ -103,10 +119,32 @@ def process_material(db: Session, material_id: int):
         db.commit()
         return
 
-    # 向量化写 Milvus
+    # 标注 chunks 所属章节（S1）
+    chunks = _tag_chunks_with_chapters(chunks, final_text, chapter_tree)
+
+    # 向量化写 Milvus（分小批处理，避免大批量卡死）
+    logger.info(f"[process_material:{material_id}] Embedding {len(chunks)} chunks (batch size=20)...")
+    t0 = time.time()
     get_or_create_collection()
+
+    EMBED_BATCH = 20
+    all_embeddings: list[list[float]] = []
     chunk_texts = [c["content"] for c in chunks]
-    embeddings = embed_texts(chunk_texts)
+    for bi in range(0, len(chunk_texts), EMBED_BATCH):
+        batch = chunk_texts[bi:bi + EMBED_BATCH]
+        try:
+            batch_embs = embed_texts(batch)
+            all_embeddings.extend(batch_embs)
+        except Exception as e:
+            logger.error(f"[process_material:{material_id}] Embed batch {bi//EMBED_BATCH} failed: {e}")
+            material.status = "failed"
+            db.commit()
+            return
+        if bi % 100 == 0 or bi + EMBED_BATCH >= len(chunk_texts):
+            logger.info(f"[process_material:{material_id}] Embedded {min(bi+EMBED_BATCH, len(chunk_texts))}/{len(chunk_texts)} chunks ({time.time()-t0:.0f}s)")
+
+    logger.info(f"[process_material:{material_id}] All embeddings done in {time.time()-t0:.1f}s")
+
     chunk_ids = [f"chunk_{material.id}_{c['index']}" for c in chunks]
     page_ranges = [c.get("page_range", "") or "" for c in chunks]
     token_counts = [c.get("token_count", 0) for c in chunks]
@@ -115,11 +153,12 @@ def process_material(db: Session, material_id: int):
         course_id=material.course_id,
         material_id=material.id,
         chunk_texts=chunk_texts,
-        embeddings=embeddings,
+        embeddings=all_embeddings,
         vector_ids=chunk_ids,
         page_ranges=page_ranges,
         token_counts=token_counts,
     )
+    logger.info(f"[process_material:{material_id}] Milvus done, writing MySQL...")
 
     # 写入 MySQL
     for i, c in enumerate(chunks):
@@ -130,6 +169,7 @@ def process_material(db: Session, material_id: int):
             page_range=c.get("page_range"),
             token_count=c.get("token_count", 0),
             vector_id=chunk_ids[i],
+            chapter_name=c.get("chapter_name"),
         ))
 
     material.status = "completed"
@@ -137,58 +177,108 @@ def process_material(db: Session, material_id: int):
     if kb:
         kb.status = "ready"
     db.commit()
+    logger.info(f"[process_material:{material_id}] Status→completed, spawning KP extraction thread")
 
-    # 后台提取结构化知识点
-    _extract_knowledge_points(db, material.id, material.course_id)
+    # 后台提取结构化知识点（独立线程，不阻塞主流程）
+    import threading as _threading
+    _threading.Thread(
+        target=_extract_knowledge_points,
+        args=(material_id, material.course_id),
+        daemon=True,
+    ).start()
 
 
-def _extract_knowledge_points(db: Session, material_id: int, course_id: int):
-    """从教材 chunks 中 LLM 提取结构化知识点。"""
-    import asyncio
+def _extract_knowledge_points(material_id: int, course_id: int):
+    """从教材 chunks 中 LLM 提取结构化知识点（S2 重构：按章节分批，并行调用）。"""
+    import asyncio as _asyncio
+    import json as _json
+    from app.core.database import SessionLocal
     from app.models.knowledge_point import CourseKnowledgePoint
     from app.services.llm import chat as llm_chat
-    import json as json_mod
 
-    material = db.get(CourseMaterial, material_id)
-    if not material:
-        return
-
-    # 获取所有 chunks
-    chunks = db.execute(
-        select(CourseMaterialChunk)
-        .where(CourseMaterialChunk.material_id == material_id)
-        .order_by(CourseMaterialChunk.chunk_index)
-    ).scalars().all()
-
-    if not chunks:
-        return
-
-    # 汇总文本（取前 8000 字避免 token 超限）
-    combined = "\n\n".join([c.content for c in chunks])[:8000]
-
-    prompt = _KP_EXTRACTION_PROMPT.format(text=combined)
+    db = SessionLocal()
     try:
-        response_text = asyncio.run(llm_chat([{"role": "user", "content": prompt}], temperature=0.2))
-        result = json_mod.loads(response_text)
-    except (json_mod.JSONDecodeError, ValueError):
-        return
+        material = db.get(CourseMaterial, material_id)
+        if not material:
+            return
 
-    # 写入知识点
-    chapters = result.get("chapters", []) if isinstance(result, dict) else []
-    if not chapters:
-        # 兼容直接返回数组的格式
-        if isinstance(result, list):
-            for i, kp in enumerate(result):
-                _save_knowledge_point(db, course_id, material_id, kp, i, chapter_name="")
-        return
+        # 获取所有 chunks（已按章节标注）
+        chunks = db.execute(
+            select(CourseMaterialChunk)
+            .where(CourseMaterialChunk.material_id == material_id)
+            .order_by(CourseMaterialChunk.chunk_index)
+        ).scalars().all()
 
-    order = 0
-    for ch in chapters:
-        chapter_name = ch.get("chapter", "") if isinstance(ch, dict) else ""
-        points = ch.get("points", []) if isinstance(ch, dict) else []
-        for kp in points:
-            _save_knowledge_point(db, course_id, material_id, kp, order, chapter_name)
-            order += 1
+        if not chunks:
+            return
+
+        # 按章节分组 chunks
+        chapter_chunks: dict[str, list[CourseMaterialChunk]] = {}
+        for c in chunks:
+            ch_name = c.chapter_name or "未分类"
+            if ch_name not in chapter_chunks:
+                chapter_chunks[ch_name] = []
+            chapter_chunks[ch_name].append(c)
+
+        # 从 CourseKnowledgeBase 获取章节 order
+        kb = db.get(CourseKnowledgeBase, material.knowledge_base_id)
+        chapter_order_map: dict[str, int] = {}
+        if kb and kb.chapter_tree_json:
+            try:
+                tree = _json.loads(kb.chapter_tree_json)
+                for item in tree:
+                    if item["level"] == 1:
+                        chapter_order_map[item["title"]] = item.get("order", 0)
+            except (_json.JSONDecodeError, KeyError):
+                pass
+
+        # 每个章节的提取任务
+        async def extract_chapter(chapter_name: str, ch_chunks: list) -> tuple[str, list[dict]]:
+            combined = "\n\n".join([c.content for c in ch_chunks])[:12000]
+            if not combined.strip():
+                return chapter_name, []
+            prompt = _KP_EXTRACTION_PER_CHAPTER_PROMPT.format(
+                chapter_name=chapter_name, text=combined,
+            )
+            try:
+                response_text = await llm_chat(
+                    [{"role": "user", "content": prompt}],
+                    temperature=0.2,
+                )
+                result = _json.loads(response_text)
+                points = result.get("points", []) if isinstance(result, dict) else []
+                if isinstance(result, list):
+                    points = result
+                return chapter_name, points
+            except Exception:
+                return chapter_name, []
+
+        # 按章节顺序排序后并行调用 LLM
+        sorted_chapters = sorted(
+            chapter_chunks.items(),
+            key=lambda x: chapter_order_map.get(x[0], 999),
+        )
+
+        async def parallel_extract():
+            tasks = [
+                extract_chapter(ch_name, ch_chunks)
+                for ch_name, ch_chunks in sorted_chapters
+            ]
+            return await _asyncio.gather(*tasks)
+
+        results = _asyncio.run(parallel_extract())
+
+        # 按章节顺序写入知识点
+        global_order = 0
+        for chapter_name, points in results:
+            for kp in points:
+                _save_knowledge_point(
+                    db, course_id, material_id, kp,
+                    global_order, chapter_name,
+                )
+                global_order += 1
+    finally:
+        db.close()
 
 
 def _save_knowledge_point(
@@ -216,34 +306,31 @@ def _save_knowledge_point(
     db.commit()
 
 
-_KP_EXTRACTION_PROMPT = """你是一个课程知识库解析器。从以下教材文本中提取结构化的知识点。
+_KP_EXTRACTION_PER_CHAPTER_PROMPT = """你是一个课程知识库解析器。从以下教材文本中提取结构化知识点。
+
+当前章节：{chapter_name}
 
 教材文本：
 {text}
 
 请严格输出 JSON 格式（不要 markdown 代码块），结构如下：
 {{
-  "chapters": [
+  "points": [
     {{
-      "chapter": "章节名称",
-      "points": [
-        {{
-          "name": "知识点名称",
-          "category": "concept/technique/algorithm/theory/tool",
-          "summary": "200-500字Markdown摘要，聚合相关chunk内容",
-          "key_concepts": ["核心概念1", "核心概念2"],
-          "prerequisites": ["前置知识1"],
-          "page_range": "页码范围"
-        }}
-      ]
+      "name": "知识点名称",
+      "category": "concept/technique/algorithm/theory/tool",
+      "summary": "200-500字Markdown摘要，聚合相关chunk内容",
+      "key_concepts": ["核心概念1", "核心概念2"],
+      "prerequisites": ["前置知识1"],
+      "page_range": "页码范围"
     }}
   ]
 }}
 
 规则：
-- 按章节目录组织知识点
+- 所有知识点均属于当前章节「{chapter_name}」
 - category 从 concept(概念)、technique(技术)、algorithm(算法)、theory(理论)、tool(工具) 中选择
-- 每个章节提取 3-8 个知识点
+- 提取 3-8 个知识点
 - key_concepts 和 prerequisites 用中文短语
 - 只输出 JSON"""
 
@@ -422,6 +509,7 @@ def get_knowledge_point(db: Session, point_id: int) -> dict | None:
         "page_range": kp.page_range,
         "order_index": kp.order_index,
         "material_name": material.file_name if material else "",
+        "neo4j_node_id": kp.neo4j_node_id,
         "status": kp.status,
     }
 
@@ -448,12 +536,14 @@ def _mineru_parse(file_path: str, file_name: str) -> str | None:
     """
     token = settings.mineru_api_token
     if not token:
+        logger.warning("MinerU token not configured")
         return None
 
     try:
         base = settings.mineru_base_url
         headers = {"Authorization": f"Bearer {token}"}
         file_size = os.path.getsize(file_path)
+        logger.info(f"MinerU: file={file_name}, size={file_size}")
 
         # 1. 获取预签名上传 URL
         resp = requests.post(
@@ -463,21 +553,26 @@ def _mineru_parse(file_path: str, file_name: str) -> str | None:
             timeout=30,
         )
         if resp.status_code != 200:
+            logger.error(f"MinerU step1 failed: HTTP {resp.status_code}, body={resp.text[:200]}")
             return None
         data = resp.json()
         if data.get("code") != 0:
+            logger.error(f"MinerU step1 code != 0: {data}")
             return None
         upload_url = data["data"]["file_urls"][0]
         batch_id = data["data"]["batch_id"]
+        logger.info(f"MinerU step1 ok, batch_id={batch_id}")
 
         # 2. PUT 上传文件
         with open(file_path, "rb") as f:
             put_resp = requests.put(upload_url, data=f, timeout=120)
         if put_resp.status_code not in (200, 204):
+            logger.error(f"MinerU step2 upload failed: HTTP {put_resp.status_code}")
             return None
+        logger.info(f"MinerU step2 upload ok")
 
         # 3. 轮询结果（最多等 120s）
-        for _ in range(24):
+        for attempt in range(24):
             time.sleep(5)
             poll_resp = requests.get(
                 f"{base}/api/v4/extract-results/batch/{batch_id}",
@@ -485,14 +580,17 @@ def _mineru_parse(file_path: str, file_name: str) -> str | None:
                 timeout=10,
             )
             if poll_resp.status_code != 200:
+                logger.warning(f"MinerU poll attempt {attempt+1}: HTTP {poll_resp.status_code}")
                 continue
             poll_data = poll_resp.json()
             if poll_data.get("code") != 0:
+                logger.warning(f"MinerU poll attempt {attempt+1}: code != 0")
                 continue
             results = poll_data.get("data", {}).get("extract_result", [])
             if not results:
                 continue
             state = results[0].get("state", "")
+            logger.info(f"MinerU poll {attempt+1}: state={state}")
             if state == "done":
                 zip_url = results[0].get("full_zip_url", "")
                 if zip_url:
@@ -501,35 +599,51 @@ def _mineru_parse(file_path: str, file_name: str) -> str | None:
                         with zipfile.ZipFile(io_mod.BytesIO(zip_resp.content)) as zf:
                             for name in zf.namelist():
                                 if name.endswith(".md"):
-                                    return zf.read(name).decode("utf-8", errors="replace")
+                                    text = zf.read(name).decode("utf-8", errors="replace")
+                                    logger.info(f"MinerU done: {len(text)} chars from {name}")
+                                    return text
                 break
             elif state == "failed":
+                logger.error(f"MinerU processing failed for batch {batch_id}")
                 break
 
-    except Exception:
-        pass
+    except Exception as e:
+        logger.error(f"MinerU exception: {e}", exc_info=True)
     return None
 
 
 def _split_chunks(text: str, max_chars: int = 500) -> list[dict]:
-    """按段落 + 长度做语义分块"""
+    """按段落 + 长度做语义分块，返回每个 chunk 及其在原文中的起始位置。"""
     paragraphs = re.split(r"\n\s*\n", text)
     chunks = []
     buf = ""
     buf_start = 0
     idx = 0
+    pos = 0  # 当前在原文中的字符位置
     for para in paragraphs:
         para = para.strip()
+        para_len = len(para)
         if not para:
+            pos += para_len + 2  # 跳过空段的分隔符
             continue
         if len(buf) + len(para) > max_chars and buf:
-            chunks.append({"index": idx, "content": buf, "token_count": len(buf)})
+            chunks.append({
+                "index": idx, "content": buf, "token_count": len(buf),
+                "start_pos": buf_start,
+            })
             idx += 1
+            buf_start = pos
             buf = para
         else:
+            if not buf:
+                buf_start = pos
             buf = (buf + "\n\n" + para).strip()
+        pos += para_len + 2  # 段间分隔符 \n\n
     if buf:
-        chunks.append({"index": idx, "content": buf, "token_count": len(buf)})
+        chunks.append({
+            "index": idx, "content": buf, "token_count": len(buf),
+            "start_pos": buf_start,
+        })
     return chunks
 
 
@@ -537,3 +651,111 @@ def _highlight(text: str, query: str) -> str:
     for word in query.split():
         text = re.sub(f"({re.escape(word)})", r"**\1**", text, flags=re.IGNORECASE)
     return text[:500]
+
+
+# ---- 章节提取 (S1) ----
+
+
+def _extract_chapter_tree(md_text: str) -> list[dict]:
+    """从 MinerU 产出的 Markdown 中提取章节标题树。
+
+    解析 # (一级) 和 ## (二级) 标题行，排除代码块内的行。
+    返回 [{title, level, position, order}, ...]
+    """
+    chapters: list[dict] = []
+    in_code_block = False
+    order = 0
+
+    for i, line in enumerate(md_text.split("\n")):
+        stripped = line.strip()
+
+        # 检测代码块边界
+        if stripped.startswith("```"):
+            in_code_block = not in_code_block
+            continue
+        if in_code_block:
+            continue
+
+        # 匹配标题行
+        h1 = re.match(r"^#\s+(.+)$", stripped)
+        h2 = re.match(r"^##\s+(.+)$", stripped)
+
+        if h1:
+            title = h1.group(1).strip()
+            # 跳过太短或明显不是章节标题的行（如 "简介"）
+            if len(title) >= 2:
+                chapters.append({
+                    "title": title,
+                    "level": 1,
+                    "position": i,  # 行号定位
+                    "order": order,
+                })
+                order += 1
+        elif h2:
+            title = h2.group(1).strip()
+            if len(title) >= 2:
+                # 找到最近的上级一级标题
+                parent = ""
+                for c in reversed(chapters):
+                    if c["level"] == 1:
+                        parent = c["title"]
+                        break
+                chapters.append({
+                    "title": title,
+                    "level": 2,
+                    "parent": parent,
+                    "position": i,
+                    "order": order,
+                })
+                order += 1
+
+    return chapters
+
+
+def _tag_chunks_with_chapters(
+    chunks: list[dict],
+    md_text: str,
+    chapter_tree: list[dict],
+) -> list[dict]:
+    """根据 chunk 在原文中的位置，标注每个 chunk 所属章节。
+
+    策略：以一级标题为章节边界，chunk 的 start_pos 落在哪个边界内就属于哪个章节。
+    二级标题只作为参考信息，不作为独立章节边界。
+    """
+    if not chapter_tree:
+        for c in chunks:
+            c["chapter_name"] = None
+        return chunks
+
+    # 仅取一级标题作为章节边界
+    h1_chapters = [ch for ch in chapter_tree if ch["level"] == 1]
+
+    if not h1_chapters:
+        for c in chunks:
+            c["chapter_name"] = None
+        return chunks
+
+    # 计算每个一级标题在原文中的字符位置（通过行号映射）
+    lines = md_text.split("\n")
+    # 构建行号 → 字符位置的映射
+    line_positions: list[int] = []
+    char_pos = 0
+    for line in lines:
+        line_positions.append(char_pos)
+        char_pos += len(line) + 1  # +1 for \n
+
+    for chunk in chunks:
+        chunk_start = chunk.get("start_pos", 0)
+        chunk["chapter_name"] = None
+
+        # 找到 chunk 起始位置之后的最近标题
+        for i in range(len(h1_chapters) - 1, -1, -1):
+            ch = h1_chapters[i]
+            ch_line = ch["position"]
+            if ch_line < len(line_positions):
+                ch_char_pos = line_positions[ch_line]
+                if chunk_start >= ch_char_pos:
+                    chunk["chapter_name"] = ch["title"]
+                    break
+
+    return chunks

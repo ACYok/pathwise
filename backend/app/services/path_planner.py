@@ -750,12 +750,13 @@ def _node_to_dict(n: LearningPathNode, graph_node_map: dict) -> dict:
 
 
 def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPathNode], summary: str) -> dict:
-    """将路径和节点列表转为 API 响应格式，补充 Neo4j 知识点名称和类别。"""
+    """将路径和节点列表转为 API 响应格式，补充 Neo4j 知识点名称和类别，并分组为章节。"""
     node_list = []
     for n in nodes:
         name = n.knowledge_node_id
         category = ""
         description = ""
+        chapter_name = ""
         branch_id = None
         try:
             with get_graph_session() as session:
@@ -764,6 +765,7 @@ def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPa
                     name = detail.get("name", n.knowledge_node_id)
                     category = detail.get("category", "")
                     description = detail.get("description", "")
+                    chapter_name = detail.get("chapter_name", "")
         except Exception:
             pass
 
@@ -784,6 +786,7 @@ def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPa
             "knowledge_node_name": name,
             "category": category,
             "description": description,
+            "chapter_name": chapter_name,
             "order_index": n.order_index,
             "status": n.status,
             "suggested_duration_minutes": n.suggested_duration_minutes,
@@ -798,17 +801,51 @@ def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPa
     # 解析候选节点
     candidate_nodes = _parse_candidate_nodes(path.candidate_nodes_json)
 
+    # 按章节分组
+    chapters = _group_nodes_by_chapter(node_list)
+
     return {
         "id": path.id,
         "user_id": path.user_id,
         "course_id": path.course_id,
         "status": path.status,
         "nodes": node_list,
+        "chapters": chapters,
         "candidate_nodes": candidate_nodes,
         "path_version": path.path_version or 1,
         "summary": summary,
         "created_at": path.created_at.isoformat() if path.created_at else None,
     }
+
+
+def _group_nodes_by_chapter(node_list: list[dict]) -> list[dict]:
+    """将节点列表按章节分组，保持原始顺序。"""
+    chapters_order: list[str] = []
+    chapter_nodes: dict[str, list[dict]] = {}
+
+    for node in node_list:
+        ch = node.get("chapter_name") or "未分类"
+        if ch not in chapter_nodes:
+            chapter_nodes[ch] = []
+            chapters_order.append(ch)
+        chapter_nodes[ch].append(node)
+
+    result = []
+    for i, ch_name in enumerate(chapters_order):
+        ch_nodes = chapter_nodes[ch_name]
+        completed = sum(
+            1 for n in ch_nodes
+            if n["status"] in ("passed", "completed")
+        )
+        result.append({
+            "chapter_name": ch_name,
+            "chapter_order": i,
+            "nodes": ch_nodes,
+            "completed_count": completed,
+            "total_count": len(ch_nodes),
+        })
+
+    return result
 
 
 def _build_history_summary(db: Session, user_id: int, course_id: int) -> str:

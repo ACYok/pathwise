@@ -7,6 +7,7 @@ export interface PathNode {
   knowledge_node_name: string;
   category: string;
   description: string;
+  chapter_name: string;           // 所属章节
   order_index: number;
   status: string;
   suggested_duration_minutes: number;
@@ -16,6 +17,14 @@ export interface PathNode {
   unlocked_at: string | null;
   completed_at: string | null;
   branch_id: number | null;
+}
+
+export interface ChapterGroup {
+  chapter_name: string;
+  chapter_order: number;
+  nodes: PathNode[];
+  completed_count: number;
+  total_count: number;
 }
 
 export interface CandidateNode {
@@ -33,6 +42,7 @@ export interface LearningPath {
   course_id: number;
   status: string;
   nodes: PathNode[];
+  chapters: ChapterGroup[];        // 章节分组
   candidate_nodes: CandidateNode[];
   path_version: number;
   summary: string;

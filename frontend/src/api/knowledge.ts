@@ -71,6 +71,7 @@ export interface KnowledgePointDetail {
   prerequisites: string[];
   page_range: string;
   material_name: string;
+  neo4j_node_id: string | null;    // 关联的图谱节点
   status: string;
 }
 

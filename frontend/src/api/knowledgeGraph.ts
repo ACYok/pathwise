@@ -7,6 +7,13 @@ export interface GraphNode {
   category: string;
   description: string | null;
   course_id: number | null;
+  chapter_name: string | null;      // 所属章节
+}
+
+export interface GraphChapter {
+  chapter_name: string;
+  chapter_order: number | null;
+  nodes: GraphNode[];
 }
 
 export interface GraphEdge {
@@ -29,6 +36,10 @@ export interface NodeDetail extends GraphNode {
     relation: string;
     relation_description: string | null;
   }[];
+  chapter_name: string | null;
+  resource_count?: number;
+  learning_status?: string;
+  suggested_duration?: number;
 }
 
 export interface BuildResult {

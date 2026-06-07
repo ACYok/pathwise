@@ -13,6 +13,7 @@ class CourseKnowledgeBase(Base):
     course_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="building")
+    chapter_tree_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # MinerU 解析的章节树 JSON
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
@@ -40,4 +41,5 @@ class CourseMaterialChunk(Base):
     page_range: Mapped[str | None] = mapped_column(String(50), nullable=True)
     token_count: Mapped[int] = mapped_column(Integer, default=0)
     vector_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    chapter_name: Mapped[str | None] = mapped_column(String(200), nullable=True)  # 所属章节标题
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

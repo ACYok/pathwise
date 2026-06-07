@@ -1,3 +1,4 @@
+import logging
 import threading
 
 from fastapi import APIRouter, Depends, Query, UploadFile
@@ -12,6 +13,7 @@ from app.services import knowledge as knowledge_service
 
 router = APIRouter(prefix="/api/knowledge", tags=["知识库"])
 security = HTTPBearer()
+logger = logging.getLogger(__name__)
 
 
 @router.post("/upload", response_model=ApiResponse)
@@ -46,6 +48,16 @@ def _process_background(material_id: int):
     db = SessionLocal()
     try:
         knowledge_service.process_material(db, material_id)
+    except Exception as e:
+        logger.error(f"Material {material_id} processing failed: {e}", exc_info=True)
+        try:
+            from app.models.course_material import CourseMaterial
+            material = db.get(CourseMaterial, material_id)
+            if material and material.status not in ("completed", "failed"):
+                material.status = "failed"
+                db.commit()
+        except Exception:
+            pass
     finally:
         db.close()
 

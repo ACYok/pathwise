@@ -44,6 +44,8 @@ class KnowledgeNodeData(TypedDict):
     description: str
     course_id: int
     knowledge_base_id: int
+    chapter_name: str       # 所属章节标题
+    chapter_order: int      # 章节序号
 
 
 class KnowledgeEdgeData(TypedDict):
@@ -64,7 +66,9 @@ def create_nodes(session: Session, nodes: list[KnowledgeNodeData]):
             n.category = node.category,
             n.description = node.description,
             n.course_id = node.course_id,
-            n.knowledge_base_id = node.knowledge_base_id
+            n.knowledge_base_id = node.knowledge_base_id,
+            n.chapter_name = node.chapter_name,
+            n.chapter_order = node.chapter_order
         """,
         nodes=nodes,
     )
@@ -113,6 +117,7 @@ def query_full_graph(session: Session, course_id: int) -> dict:
                 "category": n["category"],
                 "description": n.get("description"),
                 "course_id": n.get("course_id"),
+                "chapter_name": n.get("chapter_name"),
             }
         r = record.get("r")
         m = record.get("m")
@@ -125,6 +130,7 @@ def query_full_graph(session: Session, course_id: int) -> dict:
                     "category": m["category"],
                     "description": m.get("description"),
                     "course_id": m.get("course_id"),
+                    "chapter_name": m.get("chapter_name"),
                 }
             edge_key = tuple(sorted([n["node_id"], m_id]) + [r.get("relation", "")])
             if edge_key not in seen_edges:
@@ -159,6 +165,7 @@ def query_node_detail(session: Session, node_id: str) -> dict | None:
                 "category": n["category"],
                 "description": n.get("description"),
                 "course_id": n.get("course_id"),
+                "chapter_name": n.get("chapter_name"),
             }
         neighbor = record.get("neighbor")
         rel = record.get("r")
@@ -183,3 +190,30 @@ def delete_course_graph(session: Session, course_id: int):
         """,
         course_id=course_id,
     )
+
+
+def query_nodes_by_chapter(session: Session, course_id: int) -> list[dict]:
+    """按章节目录返回知识点节点分组。"""
+    result = session.run(
+        """
+        MATCH (n:KnowledgeNode {course_id: $course_id})
+        RETURN n.chapter_name AS chapter,
+               n.chapter_order AS ch_order,
+               collect({
+                 id: n.node_id,
+                 name: n.name,
+                 category: n.category,
+                 description: n.description
+               }) AS nodes
+        ORDER BY coalesce(n.chapter_order, 999), n.chapter_name
+        """,
+        course_id=course_id,
+    )
+    chapters = []
+    for record in result:
+        chapters.append({
+            "chapter_name": record.get("chapter") or "未分类",
+            "chapter_order": record.get("ch_order"),
+            "nodes": record.get("nodes", []),
+        })
+    return chapters

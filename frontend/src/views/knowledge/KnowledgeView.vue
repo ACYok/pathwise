@@ -462,6 +462,15 @@ function handleStartStudy(resource: ResourceItem) {
                 <a-tag v-if="selectedPoint.category" :color="(
                   {concept:'blue',technique:'cyan',algorithm:'purple',theory:'orange',tool:'green'}[selectedPoint.category]
                 )">{{ {concept:'概念',technique:'技术',algorithm:'算法',theory:'理论',tool:'工具'}[selectedPoint.category] || selectedPoint.category }}</a-tag>
+                <a-button
+                  v-if="selectedPoint.neo4j_node_id"
+                  type="link"
+                  size="small"
+                  @click="router.push('/knowledge-graph')"
+                  style="padding:0;margin-left:8px;"
+                >
+                  <ApartmentOutlined /> 在图谱中查看
+                </a-button>
               </div>
               <div class="kp-detail-source">
                 <FileTextOutlined /> {{ selectedPoint.material_name }}

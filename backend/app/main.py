@@ -1,8 +1,15 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+
+# 配置日志级别：开发环境输出 INFO 及以上
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(levelname)-7s %(name)s | %(message)s",
+)
 
 from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
