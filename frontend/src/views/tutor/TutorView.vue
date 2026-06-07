@@ -3,14 +3,18 @@ defineOptions({ name: "TutorView" });
 
 import { ref, nextTick, onMounted, onBeforeUnmount, watch, computed } from "vue";
 import { message } from "ant-design-vue";
-import { useRoute } from "vue-router";
 import { useAuthStore } from "@/stores/auth";
 import { renderMarkdown } from "@/utils/markdown";
 import { streamTutorChat, getConversations, type ConversationItem } from "@/api/tutor";
 import { getCurrentPath, type PathNode } from "@/api/path";
+import { listCourses, type CourseItem } from "@/api/courses";
+import { BookOutlined } from "@ant-design/icons-vue";
 
 const authStore = useAuthStore();
-const route = useRoute();
+
+// 课程选择
+const courses = ref<CourseItem[]>([]);
+const selectedCourseId = ref(1);
 
 interface ChatMsg {
   role: string;
@@ -51,20 +55,39 @@ function scrollToBottom() {
 
 watch(chatList, () => scrollToBottom(), { deep: true });
 
+async function fetchCourseList() {
+  try {
+    const { data } = await listCourses();
+    if (data.code === 0 && data.data) {
+      courses.value = data.data;
+      if (courses.value.length > 0) {
+        selectedCourseId.value = courses.value[0].id;
+      }
+    }
+  } catch { /* ignore */ }
+}
+
+async function loadPathForCourse() {
+  try {
+    const pathRes = await getCurrentPath(selectedCourseId.value);
+    if (pathRes.data.code === 0 && pathRes.data.data) {
+      currentNodes.value = pathRes.data.data.nodes || [];
+    } else {
+      currentNodes.value = [];
+    }
+  } catch {
+    currentNodes.value = [];
+  }
+}
+
+watch(selectedCourseId, () => loadPathForCourse());
+
 onMounted(async () => {
   if (!authStore.user) await authStore.fetchUser();
   if (!authStore.user) return;
 
-  // 加载当前学习路径以获取节点上下文
-  try {
-    const courseId = Number(route.params.courseId) || 1;
-    const pathRes = await getCurrentPath(courseId);
-    if (pathRes.data.code === 0 && pathRes.data.data) {
-      currentNodes.value = pathRes.data.data.nodes || [];
-    }
-  } catch {
-    // 非关键，忽略
-  }
+  await fetchCourseList();
+  await loadPathForCourse();
 
   // 加载最近对话历史
   try {
@@ -169,7 +192,18 @@ function stopStreaming() {
   <div class="tutor-root">
     <!-- 左侧：节点上下文选择 -->
     <div class="tutor-sidebar">
-      <div class="sidebar-header">学习上下文</div>
+      <div class="sidebar-header">
+        <a-select
+          v-model:value="selectedCourseId"
+          size="small"
+          style="width:100%;margin-bottom:8px;"
+        >
+          <a-select-option v-for="c in courses" :key="c.id" :value="c.id">
+            <BookOutlined style="margin-right:4px;" />{{ c.name }}
+          </a-select-option>
+        </a-select>
+        <div>学习上下文</div>
+      </div>
       <div class="sidebar-body">
         <div v-if="currentNodes.length === 0" class="sidebar-empty">
           暂无学习路径，<br />去学习页面生成路径后，可以在这里选择当前学习节点作为辅导上下文。
