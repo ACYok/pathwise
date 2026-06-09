@@ -11,6 +11,10 @@ except ImportError:  # pragma: no cover
 from app.services.rl.env import MASTERED_THRESHOLD, LearningPathEnv, encode_profile_features
 
 
+def default_rl_storage_dir() -> Path:
+    return Path(__file__).resolve().parents[3] / "storage" / "rl"
+
+
 class QNet:
     def __new__(cls, state_dim: int, action_dim: int):
         try:
@@ -30,7 +34,7 @@ class QNet:
 class RLPlanner:
     def __init__(self, course_id: int, storage_dir: str | Path | None = None):
         self.course_id = course_id
-        root = Path(storage_dir) if storage_dir else Path(__file__).resolve().parents[4] / "storage" / "rl"
+        root = Path(storage_dir) if storage_dir else default_rl_storage_dir()
         self.weight_path = root / f"dqn_{course_id}.pt"
         self.meta_path = root / f"dqn_{course_id}_meta.json"
         self.available = self.weight_path.exists() and self.meta_path.exists()

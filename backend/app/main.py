@@ -59,13 +59,14 @@ from app.models.assessment import (  # noqa: F401
 from app.models.conversation import ChatConversation, ChatMessage  # noqa: F401
 from app.models.knowledge_point import CourseKnowledgePoint  # noqa: F401
 from app.models.study_session import StudySession  # noqa: F401
-from app.models.mastery import StudentKnowledgeMastery  # noqa: F401
+from app.models.mastery import StudentKnowledgeMastery, ensure_mastery_schema  # noqa: F401
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 创建所有表
     Base.metadata.create_all(bind=engine)
+    ensure_mastery_schema(engine)
     # 预加载 BGE-M3 向量模型 + ChromaDB collection（避免首次请求超时）
     loop = asyncio.get_event_loop()
     await loop.run_in_executor(None, _preload_models)

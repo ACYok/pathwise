@@ -1,6 +1,7 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, Integer, String, UniqueConstraint, func
+from sqlalchemy import DateTime, Float, Integer, String, UniqueConstraint, func, inspect, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -26,3 +27,59 @@ class StudentKnowledgeMastery(Base):
     bkt_p_known: Mapped[float] = mapped_column(Float, default=0.3)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+def ensure_mastery_schema(engine: Engine) -> None:
+    inspector = inspect(engine)
+    if "student_knowledge_mastery" not in inspector.get_table_names():
+        return
+
+    existing = {column["name"] for column in inspector.get_columns("student_knowledge_mastery")}
+    dialect = engine.dialect.name
+    statements = []
+    if "mastery_score" not in existing:
+        statements.append(("ALTER TABLE student_knowledge_mastery ADD COLUMN mastery_score FLOAT", None))
+    if "status" not in existing:
+        statements.append(("ALTER TABLE student_knowledge_mastery ADD COLUMN status VARCHAR(20)", None))
+    if "concept_score" not in existing:
+        statements.append(("ALTER TABLE student_knowledge_mastery ADD COLUMN concept_score FLOAT", None))
+    if "detail_score" not in existing:
+        statements.append(("ALTER TABLE student_knowledge_mastery ADD COLUMN detail_score FLOAT", None))
+    if "application_score" not in existing:
+        statements.append(("ALTER TABLE student_knowledge_mastery ADD COLUMN application_score FLOAT", None))
+    if "attempts" not in existing:
+        statements.append(("ALTER TABLE student_knowledge_mastery ADD COLUMN attempts INTEGER", None))
+    if "last_score" not in existing:
+        statements.append(("ALTER TABLE student_knowledge_mastery ADD COLUMN last_score INTEGER", None))
+    if "bkt_p_known" not in existing:
+        statements.append(("ALTER TABLE student_knowledge_mastery ADD COLUMN bkt_p_known FLOAT", None))
+    if "created_at" not in existing:
+        if dialect == "mysql":
+            statements.append(("ALTER TABLE student_knowledge_mastery ADD COLUMN created_at DATETIME DEFAULT CURRENT_TIMESTAMP", None))
+        else:
+            statements.append(("ALTER TABLE student_knowledge_mastery ADD COLUMN created_at DATETIME", None))
+
+    with engine.begin() as conn:
+        for sql, params in statements:
+            conn.execute(text(sql), params or {})
+        conn.execute(text("""
+            UPDATE student_knowledge_mastery
+            SET mastery_score = COALESCE(mastery_score, score, 0)
+        """))
+        conn.execute(text("""
+            UPDATE student_knowledge_mastery
+            SET status = COALESCE(status, mastery_level, 'not_started')
+        """))
+        conn.execute(text("""
+            UPDATE student_knowledge_mastery
+            SET attempts = COALESCE(attempts, 0)
+        """))
+        conn.execute(text("""
+            UPDATE student_knowledge_mastery
+            SET bkt_p_known = COALESCE(bkt_p_known, 0.3)
+        """))
+        if "created_at" not in existing:
+            conn.execute(text("""
+                UPDATE student_knowledge_mastery
+                SET created_at = COALESCE(created_at, updated_at)
+            """))

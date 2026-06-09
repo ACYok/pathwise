@@ -14,7 +14,7 @@ import torch.nn.functional as F
 
 from app.services.knowledge_graph import get_graph_data
 from app.services.rl.env import LearningPathEnv
-from app.services.rl.policy import QNet
+from app.services.rl.policy import QNet, default_rl_storage_dir
 
 
 @dataclass
@@ -130,7 +130,7 @@ def train(course_id: int, episodes: int):
             avg = sum(rewards[-20:]) / min(len(rewards), 20)
             print(f"episode={episode + 1} avg_reward={avg:.2f} epsilon={epsilon:.3f}")
 
-    storage = Path(__file__).resolve().parents[4] / "storage" / "rl"
+    storage = default_rl_storage_dir()
     storage.mkdir(parents=True, exist_ok=True)
     meta = {
         "course_id": course_id,

@@ -129,6 +129,49 @@ class RLPathPlanTests(unittest.TestCase):
 
         self.assertEqual(mastery.status, "mastered")
 
+    def test_mastery_schema_upgrade_adds_new_columns_to_legacy_table(self):
+        from sqlalchemy import create_engine, inspect, text
+
+        from app.models.mastery import ensure_mastery_schema
+
+        engine = create_engine("sqlite:///:memory:")
+        with engine.begin() as conn:
+            conn.execute(text("""
+                CREATE TABLE student_knowledge_mastery (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    course_id INTEGER NOT NULL,
+                    knowledge_node_id VARCHAR(200) NOT NULL,
+                    mastery_level VARCHAR(20) NOT NULL,
+                    score FLOAT,
+                    source VARCHAR(30) NOT NULL,
+                    evidence TEXT,
+                    updated_at DATETIME NOT NULL
+                )
+            """))
+            conn.execute(text("""
+                INSERT INTO student_knowledge_mastery
+                (user_id, course_id, knowledge_node_id, mastery_level, score, source, updated_at)
+                VALUES (3, 4, 'machine-learning', 'mastered', 0.82, 'legacy', CURRENT_TIMESTAMP)
+            """))
+
+        ensure_mastery_schema(engine)
+
+        columns = {column["name"] for column in inspect(engine).get_columns("student_knowledge_mastery")}
+        self.assertIn("mastery_score", columns)
+        self.assertIn("status", columns)
+        self.assertIn("bkt_p_known", columns)
+        with engine.connect() as conn:
+            row = conn.execute(text("""
+                SELECT mastery_score, status, bkt_p_known
+                FROM student_knowledge_mastery
+                WHERE knowledge_node_id = 'machine-learning'
+            """)).mappings().one()
+
+        self.assertAlmostEqual(row["mastery_score"], 0.82)
+        self.assertEqual(row["status"], "mastered")
+        self.assertAlmostEqual(row["bkt_p_known"], 0.3)
+
     def test_learning_path_env_masks_locked_and_mastered_actions(self):
         from app.services.rl.env import LearningPathEnv
 
@@ -169,6 +212,138 @@ class RLPathPlanTests(unittest.TestCase):
 
         self.assertEqual(sequence, ["b", "c"])
 
+    def test_rl_storage_defaults_to_backend_storage_directory(self):
+        from app.services.rl.policy import default_rl_storage_dir
+
+        storage_dir = default_rl_storage_dir()
+
+        self.assertEqual(storage_dir.name, "rl")
+        self.assertEqual(storage_dir.parent.name, "storage")
+        self.assertEqual(storage_dir.parent.parent.name, "backend")
+
+    def test_path_planner_falls_back_to_llm_when_rl_weights_missing(self):
+        import json
+        from unittest.mock import AsyncMock, patch
+
+        from app.agents.base import AgentInput
+        from app.agents.path_planner import PathPlannerAgent
+
+        graph_data = {
+            "nodes": [{"id": "a", "name": "A", "category": "concept"}],
+            "edges": [],
+        }
+        llm_payload = {
+            "nodes": [
+                {
+                    "knowledge_node_id": "a",
+                    "order_index": 0,
+                    "reason": "fallback",
+                    "suggested_duration_minutes": 30,
+                }
+            ],
+            "summary": "LLM fallback path",
+        }
+
+        with (
+            patch("app.agents.path_planner.RLPlanner") as planner_cls,
+            patch("app.agents.path_planner.chat", new=AsyncMock(return_value=json.dumps(llm_payload))),
+        ):
+            planner_cls.return_value.available = False
+            output = self._run_async(PathPlannerAgent().run(AgentInput(
+                task_data={
+                    "profile": {"learning_goal": "test"},
+                    "graph_data": graph_data,
+                    "course_name": "测试课程",
+                    "course_id": 4,
+                },
+                context={"course_id": 4},
+            )))
+
+        self.assertEqual(output.status.value, "done")
+        self.assertEqual(output.data["nodes"][0]["knowledge_node_id"], "a")
+        self.assertEqual(output.data["summary"], "LLM fallback path")
+
+    def test_rl_adjustment_reorders_remaining_nodes_and_logs_change(self):
+        import json
+        from unittest.mock import patch
+
+        from app.models.learning_path import LearningPath, LearningPathNode, PathAdjustmentLog
+        from app.services.path_planner import adjust_path_after_evaluation
+
+        session = self._sqlite_path_session()
+        self.addCleanup(session.close)
+
+        path = LearningPath(
+            user_id=9,
+            course_id=4,
+            knowledge_base_id=1,
+            status="active",
+            path_version=1,
+            candidate_nodes_json=json.dumps([], ensure_ascii=False),
+        )
+        session.add(path)
+        session.flush()
+        completed = LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="a",
+            order_index=0,
+            status="passed",
+            suggested_duration_minutes=30,
+        )
+        active = LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="b",
+            order_index=1,
+            status="active",
+            suggested_duration_minutes=30,
+        )
+        stale_locked = LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="old",
+            order_index=2,
+            status="locked",
+            suggested_duration_minutes=30,
+        )
+        session.add_all([completed, active, stale_locked])
+        session.commit()
+
+        graph_data = {
+            "nodes": [
+                {"id": "a", "name": "A", "category": "concept"},
+                {"id": "b", "name": "B", "category": "concept"},
+                {"id": "c", "name": "C", "category": "theory"},
+                {"id": "d", "name": "D", "category": "concept"},
+            ],
+            "edges": [],
+        }
+
+        with (
+            patch("app.services.path_planner.get_graph_data", return_value=graph_data),
+            patch("app.services.knowledge_graph.get_graph_data", return_value=graph_data),
+            patch("app.services.rl.policy.RLPlanner") as planner_cls,
+        ):
+            planner_cls.return_value.available = True
+            planner_cls.return_value.recommend_sequence.return_value = ["a", "b", "c", "d"]
+            result = adjust_path_after_evaluation(
+                session,
+                user_id=9,
+                path_id=path.id,
+                node_id=completed.id,
+                eval_result={"node_name": "A", "score": 88, "dimension_scores": {}},
+            )
+
+        self.assertIsNotNone(result)
+        self.assertTrue(result["adjusted"])
+        self.assertEqual(result["path_version"], 2)
+
+        refreshed_nodes = session.query(LearningPathNode).filter_by(path_id=path.id).order_by(LearningPathNode.order_index).all()
+        self.assertEqual([node.knowledge_node_id for node in refreshed_nodes], ["a", "b", "c", "d"])
+        self.assertEqual(refreshed_nodes[2].node_source, "adjusted")
+
+        log = session.query(PathAdjustmentLog).filter_by(path_id=path.id).one()
+        self.assertEqual(log.trigger_event, "rl_node_passed")
+        self.assertEqual(log.path_version, 2)
+
     def test_mastery_merge_failure_preserves_graph_data(self):
         from unittest.mock import patch
 
@@ -208,6 +383,37 @@ class RLPathPlanTests(unittest.TestCase):
         Base.metadata.create_all(engine, tables=[StudentKnowledgeMastery.__table__])
         session_local = sessionmaker(bind=engine)
         return session_local()
+
+    def _sqlite_path_session(self):
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+
+        from app.core.database import Base
+        from app.models.assessment import FeedbackEvent
+        from app.models.learning_path import LearningPath, LearningPathNode, PathAdjustmentLog, StudentCourseProgress
+        from app.models.mastery import StudentKnowledgeMastery
+        from app.models.student_profile import StudentProfile
+
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(
+            engine,
+            tables=[
+                LearningPath.__table__,
+                LearningPathNode.__table__,
+                PathAdjustmentLog.__table__,
+                StudentCourseProgress.__table__,
+                StudentKnowledgeMastery.__table__,
+                StudentProfile.__table__,
+                FeedbackEvent.__table__,
+            ],
+        )
+        session_local = sessionmaker(bind=engine)
+        return session_local()
+
+    def _run_async(self, coroutine):
+        import asyncio
+
+        return asyncio.run(coroutine)
 
 
 if __name__ == "__main__":
