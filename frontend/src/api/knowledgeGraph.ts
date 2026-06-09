@@ -7,13 +7,9 @@ export interface GraphNode {
   category: string;
   description: string | null;
   course_id: number | null;
-  chapter_name: string | null;      // 所属章节
-}
-
-export interface GraphChapter {
-  chapter_name: string;
-  chapter_order: number | null;
-  nodes: GraphNode[];
+  chapter_name: string | null;
+  mastery_score?: number;
+  mastery_status?: "not_started" | "learning" | "mastered" | "weak" | string;
 }
 
 export interface GraphEdge {
@@ -21,6 +17,7 @@ export interface GraphEdge {
   target: string;
   relation: string;
   description: string | null;
+  weight?: number;
 }
 
 export interface GraphData {
@@ -28,15 +25,21 @@ export interface GraphData {
   edges: GraphEdge[];
 }
 
+export interface NodeRelation {
+  id: string;
+  name: string;
+  category: string;
+  relation: string;
+  relation_description: string | null;
+  weight?: number;
+  direction?: "in" | "out" | string;
+}
+
 export interface NodeDetail extends GraphNode {
-  neighbors: {
-    id: string;
-    name: string;
-    category: string;
-    relation: string;
-    relation_description: string | null;
-  }[];
-  chapter_name: string | null;
+  neighbors: NodeRelation[];
+  prerequisites?: NodeRelation[];
+  successors?: NodeRelation[];
+  related?: NodeRelation[];
   resource_count?: number;
   learning_status?: string;
   suggested_duration?: number;
@@ -45,13 +48,14 @@ export interface NodeDetail extends GraphNode {
 export interface BuildResult {
   node_count?: number;
   edge_count?: number;
+  prerequisite_edge_count?: number;
   status: string;
   message?: string;
 }
 
-export function getGraphData(courseId: number = 1) {
+export function getGraphData(courseId: number = 1, withMastery = false) {
   return client.get<ApiResponse<GraphData>>("/api/knowledge-graph", {
-    params: { course_id: courseId },
+    params: { course_id: courseId, with_mastery: withMastery },
   });
 }
 

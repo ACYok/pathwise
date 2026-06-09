@@ -1,12 +1,12 @@
-"""知识图谱构建服务：从课程材料提取知识点与关系，写入 Neo4j。"""
 import asyncio
+import json
 import logging
+import re
 from difflib import SequenceMatcher
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.core.graph import (
     KnowledgeEdgeData,
     KnowledgeNodeData,
@@ -14,12 +14,16 @@ from app.core.graph import (
     create_nodes,
     delete_course_graph,
     get_session as get_graph_session,
-    query_full_graph,
+    query_graph_with_direction,
     query_node_detail,
 )
 from app.models.course_material import CourseKnowledgeBase, CourseMaterial, CourseMaterialChunk
-from app.prompts.knowledge_graph import KNOWLEDGE_EXTRACTION_SYSTEM_PROMPT, KNOWLEDGE_EXTRACTION_USER_PROMPT
-from app.services.llm import extract_json
+from app.prompts.knowledge_graph import (
+    KNOWLEDGE_EXTRACTION_SYSTEM_PROMPT,
+    KNOWLEDGE_EXTRACTION_USER_PROMPT,
+    PREREQUISITE_INFERENCE_SYSTEM_PROMPT,
+    PREREQUISITE_INFERENCE_USER_PROMPT,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,15 +36,6 @@ def extract_and_build_graph(
     course_id: int,
     knowledge_base_id: int | None = None,
 ) -> dict:
-    """主入口：从课程材料提取知识点并写入 Neo4j。
-
-    1. 查询知识库和材料
-    2. 获取所有 chunks
-    3. 分批调用 DeepSeek 抽取
-    4. 合并去重
-    5. 写入 Neo4j
-    """
-    # 1. 查找知识库
     if knowledge_base_id:
         kb = db.get(CourseKnowledgeBase, knowledge_base_id)
     else:
@@ -51,14 +46,12 @@ def extract_and_build_graph(
     if not kb:
         return {"node_count": 0, "edge_count": 0, "status": "no_knowledge_base"}
 
-    # 2. 获取关联材料的 chunks
     materials = db.execute(
         select(CourseMaterial).where(
             CourseMaterial.knowledge_base_id == kb.id,
             CourseMaterial.status == "completed",
         )
     ).scalars().all()
-
     if not materials:
         return {"node_count": 0, "edge_count": 0, "status": "no_completed_materials"}
 
@@ -70,114 +63,139 @@ def extract_and_build_graph(
             .order_by(CourseMaterialChunk.chunk_index)
         ).scalars().all()
         all_chunks.extend(chunks)
-
     if not all_chunks:
         return {"node_count": 0, "edge_count": 0, "status": "no_chunks"}
 
-    # 3. 分批提取（带章节上下文）
-    batches = _batch_chunks_with_meta(all_chunks, MAX_BATCH_CHARS)
     all_nodes: list[dict] = []
     all_edges: list[dict] = []
-
-    for i, (batch_text, chapter_hint) in enumerate(batches):
-        logger.info(f"Extracting batch {i + 1}/{len(batches)}, chars: {len(batch_text)}, chapters: {chapter_hint[:80]}")
+    for i, (batch_text, chapter_hint) in enumerate(_batch_chunks_with_meta(all_chunks, MAX_BATCH_CHARS)):
+        logger.info("Extracting knowledge graph batch %s", i + 1)
         try:
             result = asyncio.run(_extract_batch(batch_text, chapter_hint))
-            if result:
-                all_nodes.extend(result.get("nodes", []))
-                all_edges.extend(result.get("edges", []))
-        except Exception as e:
-            logger.warning(f"Batch {i + 1} extraction failed: {e}")
+        except Exception as exc:
+            logger.warning("Knowledge graph batch %s failed: %s", i + 1, exc)
             continue
+        if result:
+            all_nodes.extend(result.get("nodes", []))
+            all_edges.extend(result.get("edges", []))
 
     if not all_nodes:
         return {"node_count": 0, "edge_count": 0, "status": "extraction_empty"}
 
-    # 4. 合并去重
     merged_nodes, merged_edges = _merge_extractions(all_nodes, all_edges)
-
-    # 4.5 章节交叉验证（S4）：以 MinerU 章节树为准修正 LLM 标注
     chapter_order_map = _validate_and_merge_chapters(db, merged_nodes, kb.id)
+    try:
+        inferred_edges = asyncio.run(
+            _infer_missing_prerequisites(merged_nodes, merged_edges, chapter_order_map)
+        )
+        merged_edges = _merge_inferred_prerequisite_edges(
+            merged_nodes,
+            merged_edges,
+            inferred_edges,
+        )
+    except Exception as exc:
+        logger.warning("Prerequisite inference failed; using extracted edges only: %s", exc)
 
-    # 5. 写入 Neo4j（先清后写），节点带章节信息
+    merged_edges, cycle_warnings = _detect_and_break_cycles(merged_nodes, merged_edges)
+    for warning in cycle_warnings:
+        logger.warning(warning)
+
     with get_graph_session() as session:
         delete_course_graph(session, course_id)
-
-        node_data: list[KnowledgeNodeData] = [
+        create_nodes(session, [
             {
-                "node_id": n["node_id"],
-                "name": n["name"],
-                "category": n.get("category", "concept"),
-                "description": n.get("description", ""),
+                "node_id": node["node_id"],
+                "name": node["name"],
+                "category": node.get("category", "concept"),
+                "description": node.get("description", ""),
                 "course_id": course_id,
                 "knowledge_base_id": kb.id,
-                "chapter_name": n.get("chapter_name") or "",
-                "chapter_order": chapter_order_map.get(n.get("chapter_name") or "", 999),
+                "chapter_name": node.get("chapter_name") or "",
+                "chapter_order": chapter_order_map.get(node.get("chapter_name") or "", 999),
             }
-            for n in merged_nodes
-        ]
-        create_nodes(session, node_data)
-
+            for node in merged_nodes
+        ])
         edge_data: list[KnowledgeEdgeData] = [
             {
-                "source_id": e["source"],
-                "target_id": e["target"],
-                "relation": e.get("relation", "related_to"),
-                "description": e.get("description", ""),
+                "source_id": edge["source"],
+                "target_id": edge["target"],
+                "relation": edge.get("relation", "related_to"),
+                "description": edge.get("description", ""),
+                "weight": float(edge.get("weight", 1.0) or 1.0),
             }
-            for e in merged_edges
+            for edge in merged_edges
         ]
         create_edges(session, edge_data)
 
-    # 6. MySQL CourseKnowledgePoint 联动（S6）：回写 neo4j_node_id
     _link_knowledge_points_to_graph(db, merged_nodes, course_id)
 
     return {
         "node_count": len(merged_nodes),
         "edge_count": len(merged_edges),
+        "prerequisite_edge_count": sum(1 for e in merged_edges if e.get("relation") == "prerequisite_of"),
         "status": "completed",
     }
 
 
-def get_graph_data(course_id: int) -> dict:
-    """查询课程完整图谱"""
+def get_graph_data(
+    course_id: int,
+    db: Session | None = None,
+    user_id: int | None = None,
+    with_mastery: bool = False,
+) -> dict:
     try:
         with get_graph_session() as session:
-            return query_full_graph(session, course_id)
-    except Exception:
+            data = query_graph_with_direction(session, course_id)
+    except Exception as exc:
+        logger.warning("Query graph failed: %s", exc)
         return {"nodes": [], "edges": []}
+    if with_mastery:
+        _merge_mastery_into_graph(data, db, user_id, course_id)
+    return data
+
+
+def _merge_mastery_into_graph(data: dict, db: Session | None, user_id: int | None, course_id: int):
+    mastery = {}
+    if db is not None and user_id is not None:
+        try:
+            from app.services.mastery import get_course_mastery
+
+            mastery = get_course_mastery(db, user_id, course_id)
+        except Exception as exc:
+            logger.warning("Query mastery failed; using defaults: %s", exc)
+    for node in data.get("nodes", []):
+        item = mastery.get(node.get("id", ""))
+        node["mastery_score"] = float(item.get("mastery_score", 0.0)) if item else 0.0
+        node["mastery_status"] = item.get("mastery_status", "not_started") if item else "not_started"
 
 
 def get_node_detail(node_id: str) -> dict | None:
-    """查询单个节点详情"""
     try:
         with get_graph_session() as session:
             return query_node_detail(session, node_id)
-    except Exception:
+    except Exception as exc:
+        logger.warning("Query node detail failed: %s", exc)
         return None
 
 
 def delete_graph(course_id: int):
-    """清除课程图谱"""
     with get_graph_session() as session:
         delete_course_graph(session, course_id)
 
 
 def check_prerequisites(db: Session, course_id: int) -> tuple[bool, str]:
-    """检查构建图谱的前置条件：Neo4j 连接 + 已完成材料。"""
-    # 检查 Neo4j
     try:
         from app.core.graph import get_driver
-        get_driver()
-    except Exception as e:
-        return False, f"Neo4j 数据库未启动或无法连接，请先启动 Neo4j。错误: {e}"
 
-    # 检查是否有已完成解析的材料
+        get_driver()
+    except Exception as exc:
+        return False, f"Neo4j is unavailable: {exc}"
+
     kb = db.execute(
         select(CourseKnowledgeBase).where(CourseKnowledgeBase.course_id == course_id)
     ).scalar_one_or_none()
     if not kb:
-        return False, "该课程尚未创建知识库，请先在课程知识库页面上传教材"
+        return False, "No knowledge base found for this course."
 
     materials = db.execute(
         select(CourseMaterial).where(
@@ -186,7 +204,6 @@ def check_prerequisites(db: Session, course_id: int) -> tuple[bool, str]:
         )
     ).scalars().all()
     if not materials:
-        # 检查是否有正在处理中的
         pending = db.execute(
             select(CourseMaterial).where(
                 CourseMaterial.knowledge_base_id == kb.id,
@@ -194,215 +211,295 @@ def check_prerequisites(db: Session, course_id: int) -> tuple[bool, str]:
             )
         ).scalars().all()
         if pending:
-            return False, f"有 {len(pending)} 个教材正在解析中，请等待解析完成后再构建图谱"
-        return False, "没有已完成解析的教材，请先在课程知识库页面上传并解析教材"
+            return False, f"{len(pending)} materials are still parsing."
+        return False, "No completed course materials found."
 
     return True, "ok"
 
 
-# ---- 内部函数 ----
-
-
-def _batch_chunks_with_meta(
-    chunks: list, max_chars: int
-) -> list[tuple[str, str]]:
-    """将 chunks 按最大字符数分批，同时跟踪每批涉及的章节。
-
-    返回 [(batch_text, chapter_hint), ...]
-    """
+def _batch_chunks_with_meta(chunks: list, max_chars: int) -> list[tuple[str, str]]:
     batches: list[tuple[str, str]] = []
     current_text = ""
     current_chapters: set[str] = set()
     for chunk in chunks:
         content = chunk.content if hasattr(chunk, "content") else str(chunk)
-        ch_name = getattr(chunk, "chapter_name", None) or ""
+        chapter_name = getattr(chunk, "chapter_name", None) or ""
         if len(current_text) + len(content) > max_chars and current_text:
-            hint = ", ".join(sorted(c for c in current_chapters if c))
-            batches.append((current_text, hint))
+            batches.append((current_text, ", ".join(sorted(current_chapters))))
             current_text = content
-            current_chapters = {ch_name} if ch_name else set()
+            current_chapters = {chapter_name} if chapter_name else set()
         else:
             current_text = (current_text + "\n\n" + content).strip()
-            if ch_name:
-                current_chapters.add(ch_name)
+            if chapter_name:
+                current_chapters.add(chapter_name)
     if current_text:
-        hint = ", ".join(sorted(c for c in current_chapters if c))
-        batches.append((current_text, hint))
+        batches.append((current_text, ", ".join(sorted(current_chapters))))
     return batches
 
 
 async def _extract_batch(batch_text: str, chapter_hint: str = "") -> dict | None:
-    """调用 DeepSeek 抽取一批文本的知识点。"""
-    import json
-    import re
-
     from app.services.llm import chat
 
     prompt = KNOWLEDGE_EXTRACTION_USER_PROMPT.format(context=batch_text)
     if chapter_hint:
-        prompt += f"\n\n提示：以下文本主要来自以下章节，请优先将知识点归入这些章节：\n{chapter_hint}"
-    messages = [
-        {"role": "system", "content": KNOWLEDGE_EXTRACTION_SYSTEM_PROMPT},
-        {"role": "user", "content": prompt},
-    ]
-    text = await chat(messages, temperature=0.1, max_tokens=4096)
-    json_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
-    if json_match:
-        text = json_match.group(1)
+        prompt += f"\n\nChapter hints: {chapter_hint}"
+    text = await chat(
+        [
+            {"role": "system", "content": KNOWLEDGE_EXTRACTION_SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        temperature=0.1,
+        max_tokens=4096,
+    )
+    match = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
+    if match:
+        text = match.group(1)
     return json.loads(text)
 
 
+async def _infer_missing_prerequisites(
+    merged_nodes: list[dict],
+    merged_edges: list[dict],
+    chapter_order_map: dict[str, int],
+) -> list[dict]:
+    if len(merged_nodes) < 2:
+        return []
+
+    from app.services.llm import chat
+
+    nodes_payload = [
+        {
+            "node_id": node.get("node_id"),
+            "name": node.get("name"),
+            "category": node.get("category", "concept"),
+            "description": node.get("description", ""),
+            "chapter_name": node.get("chapter_name", ""),
+            "chapter_order": chapter_order_map.get(node.get("chapter_name") or "", 999),
+        }
+        for node in merged_nodes
+        if node.get("node_id")
+    ]
+    nodes_payload.sort(key=lambda item: (item["chapter_order"], item.get("chapter_name") or "", item.get("name") or ""))
+    existing_payload = [
+        {
+            "source": edge.get("source"),
+            "target": edge.get("target"),
+            "description": edge.get("description", ""),
+        }
+        for edge in merged_edges
+        if edge.get("relation") == "prerequisite_of"
+    ]
+
+    prompt = PREREQUISITE_INFERENCE_USER_PROMPT.format(
+        nodes=json.dumps(nodes_payload, ensure_ascii=False, indent=2),
+        existing_prerequisites=json.dumps(existing_payload, ensure_ascii=False, indent=2),
+    )
+    text = await chat(
+        [
+            {"role": "system", "content": PREREQUISITE_INFERENCE_SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        temperature=0.1,
+        max_tokens=4096,
+    )
+    match = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
+    if match:
+        text = match.group(1)
+    result = json.loads(text)
+    return result.get("edges", [])
+
+
 def _merge_extractions(all_nodes: list[dict], all_edges: list[dict]) -> tuple[list[dict], list[dict]]:
-    """跨批次合并去重节点和边。"""
-    # 节点去重
     seen: dict[str, dict] = {}
+    alias: dict[str, str] = {}
     for node in all_nodes:
         node_id = node.get("node_id", "")
         if not node_id:
             continue
         if node_id in seen:
-            existing = seen[node_id]
-            if len(node.get("description", "")) > len(existing.get("description", "")):
-                existing["description"] = node["description"]
-            # 保留有章节信息的那个
-            if not existing.get("chapter_name") and node.get("chapter_name"):
-                existing["chapter_name"] = node["chapter_name"]
+            _merge_node_data(seen[node_id], node)
+            alias[node_id] = node_id
+            continue
+        matched_id = None
+        for existing_id, existing_node in seen.items():
+            score = SequenceMatcher(None, node.get("name", ""), existing_node.get("name", "")).ratio()
+            if score >= MERGE_SIMILARITY_THRESHOLD:
+                matched_id = existing_id
+                break
+        if matched_id:
+            _merge_node_data(seen[matched_id], node)
+            alias[node_id] = matched_id
         else:
-            merged = False
-            for existing_id, existing_node in seen.items():
-                name_sim = SequenceMatcher(None, node.get("name", ""), existing_node.get("name", "")).ratio()
-                if name_sim >= MERGE_SIMILARITY_THRESHOLD:
-                    if len(node.get("description", "")) > len(existing_node.get("description", "")):
-                        existing_node["description"] = node["description"]
-                    if not existing_node.get("chapter_name") and node.get("chapter_name"):
-                        existing_node["chapter_name"] = node["chapter_name"]
-                    merged = True
-                    break
-            if not merged:
-                seen[node_id] = dict(node)
+            seen[node_id] = dict(node)
+            alias[node_id] = node_id
 
-    valid_node_ids = set(seen.keys())
-
-    # 边去重
-    edge_seen: set[tuple] = set()
+    edge_seen: set[tuple[str, str, str]] = set()
     merged_edges: list[dict] = []
     for edge in all_edges:
-        source = edge.get("source", "")
-        target = edge.get("target", "")
-        if not source or not target:
+        source = alias.get(edge.get("source", ""), edge.get("source", ""))
+        target = alias.get(edge.get("target", ""), edge.get("target", ""))
+        relation = edge.get("relation", "related_to")
+        if not source or not target or source not in seen or target not in seen:
             continue
-        if source not in valid_node_ids or target not in valid_node_ids:
+        key = (source, target, relation)
+        if key in edge_seen:
             continue
-        key = (source, target, edge.get("relation", ""))
-        if key not in edge_seen:
-            edge_seen.add(key)
-            merged_edges.append(edge)
+        edge_seen.add(key)
+        merged_edges.append({
+            "source": source,
+            "target": target,
+            "relation": relation,
+            "description": edge.get("description", ""),
+            "weight": float(edge.get("weight", 1.0) or 1.0),
+        })
 
     return list(seen.values()), merged_edges
 
 
-# ---- 章节交叉验证 (S4) ----
+def _merge_inferred_prerequisite_edges(
+    nodes: list[dict],
+    existing_edges: list[dict],
+    inferred_edges: list[dict],
+) -> list[dict]:
+    node_ids = {node.get("node_id") for node in nodes if node.get("node_id")}
+    merged = [dict(edge) for edge in existing_edges]
+    seen = {
+        (edge.get("source"), edge.get("target"), edge.get("relation", "related_to"))
+        for edge in merged
+    }
+
+    for edge in inferred_edges:
+        source = edge.get("source")
+        target = edge.get("target")
+        if not source or not target or source == target:
+            continue
+        if source not in node_ids or target not in node_ids:
+            continue
+        key = (source, target, "prerequisite_of")
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append({
+            "source": source,
+            "target": target,
+            "relation": "prerequisite_of",
+            "description": edge.get("description", ""),
+            "weight": float(edge.get("weight", 0.7) or 0.7),
+        })
+
+    return merged
 
 
-def _validate_and_merge_chapters(
-    db: Session,
-    merged_nodes: list[dict],
-    knowledge_base_id: int,
-) -> dict[str, int]:
-    """以 MinerU 解析的章节树为准，交叉验证 LLM 标注的章节名。
+def _merge_node_data(existing: dict, incoming: dict):
+    if len(incoming.get("description", "")) > len(existing.get("description", "")):
+        existing["description"] = incoming.get("description", "")
+    if not existing.get("chapter_name") and incoming.get("chapter_name"):
+        existing["chapter_name"] = incoming["chapter_name"]
 
-    优先级：MinerU 章节树 > LLM 标注 > "未分类"
 
-    返回 {chapter_name: chapter_order} 映射表。
-    """
-    import json as _json
-    from difflib import SequenceMatcher as Sm
+def _detect_and_break_cycles(nodes: list[dict], edges: list[dict]) -> tuple[list[dict], list[str]]:
+    node_ids = {node.get("node_id") for node in nodes if node.get("node_id")}
+    kept = [dict(edge) for edge in edges]
+    warnings: list[str] = []
 
-    # 读取 MinerU 章节树
+    def find_cycle() -> list[dict] | None:
+        outgoing: dict[str, list[dict]] = {node_id: [] for node_id in node_ids}
+        for edge in kept:
+            if (
+                edge.get("relation") == "prerequisite_of"
+                and edge.get("source") in node_ids
+                and edge.get("target") in node_ids
+            ):
+                outgoing.setdefault(edge["source"], []).append(edge)
+
+        visited: set[str] = set()
+        visiting: list[str] = []
+        visiting_edges: list[dict] = []
+
+        def dfs(node_id: str) -> list[dict] | None:
+            visited.add(node_id)
+            visiting.append(node_id)
+            for edge in outgoing.get(node_id, []):
+                target = edge["target"]
+                if target not in visited:
+                    visiting_edges.append(edge)
+                    found = dfs(target)
+                    if found:
+                        return found
+                    visiting_edges.pop()
+                elif target in visiting:
+                    start = visiting.index(target)
+                    return visiting_edges[start:] + [edge]
+            visiting.pop()
+            return None
+
+        for node_id in sorted(node_ids):
+            if node_id not in visited:
+                found = dfs(node_id)
+                if found:
+                    return found
+        return None
+
+    while True:
+        cycle = find_cycle()
+        if not cycle:
+            break
+        weakest = min(cycle, key=lambda edge: float(edge.get("weight", 1.0) or 1.0))
+        kept.remove(weakest)
+        warnings.append(f"Removed prerequisite cycle edge {weakest.get('source')} -> {weakest.get('target')}")
+
+    return kept, warnings
+
+
+def _validate_and_merge_chapters(db: Session, merged_nodes: list[dict], knowledge_base_id: int) -> dict[str, int]:
     kb = db.get(CourseKnowledgeBase, knowledge_base_id)
-    chapter_tree: list[dict] = []
     chapter_order_map: dict[str, int] = {}
     if kb and kb.chapter_tree_json:
         try:
-            chapter_tree = _json.loads(kb.chapter_tree_json)
-            for item in chapter_tree:
-                if item["level"] == 1:
+            for item in json.loads(kb.chapter_tree_json):
+                if item.get("level") == 1:
                     chapter_order_map[item["title"]] = item.get("order", 0)
-        except (_json.JSONDecodeError, KeyError):
+        except (json.JSONDecodeError, KeyError, TypeError):
             pass
 
     h1_titles = list(chapter_order_map.keys())
-
     for node in merged_nodes:
-        llm_chapter = node.get("chapter_name", "")
-        if not llm_chapter:
-            # LLM 未标注 → 标记为"未分类"
-            node["chapter_name"] = "未分类"
+        chapter = node.get("chapter_name", "")
+        if not chapter:
+            node["chapter_name"] = "Uncategorized"
             continue
-
-        # 精确匹配 MinerU 章节标题
-        if llm_chapter in h1_titles:
+        if chapter in h1_titles:
             continue
-
-        # 模糊匹配
         best_match = None
         best_score = 0.0
         for title in h1_titles:
-            score = Sm(None, llm_chapter, title).ratio()
+            score = SequenceMatcher(None, chapter, title).ratio()
             if score > best_score:
                 best_score = score
                 best_match = title
-
         if best_match and best_score >= 0.60:
             node["chapter_name"] = best_match
-        elif h1_titles:
-            # 匹配不上 → 保留 LLM 标注但 warn
-            logger.debug(
-                f"Chapter '{llm_chapter}' not found in MinerU tree, "
-                f"keeping as-is (closest: {best_match}, score: {best_score:.2f})"
-            )
-
     return chapter_order_map
 
 
-# ---- MySQL 联动 (S6) ----
-
-
-def _link_knowledge_points_to_graph(
-    db: Session,
-    merged_nodes: list[dict],
-    course_id: int,
-):
-    """将 Neo4j 节点 ID 回写到 MySQL CourseKnowledgePoint 表。
-
-    通过名称精确匹配或模糊匹配关联。
-    """
-    from difflib import SequenceMatcher as Sm
+def _link_knowledge_points_to_graph(db: Session, merged_nodes: list[dict], course_id: int):
     from app.models.knowledge_point import CourseKnowledgePoint
 
-    # 查询该课程所有未关联的知识点
     kps = db.execute(
         select(CourseKnowledgePoint).where(
             CourseKnowledgePoint.course_id == course_id,
             CourseKnowledgePoint.neo4j_node_id.is_(None),
         )
     ).scalars().all()
-
-    if not kps:
-        return
-
     for kp in kps:
         best_node = None
         best_score = 0.0
         for node in merged_nodes:
-            score = Sm(None, kp.name, node.get("name", "")).ratio()
+            score = SequenceMatcher(None, kp.name, node.get("name", "")).ratio()
             if score > best_score:
                 best_score = score
                 best_node = node
-
         if best_node and best_score >= 0.80:
             kp.neo4j_node_id = best_node["node_id"]
             kp.status = "linked"
-            logger.info(f"Linked KP '{kp.name}' → Neo4j '{best_node['node_id']}' (score={best_score:.2f})")
-
     db.commit()

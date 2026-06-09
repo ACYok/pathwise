@@ -59,6 +59,7 @@ from app.models.assessment import (  # noqa: F401
 from app.models.conversation import ChatConversation, ChatMessage  # noqa: F401
 from app.models.knowledge_point import CourseKnowledgePoint  # noqa: F401
 from app.models.study_session import StudySession  # noqa: F401
+from app.models.mastery import StudentKnowledgeMastery  # noqa: F401
 
 
 @asynccontextmanager

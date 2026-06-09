@@ -1,8 +1,7 @@
-"""Neo4j 图数据库连接管理，复用 chroma.py 的单例模式。"""
 from contextlib import contextmanager
 from typing import TypedDict
 
-from neo4j import GraphDatabase, Driver, Session
+from neo4j import Driver, GraphDatabase, Session
 
 from app.core.config import settings
 
@@ -22,15 +21,18 @@ def get_driver() -> Driver:
 
 
 def _ensure_constraints():
-    with get_driver().session() as session:
+    driver = _driver
+    if driver is None:
+        return
+    with driver.session() as session:
         session.run("CREATE CONSTRAINT IF NOT EXISTS FOR (n:KnowledgeNode) REQUIRE n.node_id IS UNIQUE")
         session.run("CREATE INDEX IF NOT EXISTS FOR (n:KnowledgeNode) ON (n.course_id)")
+        session.run("CREATE INDEX IF NOT EXISTS FOR ()-[r:RELATION]-() ON (r.relation)")
 
 
 @contextmanager
 def get_session():
-    driver = get_driver()
-    session = driver.session()
+    session = get_driver().session()
     try:
         yield session
     finally:
@@ -44,8 +46,8 @@ class KnowledgeNodeData(TypedDict):
     description: str
     course_id: int
     knowledge_base_id: int
-    chapter_name: str       # 所属章节标题
-    chapter_order: int      # 章节序号
+    chapter_name: str
+    chapter_order: int
 
 
 class KnowledgeEdgeData(TypedDict):
@@ -53,6 +55,7 @@ class KnowledgeEdgeData(TypedDict):
     target_id: str
     relation: str
     description: str
+    weight: float
 
 
 def create_nodes(session: Session, nodes: list[KnowledgeNodeData]):
@@ -84,65 +87,141 @@ def create_edges(session: Session, edges: list[KnowledgeEdgeData]):
         MATCH (b:KnowledgeNode {node_id: edge.target_id})
         CREATE (a)-[r:RELATION]->(b)
         SET r.relation = edge.relation,
-            r.description = edge.description
+            r.description = edge.description,
+            r.weight = edge.weight
         """,
         edges=[
-            {"source_id": e["source_id"], "target_id": e["target_id"],
-             "relation": e["relation"], "description": e["description"]}
+            {
+                "source_id": e["source_id"],
+                "target_id": e["target_id"],
+                "relation": e["relation"],
+                "description": e.get("description", ""),
+                "weight": float(e.get("weight", 1.0)),
+            }
             for e in edges
         ],
     )
 
 
+def _node_to_dict(node) -> dict:
+    return {
+        "id": node["node_id"],
+        "name": node["name"],
+        "category": node["category"],
+        "description": node.get("description"),
+        "course_id": node.get("course_id"),
+        "chapter_name": node.get("chapter_name"),
+    }
+
+
+def _edge_to_dict(source, rel, target) -> dict:
+    return {
+        "source": source["node_id"],
+        "target": target["node_id"],
+        "relation": rel.get("relation", ""),
+        "description": rel.get("description"),
+        "weight": float(rel.get("weight", 1.0)),
+    }
+
+
 def query_full_graph(session: Session, course_id: int) -> dict:
-    result = session.run(
+    return query_graph_with_direction(session, course_id)
+
+
+def query_graph_with_direction(session: Session, course_id: int) -> dict:
+    node_result = session.run(
         """
         MATCH (n:KnowledgeNode {course_id: $course_id})
-        OPTIONAL MATCH (n)-[r:RELATION]-(m:KnowledgeNode)
-        WHERE m.course_id = $course_id
-        RETURN n, r, m
+        RETURN n
         """,
         course_id=course_id,
     )
     nodes_map: dict[str, dict] = {}
-    edges_list: list[dict] = []
-    seen_edges: set[tuple] = set()
+    for record in node_result:
+        node = record["n"]
+        nodes_map[node["node_id"]] = _node_to_dict(node)
 
+    edge_result = session.run(
+        """
+        MATCH (source:KnowledgeNode {course_id: $course_id})-[r:RELATION]->(target:KnowledgeNode {course_id: $course_id})
+        RETURN source, r, target
+        """,
+        course_id=course_id,
+    )
+    edges = []
+    for record in edge_result:
+        source = record["source"]
+        target = record["target"]
+        nodes_map.setdefault(source["node_id"], _node_to_dict(source))
+        nodes_map.setdefault(target["node_id"], _node_to_dict(target))
+        edges.append(_edge_to_dict(source, record["r"], target))
+
+    return {"nodes": list(nodes_map.values()), "edges": edges}
+
+
+def _relation_to_dict(node, rel, direction: str) -> dict:
+    return {
+        "id": node["node_id"],
+        "name": node["name"],
+        "category": node["category"],
+        "relation": rel.get("relation", ""),
+        "relation_description": rel.get("description"),
+        "weight": float(rel.get("weight", 1.0)),
+        "direction": direction,
+    }
+
+
+def query_node_relations(session: Session, node_id: str) -> dict:
+    prerequisites: list[dict] = []
+    successors: list[dict] = []
+    related: list[dict] = []
+
+    result = session.run(
+        """
+        MATCH (pre:KnowledgeNode)-[r:RELATION]->(:KnowledgeNode {node_id: $node_id})
+        WHERE r.relation = 'prerequisite_of'
+        RETURN pre, r
+        """,
+        node_id=node_id,
+    )
     for record in result:
-        n = record["n"]
-        if n["node_id"] not in nodes_map:
-            nodes_map[n["node_id"]] = {
-                "id": n["node_id"],
-                "name": n["name"],
-                "category": n["category"],
-                "description": n.get("description"),
-                "course_id": n.get("course_id"),
-                "chapter_name": n.get("chapter_name"),
-            }
-        r = record.get("r")
-        m = record.get("m")
-        if r and m:
-            m_id = m["node_id"]
-            if m_id not in nodes_map:
-                nodes_map[m_id] = {
-                    "id": m_id,
-                    "name": m["name"],
-                    "category": m["category"],
-                    "description": m.get("description"),
-                    "course_id": m.get("course_id"),
-                    "chapter_name": m.get("chapter_name"),
-                }
-            edge_key = tuple(sorted([n["node_id"], m_id]) + [r.get("relation", "")])
-            if edge_key not in seen_edges:
-                seen_edges.add(edge_key)
-                edges_list.append({
-                    "source": n["node_id"],
-                    "target": m_id,
-                    "relation": r.get("relation", ""),
-                    "description": r.get("description"),
-                })
+        prerequisites.append(_relation_to_dict(record["pre"], record["r"], "in"))
 
-    return {"nodes": list(nodes_map.values()), "edges": edges_list}
+    result = session.run(
+        """
+        MATCH (:KnowledgeNode {node_id: $node_id})-[r:RELATION]->(succ:KnowledgeNode)
+        WHERE r.relation = 'prerequisite_of'
+        RETURN succ, r
+        """,
+        node_id=node_id,
+    )
+    for record in result:
+        successors.append(_relation_to_dict(record["succ"], record["r"], "out"))
+
+    result = session.run(
+        """
+        MATCH (n:KnowledgeNode {node_id: $node_id})-[r:RELATION]-(other:KnowledgeNode)
+        WHERE r.relation <> 'prerequisite_of'
+        RETURN other, r, startNode(r).node_id = $node_id AS outgoing
+        """,
+        node_id=node_id,
+    )
+    seen: set[tuple[str, str, str]] = set()
+    for record in result:
+        direction = "out" if record["outgoing"] else "in"
+        other = record["other"]
+        rel = record["r"]
+        key = (other["node_id"], rel.get("relation", ""), direction)
+        if key in seen:
+            continue
+        seen.add(key)
+        related.append(_relation_to_dict(other, rel, direction))
+
+    return {
+        "prerequisites": prerequisites,
+        "successors": successors,
+        "related": related,
+    }
 
 
 def query_node_detail(session: Session, node_id: str) -> dict | None:
@@ -157,16 +236,9 @@ def query_node_detail(session: Session, node_id: str) -> dict | None:
     node_data = None
     neighbors: list[dict] = []
     for record in result:
-        n = record["n"]
+        node = record["n"]
         if node_data is None:
-            node_data = {
-                "id": n["node_id"],
-                "name": n["name"],
-                "category": n["category"],
-                "description": n.get("description"),
-                "course_id": n.get("course_id"),
-                "chapter_name": n.get("chapter_name"),
-            }
+            node_data = _node_to_dict(node)
         neighbor = record.get("neighbor")
         rel = record.get("r")
         if neighbor and rel:
@@ -176,9 +248,11 @@ def query_node_detail(session: Session, node_id: str) -> dict | None:
                 "category": neighbor["category"],
                 "relation": rel.get("relation", ""),
                 "relation_description": rel.get("description"),
+                "weight": float(rel.get("weight", 1.0)),
             })
     if node_data:
         node_data["neighbors"] = neighbors
+        node_data.update(query_node_relations(session, node_id))
     return node_data
 
 
@@ -193,7 +267,6 @@ def delete_course_graph(session: Session, course_id: int):
 
 
 def query_nodes_by_chapter(session: Session, course_id: int) -> list[dict]:
-    """按章节目录返回知识点节点分组。"""
     result = session.run(
         """
         MATCH (n:KnowledgeNode {course_id: $course_id})
@@ -212,7 +285,7 @@ def query_nodes_by_chapter(session: Session, course_id: int) -> list[dict]:
     chapters = []
     for record in result:
         chapters.append({
-            "chapter_name": record.get("chapter") or "未分类",
+            "chapter_name": record.get("chapter") or "Uncategorized",
             "chapter_order": record.get("ch_order"),
             "nodes": record.get("nodes", []),
         })

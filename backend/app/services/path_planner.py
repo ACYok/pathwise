@@ -68,6 +68,9 @@ def plan_path(db: Session, user_id: int, course_id: int) -> dict:
         "weak_points": profile.weak_points,
         "resource_preference": profile.resource_preference,
     }
+    from app.services.mastery import get_course_mastery
+
+    mastery_data = get_course_mastery(db, user_id, course_id)
 
     # 5. 调用 Agent
     agent = PathPlannerAgent()
@@ -76,6 +79,8 @@ def plan_path(db: Session, user_id: int, course_id: int) -> dict:
             "profile": profile_data,
             "graph_data": graph_data,
             "course_name": course_name,
+            "course_id": course_id,
+            "mastery": mastery_data,
         },
         context={"user_id": user_id, "course_id": course_id},
     )
@@ -128,7 +133,7 @@ def plan_path(db: Session, user_id: int, course_id: int) -> dict:
             path_id=path.id,
             knowledge_node_id=nd.get("knowledge_node_id", ""),
             order_index=order_idx,
-            status="active" if order_idx == 0 else "locked",
+            status="active" if i == 0 else "locked",
             suggested_duration_minutes=nd.get("suggested_duration_minutes", 30),
             node_source="initial",
             depth="standard",
@@ -208,6 +213,38 @@ def adjust_path_after_evaluation(
         }
 
     # 8. 调用 PathAdjusterAgent
+    rl_adjustment = _try_rl_adjustment(
+        db=db,
+        user_id=user_id,
+        course_id=course_id,
+        graph_data=graph_data,
+        graph_node_map=graph_node_map,
+        completed_nodes=completed_nodes,
+        planned_nodes=planned_nodes,
+        candidate_nodes=candidate_nodes,
+        profile_data=profile_data,
+    )
+    if rl_adjustment:
+        new_version = path.path_version + 1
+        apply_path_adjustments(db, path, rl_adjustment["adjustments"], rl_adjustment["remaining_nodes"], new_version)
+        log_entry = PathAdjustmentLog(
+            path_id=path_id,
+            trigger_node_id=node_id,
+            trigger_event="rl_node_passed",
+            adjustments_json=json.dumps(rl_adjustment["adjustments"], ensure_ascii=False),
+            summary=rl_adjustment["summary"],
+            path_version=new_version,
+        )
+        db.add(log_entry)
+        db.commit()
+        return {
+            "adjusted": True,
+            "path_version": new_version,
+            "adjustments": rl_adjustment["adjustments"],
+            "summary": rl_adjustment["summary"],
+            "next_node_suggestion": rl_adjustment["next_node_suggestion"],
+        }
+
     agent = PathAdjusterAgent()
     node_name = eval_result.get("node_name", "")
     agent_input = AgentInput(
@@ -264,6 +301,69 @@ def adjust_path_after_evaluation(
         "adjustments": adjustments,
         "summary": summary,
         "next_node_suggestion": next_suggestion,
+    }
+
+
+def _try_rl_adjustment(
+    db: Session,
+    user_id: int,
+    course_id: int,
+    graph_data: dict,
+    graph_node_map: dict,
+    completed_nodes: list[dict],
+    planned_nodes: list[dict],
+    candidate_nodes: list[dict],
+    profile_data: dict,
+) -> dict | None:
+    try:
+        from app.services.mastery import get_course_mastery
+        from app.services.rl.policy import RLPlanner
+
+        planner = RLPlanner(course_id)
+        if not planner.available:
+            return None
+        mastery = get_course_mastery(db, user_id, course_id)
+        sequence = planner.recommend_sequence(
+            graph_data,
+            mastery=mastery,
+            profile=profile_data,
+            top_k=len(graph_data.get("nodes", [])),
+        )
+    except Exception as exc:
+        logger.warning("RL adjustment failed, falling back to LLM: %s", exc)
+        return None
+
+    excluded = {
+        item.get("knowledge_node_id")
+        for item in completed_nodes + planned_nodes
+        if item.get("status") in ("passed", "completed", "branch_passed", "active", "branching")
+    }
+    remaining_ids = [node_id for node_id in sequence if node_id not in excluded]
+    if not remaining_ids:
+        return None
+
+    remaining_nodes = []
+    for index, node_id in enumerate(remaining_ids):
+        graph_node = graph_node_map.get(node_id, {})
+        remaining_nodes.append({
+            "knowledge_node_id": node_id,
+            "name": graph_node.get("name", node_id),
+            "category": graph_node.get("category", ""),
+            "order_index": index,
+            "depth": "standard",
+            "suggested_duration_minutes": 45 if graph_node.get("category") in {"algorithm", "theory"} else 30,
+            "reason": "RL policy recalculated this node from mastery and prerequisite state.",
+        })
+
+    return {
+        "adjustments": [{
+            "action": "reorder",
+            "target_node_id": remaining_ids[0],
+            "reason": "RL policy recalculated the remaining path.",
+        }],
+        "remaining_nodes": remaining_nodes,
+        "summary": "RL policy recalculated the remaining learning sequence.",
+        "next_node_suggestion": remaining_nodes[0]["name"],
     }
 
 

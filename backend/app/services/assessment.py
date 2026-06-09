@@ -86,6 +86,7 @@ def evaluate_node_with_llm(
         return {"error": result.error or "评估失败", "status": "agent_error"}
 
     eval_data = result.data if result.data else {}
+    _record_mastery_after_eval(db, user_id, path.course_id, node.knowledge_node_id, eval_data)
 
     if eval_data.get("passed"):
         # 通过 → 标记节点 + 增量更新画像 + 动态调整路径
@@ -235,6 +236,7 @@ def evaluate_branch_with_llm(
         return {"error": result.error or "评估失败", "status": "agent_error"}
 
     eval_data = result.data if result.data else {}
+    _record_mastery_after_eval(db, user_id, path.course_id, node.knowledge_node_id, eval_data)
 
     if eval_data.get("passed"):
         # 通过 → 标记分支完成，原始节点 passed，解锁下一个 + 动态调整路径
@@ -625,6 +627,22 @@ def _save_feedback(
     )
     db.add(event)
     db.commit()
+
+
+def _record_mastery_after_eval(
+    db: Session,
+    user_id: int,
+    course_id: int,
+    knowledge_node_id: str,
+    eval_data: dict,
+):
+    try:
+        from app.services.mastery import update_mastery_from_eval
+
+        update_mastery_from_eval(db, user_id, course_id, knowledge_node_id, eval_data)
+        db.flush()
+    except Exception as exc:
+        logger.warning("Mastery update failed (non-critical): %s", exc)
 
 
 def _incremental_update_profile(
