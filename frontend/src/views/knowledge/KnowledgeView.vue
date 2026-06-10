@@ -2,6 +2,7 @@
 import { ref, onMounted, watch } from "vue";
 import { useRouter } from "vue-router";
 import { message, Modal } from "ant-design-vue";
+import { notifyError } from "@/utils/notify";
 import {
   BookOutlined,
   FileTextOutlined,
@@ -36,6 +37,12 @@ const courses = ref<CourseItem[]>([]);
 const selectedCourseId = ref<number | null>(null);
 const coursesLoading = ref(false);
 
+// 课程创建 Modal
+const createCourseOpen = ref(false);
+const createCourseName = ref("");
+const createCourseDesc = ref("");
+const createCourseLoading = ref(false);
+
 watch(selectedCourseId, (id) => {
   if (id) fetchMaterials();
 });
@@ -55,21 +62,27 @@ async function fetchCourses() {
         selectedCourseId.value = courses.value[0].id;
       }
     }
-  } catch { /* ignore */ } finally { coursesLoading.value = false; }
+  } catch (e) { console.warn("[KnowledgeView] fetchCourses error", e); } finally { coursesLoading.value = false; }
 }
 
-async function handleCreateCourse() {
-  const name = window.prompt("请输入课程名称：");
-  if (!name?.trim()) return;
-  const desc = window.prompt("请输入课程描述（可选）：") || "";
+function handleCreateCourse() {
+  createCourseName.value = "";
+  createCourseDesc.value = "";
+  createCourseOpen.value = true;
+}
+
+async function confirmCreateCourse() {
+  if (!createCourseName.value.trim()) return;
+  createCourseLoading.value = true;
   try {
-    const { data } = await createCourse(name.trim(), desc);
+    const { data } = await createCourse(createCourseName.value.trim(), createCourseDesc.value);
     if (data.code === 0) {
       message.success("课程创建成功");
+      createCourseOpen.value = false;
       await fetchCourses();
       if (data.data) selectedCourseId.value = data.data.id;
     }
-  } catch { message.error("创建失败"); }
+  } catch (err) { notifyError(err, "课程创建失败"); } finally { createCourseLoading.value = false; }
 }
 
 async function handleDeleteCourse() {
@@ -86,7 +99,7 @@ async function handleDeleteCourse() {
         message.success("已删除");
         selectedCourseId.value = null;
         await fetchCourses();
-      } catch { message.error("删除失败"); }
+      } catch (err) { notifyError(err, "课程删除失败"); }
     },
   });
 }
@@ -144,7 +157,7 @@ async function fetchMaterials() {
     if (data.code === 0 && data.data) {
       materials.value = data.data;
     }
-  } catch { /* ignore */ } finally { materialsLoading.value = false; }
+  } catch (e) { console.warn("[KnowledgeView] fetchMaterials error", e); } finally { materialsLoading.value = false; }
 }
 
 // ── 搜索 ──
@@ -160,7 +173,7 @@ async function handleSearch() {
     if (data.code === 0 && data.data) {
       searchResults.value = data.data;
     }
-  } catch { /* ignore */ } finally { searching.value = false; }
+  } catch (e) { console.warn("[KnowledgeView] search error", e); } finally { searching.value = false; }
 }
 
 // ── 知识点 ──
@@ -181,7 +194,7 @@ async function fetchKnowledgePoints() {
     if (data.code === 0 && data.data) {
       knowledgeChapters.value = data.data;
     }
-  } catch { /* ignore */ } finally { pointsLoading.value = false; }
+  } catch (e) { console.warn("[KnowledgeView] fetchKnowledgePoints error", e); } finally { pointsLoading.value = false; }
 }
 
 async function selectPoint(pointId: number) {
@@ -190,7 +203,7 @@ async function selectPoint(pointId: number) {
     if (data.code === 0 && data.data) {
       selectedPoint.value = data.data;
     }
-  } catch { /* ignore */ }
+  } catch (e) { console.warn("[KnowledgeView] selectPoint error", e); }
 }
 
 async function handleExtractPoints() {
@@ -205,7 +218,7 @@ async function handleExtractPoints() {
       message.success(data.data?.message || "提取完成");
       await fetchKnowledgePoints();
     }
-  } catch { message.error("提取失败"); }
+  } catch (err) { notifyError(err, "知识点提取失败"); }
   finally { pointsLoading.value = false; }
 }
 
@@ -222,7 +235,7 @@ async function handleDeleteMaterial(m: MaterialItem) {
         message.success("已删除");
         await fetchMaterials();
         await fetchKnowledgePoints();
-      } catch { message.error("删除失败"); }
+      } catch (err) { notifyError(err, "教材删除失败"); }
     },
   });
 }
@@ -284,8 +297,8 @@ async function fetchResources() {
       resources.value = data.data.items;
       resourcesTotal.value = data.data.total;
     }
-  } catch {
-    /* ignore */
+  } catch (e) {
+    console.warn("[KnowledgeView] fetchResources error", e);
   } finally {
     resourcesLoading.value = false;
   }
@@ -355,7 +368,7 @@ function handleStartStudy(resource: ResourceItem) {
         @change="handleUploadChange"
         class="upload-dragger"
       >
-        <p class="upload-icon"><InboxOutlined style="font-size: 44px; color: #4f6ef6;" /></p>
+        <p class="upload-icon"><InboxOutlined style="font-size: 44px; color: var(--color-primary-500);" /></p>
         <p class="upload-text">拖拽文件到此处，或 <strong>点击选择</strong></p>
         <p class="upload-hint">支持 PDF、PPT、DOCX 格式</p>
       </a-upload-dragger>
@@ -584,18 +597,44 @@ function handleStartStudy(resource: ResourceItem) {
         </div>
       </div>
     </template>
+
+    <!-- 课程创建 Modal -->
+    <a-modal
+      v-model:open="createCourseOpen"
+      title="创建课程"
+      :confirm-loading="createCourseLoading"
+      @ok="confirmCreateCourse"
+    >
+      <a-form layout="vertical">
+        <a-form-item label="课程名称" required>
+          <a-input
+            v-model:value="createCourseName"
+            placeholder="请输入课程名称"
+            :maxlength="200"
+            @keyup.enter="confirmCreateCourse"
+          />
+        </a-form-item>
+        <a-form-item label="课程描述">
+          <a-textarea
+            v-model:value="createCourseDesc"
+            placeholder="请输入课程描述（可选）"
+            :rows="3"
+          />
+        </a-form-item>
+      </a-form>
+    </a-modal>
   </div>
 </template>
 
 <style scoped>
 /* ═══════════════════════════════════════════
-   KnowledgeView — 学术温润风格
+   KnowledgeView — 统一设计系统
    ═══════════════════════════════════════════ */
 .knowledge-root { margin:0; padding:0 24px 40px; }
 
 /* ── 共享：区块标题 ── */
 .section-title {
-  font-size:15px; font-weight:700; color:#2c2416;
+  font-size: var(--text-md); font-weight:700; color: var(--color-text-primary);
   margin:0 0 14px; display:flex; align-items:center; gap:8px;
 }
 
@@ -603,39 +642,39 @@ function handleStartStudy(resource: ResourceItem) {
 .course-bar {
   display:flex; justify-content:space-between; align-items:center;
   margin-bottom:22px; padding:18px 22px;
-  background:#fffdf9; border:1px solid #e8e0d5; border-radius:14px;
-  box-shadow:0 1px 4px rgba(44,36,22,.03);
+  background: var(--color-bg-card); border:1px solid var(--color-border); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
 }
 .course-left { display:flex; align-items:center; gap:10px; }
-.course-stats { font-size:13px; color:#9b8c78; }
+.course-stats { font-size: var(--text-sm); color: var(--color-text-muted); }
 
 /* ── 课程下拉框 ── */
 .course-bar :deep(.ant-select) { min-width:220px; }
 .course-bar :deep(.ant-select-selector) {
-  background:#fff !important; border-color:#e8e0d5 !important; border-radius:10px !important;
-  color:#2c2416 !important; font-weight:600;
+  background: var(--color-bg-card) !important; border-color: var(--color-border) !important; border-radius: var(--radius-md) !important;
+  color: var(--color-text-primary) !important; font-weight:600;
 }
-.course-bar :deep(.ant-btn) { border-radius:8px; }
+.course-bar :deep(.ant-btn) { border-radius: var(--radius-md); }
 
 /* ═══════ 2. 空状态 ═══════ */
 .empty-state {
-  text-align:center; padding:100px 24px; color:#9b8c78;
+  text-align:center; padding:100px 24px; color: var(--color-text-muted);
 }
-.empty-state h3 { margin:0 0 8px; font-size:18px; color:#6b5e4a; }
-.empty-state p { margin:0 0 20px; font-size:14px; }
+.empty-state h3 { margin:0 0 8px; font-size: var(--text-lg); color: var(--color-text-secondary); }
+.empty-state p { margin:0 0 20px; font-size: var(--text-base); }
 
 /* ═══════ 3. 上传区 ═══════ */
 .upload-dragger {
-  border-radius:14px !important; margin-bottom:22px;
+  border-radius: var(--radius-lg) !important; margin-bottom:22px;
 }
 .upload-dragger :deep(.ant-upload-drag) {
-  background:#fffdf9 !important; border:2px dashed #e8e0d5 !important; border-radius:14px !important;
+  background: var(--color-bg-card) !important; border:2px dashed var(--color-border) !important; border-radius: var(--radius-lg) !important;
 }
-.upload-dragger :deep(.ant-upload-drag:hover) { border-color:#b8a890 !important; }
+.upload-dragger :deep(.ant-upload-drag:hover) { border-color: var(--color-text-muted) !important; }
 .upload-icon { margin-bottom:6px; }
-.upload-text { font-size:15px; color:#6b5e4a; margin:0 0 4px; }
-.upload-text strong { color:#4a6fa5; font-weight:700; }
-.upload-hint { font-size:12px; color:#b8a890; margin:0; }
+.upload-text { font-size: var(--text-md); color: var(--color-text-secondary); margin:0 0 4px; }
+.upload-text strong { color: var(--color-primary-500); font-weight:700; }
+.upload-hint { font-size: var(--text-xs); color: var(--color-text-muted); margin:0; }
 
 /* ═══════ 4. 工具栏 ═══════ */
 .toolbar {
@@ -644,46 +683,45 @@ function handleStartStudy(resource: ResourceItem) {
 }
 .toolbar :deep(.ant-input-search) { max-width:420px; }
 .toolbar :deep(.ant-input) {
-  background:#fff; border-color:#e8e0d5; border-radius:10px; color:#2c2416;
+  background: var(--color-bg-card); border-color: var(--color-border); border-radius: var(--radius-md); color: var(--color-text-primary);
 }
-.toolbar :deep(.ant-btn) { border-radius:8px; }
+.toolbar :deep(.ant-btn) { border-radius: var(--radius-md); }
 
 /* ═══════ 5. 搜索结果 ═══════ */
 .search-results { margin-bottom:22px; }
-.search-results h4 { margin-bottom:12px; font-size:14px; color:#2c2416; }
+.search-results h4 { margin-bottom:12px; font-size: var(--text-base); color: var(--color-text-primary); }
 .search-item {
-  background:#fffdf9; border:1px solid #e8e0d5; border-radius:10px;
+  background: var(--color-bg-card); border:1px solid var(--color-border); border-radius: var(--radius-md);
   padding:14px 16px; margin-bottom:8px;
 }
-.search-meta { font-size:12px; color:#9b8c78; margin-bottom:6px; }
-.search-content { font-size:13px; color:#6b5e4a; line-height:1.7; }
-.search-content :deep(mark) { background:#f5ecd7; padding:1px 4px; border-radius:2px; }
+.search-meta { font-size: var(--text-xs); color: var(--color-text-muted); margin-bottom:6px; }
+.search-content { font-size: var(--text-sm); color: var(--color-text-secondary); line-height:1.7; }
+.search-content :deep(mark) { background: var(--color-primary-50); padding:1px 4px; border-radius:2px; }
 
 /* ═══════ 6. 教材列表 ═══════ */
 .materials-section { margin-bottom:26px; }
 .materials-section h4 {
-  font-size:15px; font-weight:700; color:#2c2416; margin:0 0 14px;
+  font-size: var(--text-md); font-weight:700; color: var(--color-text-primary); margin:0 0 14px;
 }
-.materials-empty { text-align:center; padding:40px; color:#b8a890; font-size:13px; }
+.materials-empty { text-align:center; padding:40px; color: var(--color-text-muted); font-size: var(--text-sm); }
 .materials-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px; }
 .material-card {
   display:flex; align-items:center; gap:14px;
-  background:#fffdf9; border:1px solid #e8e0d5; border-radius:12px;
+  background: var(--color-bg-card); border:1px solid var(--color-border); border-radius: var(--radius-lg);
   padding:16px 18px; transition:all .2s;
 }
-.material-card:hover { box-shadow:0 4px 16px rgba(44,36,22,.05); transform:translateY(-1px); }
+.material-card:hover { box-shadow: var(--shadow-md); transform:translateY(-1px); }
 .material-icon {
-  width:42px; height:42px; border-radius:10px;
-  background:#f0ebe0; color:#6b5e4a;
+  width:42px; height:42px; border-radius: var(--radius-md);
+  background: var(--color-bg-hover); color: var(--color-text-secondary);
   display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;
 }
 .material-info { flex:1; min-width:0; }
 .material-name {
-  display:block; font-size:14px; font-weight:600; color:#2c2416;
+  display:block; font-size: var(--text-base); font-weight:600; color: var(--color-text-primary);
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
 }
-.material-meta { font-size:12px; color:#9b8c78; }
-/* 状态圆点替换标签 */
+.material-meta { font-size: var(--text-xs); color: var(--color-text-muted); }
 .material-card :deep(.ant-tag) {
   background:transparent !important; border:none !important;
   font-size:11px; padding:0;
@@ -691,119 +729,119 @@ function handleStartStudy(resource: ResourceItem) {
 
 /* ═══════ 7. 知识点区 ═══════ */
 .kp-section { margin-top:4px; }
-.kp-section > h4 { font-size:15px; font-weight:700; color:#2c2416; margin:0 0 14px; }
+.kp-section > h4 { font-size: var(--text-md); font-weight:700; color: var(--color-text-primary); margin:0 0 14px; }
 .kp-layout { display:grid; grid-template-columns:300px 1fr; gap:18px; min-height:300px; }
 
 .kp-tree {
-  background:#fffdf9; border:1px solid #e8e0d5; border-radius:14px;
+  background: var(--color-bg-card); border:1px solid var(--color-border); border-radius: var(--radius-lg);
   padding:14px; overflow-y:auto; max-height:500px;
 }
-.kp-empty { text-align:center; padding:40px 16px; color:#b8a890; font-size:13px; }
+.kp-empty { text-align:center; padding:40px 16px; color: var(--color-text-muted); font-size: var(--text-sm); }
 .kp-chapter { margin-bottom:8px; }
-.kp-chapter-title { font-size:13px; font-weight:600; color:#6b5e4a; padding:6px 10px; }
+.kp-chapter-title { font-size: var(--text-sm); font-weight:600; color: var(--color-text-secondary); padding:6px 10px; }
 .kp-point {
   display:flex; align-items:center; gap:8px; padding:9px 14px 9px 18px;
-  border-radius:8px; cursor:pointer; transition:all .2s;
+  border-radius: var(--radius-md); cursor:pointer; transition:all .2s;
 }
-.kp-point:hover { background:#f8f5f0; }
-.kp-point.active { background:#f0ebe0; }
-.kp-point-name { flex:1; font-size:13px; color:#2c2416; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.kp-point:hover { background: var(--color-bg-hover); }
+.kp-point.active { background: var(--color-primary-50); }
+.kp-point-name { flex:1; font-size: var(--text-sm); color: var(--color-text-primary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
 .kp-detail {
-  background:#fffdf9; border:1px solid #e8e0d5; border-radius:14px; padding:22px;
+  background: var(--color-bg-card); border:1px solid var(--color-border); border-radius: var(--radius-lg); padding:22px;
 }
 .kp-detail-empty {
   display:flex; flex-direction:column; align-items:center; justify-content:center;
-  min-height:300px; color:#b8a890; font-size:13px;
+  min-height:300px; color: var(--color-text-muted); font-size: var(--text-sm);
 }
 .kp-detail-header { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
-.kp-detail-header h4 { margin:0; font-size:17px; color:#2c2416; }
-.kp-detail-source { font-size:12px; color:#9b8c78; margin-bottom:18px; }
+.kp-detail-header h4 { margin:0; font-size: var(--text-lg); color: var(--color-text-primary); }
+.kp-detail-source { font-size: var(--text-xs); color: var(--color-text-muted); margin-bottom:18px; }
 .kp-detail-summary h5, .kp-detail-concepts h5, .kp-detail-prereqs h5 {
-  font-size:13px; font-weight:600; color:#6b5e4a; margin:14px 0 6px;
+  font-size: var(--text-sm); font-weight:600; color: var(--color-text-secondary); margin:14px 0 6px;
 }
-.kp-summary-text { font-size:13.5px; color:#6b5e4a; line-height:1.85; white-space:pre-wrap; }
+.kp-summary-text { font-size: var(--text-sm); color: var(--color-text-secondary); line-height:1.85; white-space:pre-wrap; }
 
 /* ═══════ 8. 资源区：Master-Detail ═══════ */
 .resources-section {
   margin-top:34px; padding-top:26px;
-  border-top:1px solid #e8e0d5;
+  border-top:1px solid var(--color-border);
 }
 .resources-section > h4 {
   margin-bottom:22px; display:flex; align-items:baseline;
-  font-size:16px; font-weight:700; color:#2c2416;
+  font-size: var(--text-lg); font-weight:700; color: var(--color-text-primary);
 }
-.resource-count { font-size:13px; font-weight:400; color:#b8a890; margin-left:8px; }
+.resource-count { font-size: var(--text-sm); font-weight:400; color: var(--color-text-muted); margin-left:8px; }
 
 .resources-layout { display:flex; gap:24px; min-height:500px; }
 .resources-left { flex:1; min-width:0; }
 
 .resources-right {
   width:340px; flex-shrink:0;
-  background:#fffdf9; border:1px solid #e8e0d5; border-radius:14px;
-  box-shadow:0 2px 16px rgba(44,36,22,.04);
+  background: var(--color-bg-card); border:1px solid var(--color-border); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
   overflow-y:auto;
 }
 .rd-empty {
   display:flex; flex-direction:column; align-items:center; justify-content:center;
-  min-height:440px; color:#b8a890; font-size:13px;
+  min-height:440px; color: var(--color-text-muted); font-size: var(--text-sm);
 }
 
 .rd-body { padding:24px; }
 .rd-preview {
-  background:#fff; border:1px solid #e8e0d5; border-radius:12px;
+  background: var(--color-bg-card); border:1px solid var(--color-border); border-radius: var(--radius-lg);
   padding:20px; max-height:320px; overflow-y:auto; margin-bottom:22px;
 }
 
 .rd-code-block {
-  background:#2c2416; color:#d4c8b0; border-radius:8px; padding:14px;
+  background: var(--color-code-bg); color: var(--color-code-text); border-radius: var(--radius-md); padding:14px;
   overflow:auto; max-height:300px;
-  font-family:"SF Mono",Consolas,monospace; font-size:13px; line-height:1.6;
+  font-family: var(--font-mono); font-size: var(--text-sm); line-height:1.6;
 }
 .rd-code-block pre { margin:0; white-space:pre-wrap; word-break:break-word; }
 
 .rd-video-placeholder { text-align:center; padding:20px 12px; }
-.rd-video-placeholder p { margin:10px 0 8px; color:#9b8c78; font-size:13px; }
+.rd-video-placeholder p { margin:10px 0 8px; color: var(--color-text-muted); font-size: var(--text-sm); }
 .rd-video-script {
-  font-size:13px; color:#6b5e4a; line-height:1.8; text-align:left;
+  font-size: var(--text-sm); color: var(--color-text-secondary); line-height:1.8; text-align:left;
   max-height:200px; overflow-y:auto; white-space:pre-wrap;
 }
 
 .rd-markdown-body { max-height:300px; overflow-y:auto; line-height:1.8; }
 .rd-markdown-body :deep(h1),.rd-markdown-body :deep(h2),.rd-markdown-body :deep(h3) { margin-top:14px; margin-bottom:8px; }
 .rd-markdown-body :deep(pre) {
-  background:#2c2416; color:#d4c8b0; border-radius:8px;
-  padding:12px 14px; overflow:auto; font-size:13px; line-height:1.5;
+  background: var(--color-code-bg); color: var(--color-code-text); border-radius: var(--radius-md);
+  padding:12px 14px; overflow:auto; font-size: var(--text-sm); line-height:1.5;
 }
-.rd-markdown-body :deep(code) { font-family:"SF Mono",Consolas,monospace; font-size:12px; background:#f0ebe0; padding:2px 5px; border-radius:3px; }
+.rd-markdown-body :deep(code) { font-family: var(--font-mono); font-size: var(--text-xs); background: var(--color-bg-hover); padding:2px 5px; border-radius: var(--radius-xs); }
 .rd-markdown-body :deep(pre code) { background:transparent; padding:0; }
 
 /* 面板信息块 */
 .rd-info { margin-bottom:18px; }
-.rd-info-title { font-size:17px; font-weight:700; color:#2c2416; line-height:1.45; margin-bottom:10px; }
-.rd-info-kp { font-size:12px; color:#9b8c78; margin-bottom:10px; }
-.rd-info-tags { display:flex; align-items:center; gap:6px; flex-wrap:wrap; background:#f8f5f0; padding:8px 12px; border-radius:8px; }
+.rd-info-title { font-size: var(--text-lg); font-weight:700; color: var(--color-text-primary); line-height:1.45; margin-bottom:10px; }
+.rd-info-kp { font-size: var(--text-xs); color: var(--color-text-muted); margin-bottom:10px; }
+.rd-info-tags { display:flex; align-items:center; gap:6px; flex-wrap:wrap; background: var(--color-bg-hover); padding:8px 12px; border-radius: var(--radius-md); }
 .rd-diff-dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; }
-.rd-diff-label { font-size:12px; color:#6b5e4a; }
-.rd-dot-sep { color:#d9d0c0; margin:0 2px; }
-.rd-source { font-size:12px; color:#9b8c78; }
+.rd-diff-label { font-size: var(--text-xs); color: var(--color-text-secondary); }
+.rd-dot-sep { color: var(--color-border); margin:0 2px; }
+.rd-source { font-size: var(--text-xs); color: var(--color-text-muted); }
 
 .rd-desc { margin-bottom:14px; }
-.rd-desc p { font-size:13px; color:#6b5e4a; line-height:1.85; margin:0; }
+.rd-desc p { font-size: var(--text-sm); color: var(--color-text-secondary); line-height:1.85; margin:0; }
 
-.rd-time { font-size:12px; color:#b8a890; margin-bottom:22px; }
+.rd-time { font-size: var(--text-xs); color: var(--color-text-muted); margin-bottom:22px; }
 
 .rd-actions { display:flex; gap:10px; }
 .rd-btn-outline {
-  flex:1; padding:10px 0; border:1px solid #d9d0c0; border-radius:10px;
-  background:#fff; color:#6b5e4a; font-size:13px; cursor:pointer;
+  flex:1; padding:10px 0; border:1px solid var(--color-border); border-radius: var(--radius-md);
+  background: var(--color-bg-card); color: var(--color-text-secondary); font-size: var(--text-sm); cursor:pointer;
   display:inline-flex; align-items:center; justify-content:center; gap:6px; transition:all .2s;
 }
-.rd-btn-outline:hover { border-color:#4a6fa5; color:#4a6fa5; background:#faf7f2; }
+.rd-btn-outline:hover { border-color: var(--color-primary-500); color: var(--color-primary-500); background: var(--color-primary-50); }
 .rd-btn-primary {
-  flex:1; padding:10px 0; border:none; border-radius:10px;
-  background:#4a6fa5; color:#fff; font-size:13px; font-weight:600; cursor:pointer;
+  flex:1; padding:10px 0; border:none; border-radius: var(--radius-md);
+  background: var(--color-primary-500); color:#fff; font-size: var(--text-sm); font-weight:600; cursor:pointer;
   display:inline-flex; align-items:center; justify-content:center; gap:6px; transition:all .2s;
 }
-.rd-btn-primary:hover { background:#3d5e91; }
+.rd-btn-primary:hover { background: var(--color-primary-600); }
 </style>

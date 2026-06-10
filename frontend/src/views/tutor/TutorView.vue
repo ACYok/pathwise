@@ -318,11 +318,14 @@ function stopStreaming() {
 </template>
 
 <style scoped>
+/* ════════════════════════════════════
+   TutorView — 统一设计系统
+   ════════════════════════════════════ */
 .tutor-root {
   display: flex;
-  height: calc(100vh - 112px);
-  margin: -24px;
-  background: #fff;
+  height: calc(100vh - var(--header-height) * 2);
+  margin: calc(-1 * var(--space-page-padding));
+  background: var(--color-bg-card);
   gap: 0;
 }
 
@@ -330,7 +333,7 @@ function stopStreaming() {
 .tutor-sidebar {
   width: 260px;
   flex-shrink: 0;
-  border-right: 1px solid #f0f0f0;
+  border-right: 1px solid var(--color-border-light);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -338,9 +341,9 @@ function stopStreaming() {
 
 .sidebar-header {
   padding: 16px;
-  font-size: 15px;
+  font-size: var(--text-md);
   font-weight: 600;
-  border-bottom: 1px solid #f0f0f0;
+  border-bottom: 1px solid var(--color-border-light);
 }
 
 .sidebar-body {
@@ -351,30 +354,30 @@ function stopStreaming() {
 
 .sidebar-empty {
   padding: 16px 8px;
-  font-size: 12px;
-  color: #999;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
   line-height: 1.6;
 }
 
 .node-item {
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   cursor: pointer;
   margin-bottom: 4px;
-  transition: background 0.15s;
+  transition: background var(--transition-fast);
 }
 
 .node-item:hover {
-  background: #f5f5f5;
+  background: var(--color-bg-hover);
 }
 
 .node-item.active {
-  background: #eef0ff;
-  border: 1px solid #667eea;
+  background: var(--color-primary-50);
+  border: 1px solid var(--color-primary-400);
 }
 
 .node-name {
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 500;
   margin-bottom: 4px;
   overflow: hidden;
@@ -383,28 +386,28 @@ function stopStreaming() {
 }
 
 .sidebar-quick {
-  border-top: 1px solid #f0f0f0;
+  border-top: 1px solid var(--color-border-light);
   padding: 12px;
 }
 
 .quick-title {
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
-  color: #999;
+  color: var(--color-text-muted);
   margin-bottom: 8px;
 }
 
 .quick-item {
-  font-size: 12px;
-  color: #667eea;
+  font-size: var(--text-xs);
+  color: var(--color-primary-500);
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background var(--transition-fast);
 }
 
 .quick-item:hover {
-  background: #f0f0ff;
+  background: var(--color-primary-50);
 }
 
 /* 聊天区 */
@@ -417,11 +420,11 @@ function stopStreaming() {
 
 .chat-header {
   padding: 12px 24px;
-  border-bottom: 1px solid #f0f0f0;
+  border-bottom: 1px solid var(--color-border-light);
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 15px;
+  font-size: var(--text-md);
   font-weight: 500;
   flex-shrink: 0;
 }
@@ -454,15 +457,15 @@ function stopStreaming() {
 .msg-bubble {
   max-width: 85%;
   padding: 10px 16px;
-  border-radius: 12px;
-  font-size: 14px;
+  border-radius: var(--bubble-radius);
+  font-size: var(--text-base);
   line-height: 1.7;
   word-break: break-word;
 }
 
 .msg-ai .msg-bubble {
-  background: #f5f5f5;
-  color: #1a1a1a;
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
 }
 
 .msg-ai .msg-bubble :deep(p) {
@@ -470,20 +473,20 @@ function stopStreaming() {
 }
 
 .msg-ai .msg-bubble :deep(pre) {
-  background: #1a1a2e;
-  color: #e0e0e0;
+  background: var(--color-code-bg);
+  color: var(--color-code-text);
   padding: 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   overflow-x: auto;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .msg-ai .msg-bubble :deep(code) {
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .msg-me .msg-bubble {
-  background: #667eea;
+  background: var(--color-primary-500);
   color: #fff;
 }
 
@@ -491,7 +494,7 @@ function stopStreaming() {
 .sources-area {
   margin-top: 10px;
   padding-top: 8px;
-  border-top: 1px solid #e0e0e0;
+  border-top: 1px solid var(--color-border);
 }
 
 .sources-list {
@@ -499,21 +502,21 @@ function stopStreaming() {
 }
 
 .source-item {
-  background: #fafafa;
-  border-radius: 6px;
+  background: var(--color-bg-hover);
+  border-radius: var(--radius-sm);
   padding: 8px 10px;
   margin-bottom: 6px;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .source-score {
-  color: #667eea;
+  color: var(--color-primary-500);
   font-weight: 500;
   margin-bottom: 4px;
 }
 
 .source-text {
-  color: #666;
+  color: var(--color-text-secondary);
   line-height: 1.5;
   max-height: 60px;
   overflow: hidden;
@@ -530,7 +533,7 @@ function stopStreaming() {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #999;
+  background: var(--color-text-muted);
   animation: typing 1.4s infinite;
 }
 
@@ -563,18 +566,19 @@ function stopStreaming() {
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  background: #f5f5f5;
-  border: 1px solid #e5e5e5;
-  border-radius: 12px;
+  background: var(--color-bg-hover);
+  border: var(--input-border-width) solid var(--color-border);
+  border-radius: var(--bubble-radius);
   padding: 6px 6px 6px 16px;
   max-width: 800px;
   margin: 0 auto;
-  transition: border-color 0.2s;
+  transition: all var(--transition-fast);
 }
 
 .input-row:focus-within {
-  border-color: #667eea;
-  background: #fff;
+  border-color: var(--color-primary-400);
+  box-shadow: var(--focus-ring);
+  background: var(--color-bg-card);
 }
 
 .input-field {
@@ -583,15 +587,15 @@ function stopStreaming() {
   background: transparent !important;
   box-shadow: none !important;
   resize: none;
-  font-size: 14px;
+  font-size: var(--text-base);
   line-height: 1.5;
   padding: 2px 0;
 }
 
 .send-btn {
   flex-shrink: 0;
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
+  width: var(--input-height-sm);
+  height: var(--input-height-sm);
+  min-width: var(--input-height-sm);
 }
 </style>

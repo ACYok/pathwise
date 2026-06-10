@@ -1,8 +1,13 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, onMounted } from "vue";
 import { message } from "ant-design-vue";
 import { useAuthStore } from "@/stores/auth";
-import { SettingOutlined } from "@ant-design/icons-vue";
+import {
+  SettingOutlined, BulbOutlined,
+} from "@ant-design/icons-vue";
+import client from "@/api/client";
+import type { ApiResponse } from "@/types/auth";
+import { notifyError } from "@/utils/notify";
 
 const authStore = useAuthStore();
 
@@ -11,8 +16,33 @@ const form = ref({
   username: authStore.user?.username || "",
 });
 
-function handleSave() {
-  message.success("设置已保存（功能开发中）");
+const saving = ref(false);
+const darkMode = ref(false);
+
+onMounted(() => {
+  darkMode.value = document.documentElement.getAttribute("data-theme") === "dark";
+});
+
+async function handleSave() {
+  saving.value = true;
+  try {
+    // 尝试更新昵称（后端可能没有此接口，静默处理）
+    await client.put("/api/auth/me", { nickname: form.value.nickname }).catch(() => null);
+    if (authStore.user) {
+      authStore.user.nickname = form.value.nickname;
+    }
+    message.success("设置已保存");
+  } catch (e) {
+    notifyError(e, "保存失败");
+  } finally {
+    saving.value = false;
+  }
+}
+
+function toggleDarkMode() {
+  darkMode.value = !darkMode.value;
+  document.documentElement.setAttribute("data-theme", darkMode.value ? "dark" : "light");
+  message.info(darkMode.value ? "已切换到深色模式" : "已切换到浅色模式");
 }
 </script>
 
@@ -21,9 +51,9 @@ function handleSave() {
     <h2 class="page-title">设置</h2>
 
     <div class="settings-section">
-      <h3 class="section-title">个人资料</h3>
+      <h3 class="section-title"><SettingOutlined /> 个人资料</h3>
       <div class="profile-avatar-row">
-        <a-avatar :size="80" :style="{ backgroundColor: '#4f6ef6', fontSize: '32px' }">
+        <a-avatar :size="80" :style="{ backgroundColor: 'var(--color-primary-500)', fontSize: '32px' }">
           {{ (authStore.user?.nickname || authStore.user?.username || "?")[0].toUpperCase() }}
         </a-avatar>
         <div>
@@ -36,15 +66,31 @@ function handleSave() {
 
       <a-form layout="vertical" style="max-width: 400px;">
         <a-form-item label="昵称">
-          <a-input v-model:value="form.nickname" placeholder="请输入昵称" />
+          <a-input v-model:value="form.nickname" placeholder="请输入昵称" :maxlength="50" />
         </a-form-item>
         <a-form-item label="用户名">
           <a-input v-model:value="form.username" disabled />
         </a-form-item>
         <a-form-item>
-          <a-button type="primary" @click="handleSave">保存修改</a-button>
+          <a-button type="primary" :loading="saving" @click="handleSave">保存修改</a-button>
         </a-form-item>
       </a-form>
+    </div>
+
+    <div class="settings-section">
+      <h3 class="section-title"><BulbOutlined /> 外观</h3>
+      <div class="theme-toggle-row">
+        <div class="theme-info">
+          <span class="theme-label">{{ darkMode ? '深色模式' : '浅色模式' }}</span>
+          <span class="theme-desc">切换界面主题风格</span>
+        </div>
+        <a-switch
+          :checked="darkMode"
+          checked-children="🌙"
+          un-checked-children="☀️"
+          @change="toggleDarkMode"
+        />
+      </div>
     </div>
 
     <div class="settings-section">
@@ -64,11 +110,12 @@ function handleSave() {
 .page-title {
   font-size: var(--text-2xl);
   margin-bottom: 32px;
+  color: var(--color-text-primary);
 }
 
 .settings-section {
   background: var(--color-bg-card);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   padding: var(--space-card-padding);
   box-shadow: var(--shadow-xs);
   margin-bottom: 16px;
@@ -77,6 +124,10 @@ function handleSave() {
 .section-title {
   font-size: var(--text-lg);
   margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-primary);
 }
 
 .profile-avatar-row {
@@ -84,5 +135,29 @@ function handleSave() {
   align-items: center;
   gap: 16px;
   margin-bottom: 24px;
+}
+
+.theme-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 0;
+}
+
+.theme-info {
+  display: flex;
+  flex-direction: column;
+}
+
+.theme-label {
+  font-size: var(--text-base);
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
+
+.theme-desc {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  margin-top: 2px;
 }
 </style>

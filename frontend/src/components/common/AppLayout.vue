@@ -23,12 +23,14 @@ import {
 } from "@ant-design/icons-vue";
 import { useAuthStore } from "@/stores/auth";
 import { useAgentStore } from "@/stores/agents";
+import { useCourseStore } from "@/stores/course";
 import AgentStatusPanel from "@/components/agents/AgentStatusPanel.vue";
 
 const router = useRouter();
 const route = useRoute();
 const authStore = useAuthStore();
 const agentStore = useAgentStore();
+const courseStore = useCourseStore();
 
 const collapsed = ref(false);
 const agentPanelOpen = ref(false);
@@ -84,7 +86,7 @@ interface MenuItem {
   key: string;
   icon: any;
   label: string;
-  path: string;
+  path: string | (() => string);
 }
 
 const menuItems: MenuItem[] = [
@@ -93,14 +95,17 @@ const menuItems: MenuItem[] = [
   { key: "profile-card", icon: IdcardOutlined, label: "学习画像", path: "/profile/card" },
   { key: "knowledge", icon: BookOutlined, label: "课程知识库", path: "/knowledge" },
   { key: "knowledge-graph", icon: ApartmentOutlined, label: "知识图谱", path: "/knowledge-graph" },
-  { key: "learning", icon: PlayCircleOutlined, label: "课程学习", path: "/learning/1" },
+  { key: "learning", icon: PlayCircleOutlined, label: "课程学习", path: () => `/learning/${courseStore.activeCourseId}` },
   { key: "tutor", icon: CustomerServiceOutlined, label: "智能辅导", path: "/tutor" },
   { key: "statistics", icon: BarChartOutlined, label: "学习统计", path: "/statistics" },
 ];
 
 function handleMenuClick(info: { key: string }) {
   const item = menuItems.find((m) => m.key === info.key);
-  if (item) router.push(item.path);
+  if (item) {
+    const p = typeof item.path === 'function' ? item.path() : item.path;
+    router.push(p);
+  }
 }
 
 function handleLogout() {
@@ -296,7 +301,7 @@ function handleUserMenuClick({ key }: { key: string }) {
   width: 36px;
   height: 36px;
   border-radius: var(--radius-md);
-  background: linear-gradient(135deg, #2d8c5e, #1b6340);
+  background: linear-gradient(135deg, var(--color-primary-500), var(--color-primary-700));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -322,10 +327,11 @@ function handleUserMenuClick({ key }: { key: string }) {
 }
 
 .sider-menu :deep(.ant-menu-item) {
-  border-radius: var(--radius-sm);
-  margin: 2px 0;
-  height: 42px;
-  line-height: 42px;
+  border-radius: var(--radius-md);
+  margin: 3px 0;
+  height: 44px;
+  line-height: 44px;
+  transition: all var(--transition-fast);
 }
 
 .sider-menu :deep(.ant-menu-item-selected) {
@@ -420,8 +426,8 @@ function handleUserMenuClick({ key }: { key: string }) {
 
 .header-search.focused {
   border-color: var(--color-primary-400);
-  background: #fff;
-  box-shadow: 0 0 0 3px rgba(79, 110, 246, 0.1);
+  background: var(--color-bg-card);
+  box-shadow: var(--focus-ring);
 }
 
 .search-icon {
@@ -573,7 +579,7 @@ function handleUserMenuClick({ key }: { key: string }) {
 }
 
 @keyframes trigger-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(79, 110, 246, 0.6); }
-  50% { box-shadow: 0 0 0 8px rgba(79, 110, 246, 0); }
+  0%, 100% { box-shadow: 0 0 0 0 var(--focus-ring-color); }
+  50% { box-shadow: 0 0 0 8px transparent; }
 }
 </style>

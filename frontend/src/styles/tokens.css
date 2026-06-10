@@ -21,12 +21,17 @@
   --color-success-light: #e8f5ee;
   --color-warning: #f0ad4e;
   --color-warning-light: #fef9f0;
+  --color-warning-dark: #92400e;
   --color-error: #e74c3c;
   --color-error-light: #fef2f2;
   --color-info: #3498db;
   --color-info-light: #ebf5fb;
   --color-accent: #f0ad4e;
   --color-accent-light: #fef9f0;
+
+  /* ── 代码块 ── */
+  --color-code-bg: #1a1a2e;
+  --color-code-text: #e0e0e0;
 
   /* ── 中性色 ── */
   --color-bg-page: #f5f6f7;
@@ -67,6 +72,7 @@
   --text-xs: 12px;
   --text-sm: 13px;
   --text-base: 14px;
+  --text-md: 15px;
   --text-lg: 16px;
   --text-xl: 18px;
   --text-2xl: 22px;
@@ -87,6 +93,23 @@
   --transition-fast: 0.15s ease;
   --transition-normal: 0.25s ease;
   --transition-slow: 0.35s ease;
+
+  /* ── 焦点环 ── */
+  --focus-ring: 0 0 0 3px rgba(45, 140, 94, 0.12);
+  --focus-ring-color: rgba(45, 140, 94, 0.12);
+
+  /* ── 输入框 ── */
+  --input-border-width: 1.5px;
+  --input-height-sm: 32px;
+  --input-height: 38px;
+  --input-height-lg: 44px;
+
+  /* ── 聊天气泡 ── */
+  --bubble-radius: 12px;
+  --bubble-tail-radius: 4px;
+
+  /* ── 暗色模式补充（覆盖用） ── */
+  --color-code-bg-dark: #0d1117;
 }
 
 /* ── 暗色模式预留 ── */

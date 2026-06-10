@@ -3,6 +3,7 @@ defineOptions({ name: "ProfileChatView" });
 
 import { ref, nextTick, onMounted, watch, computed } from "vue";
 import { message, Modal } from "ant-design-vue";
+import { notifyError } from "@/utils/notify";
 import { useRouter } from "vue-router";
 import {
   PlusOutlined,
@@ -195,23 +196,27 @@ function handleDeleteConversation(conv: ConversationItem, e: Event) {
 }
 
 /** 重命名对话 */
+const renameModalOpen = ref(false);
+const renameTarget = ref<ConversationItem | null>(null);
+const renameValue = ref("");
+const renameLoading = ref(false);
+
 function handleRenameConversation(conv: ConversationItem, e: Event) {
   e.stopPropagation();
-  Modal.confirm({
-    title: "重命名对话",
-    content: "",
-    okText: "确定",
-    cancelText: "取消",
-    onOk: async () => {
-      // 使用 prompt 弹窗
-      const newTitle = window.prompt("请输入新标题：", conv.title);
-      if (newTitle?.trim() && newTitle.trim() !== conv.title) {
-        const client = (await import("@/api/client")).default;
-        await client.patch(`/api/chat/conversations/${conv.id}`, { title: newTitle.trim() });
-        chatStore.updateConversationInfo(conv.id, { title: newTitle.trim() });
-      }
-    },
-  });
+  renameTarget.value = conv;
+  renameValue.value = conv.title;
+  renameModalOpen.value = true;
+}
+
+async function confirmRename() {
+  if (!renameTarget.value || !renameValue.value.trim()) return;
+  renameLoading.value = true;
+  try {
+    const client = (await import("@/api/client")).default;
+    await client.patch(`/api/chat/conversations/${renameTarget.value.id}`, { title: renameValue.value.trim() });
+    chatStore.updateConversationInfo(renameTarget.value.id, { title: renameValue.value.trim() });
+    renameModalOpen.value = false;
+  } catch (err) { notifyError(err, "重命名失败"); } finally { renameLoading.value = false; }
 }
 
 function goToProfile() {
@@ -333,6 +338,21 @@ function goToProfile() {
         </div>
       </div>
     </div>
+
+    <!-- 重命名 Modal -->
+    <a-modal
+      v-model:open="renameModalOpen"
+      title="重命名对话"
+      :confirm-loading="renameLoading"
+      @ok="confirmRename"
+    >
+      <a-input
+        v-model:value="renameValue"
+        placeholder="请输入新标题"
+        :maxlength="200"
+        @keyup.enter="confirmRename"
+      />
+    </a-modal>
   </div>
 </template>
 
@@ -358,7 +378,7 @@ function goToProfile() {
   border-right: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
-  background: #fafafa;
+  background: var(--color-bg-hover);
 }
 
 .sidebar-header {
@@ -382,7 +402,7 @@ function goToProfile() {
 /* 对话列表项 */
 .conv-item {
   display: flex; align-items: center; gap: 10px; padding: 10px 12px;
-  border-radius: 8px; cursor: pointer; transition: all var(--transition-fast);
+  border-radius: var(--radius-md); cursor: pointer; transition: all var(--transition-fast);
   position: relative; margin-bottom: 1px;
 }
 .conv-item:hover { background: var(--color-bg-hover); }
@@ -390,10 +410,10 @@ function goToProfile() {
 .conv-item:hover .conv-actions { opacity: 1; }
 
 .conv-icon {
-  width: 36px; height: 36px; border-radius: 8px;
+  width: 36px; height: 36px; border-radius: var(--radius-md);
   background: var(--color-primary-50); color: var(--color-primary-500);
   display: flex; align-items: center; justify-content: center;
-  flex-shrink: 0; font-size: 15px;
+  flex-shrink: 0; font-size: var(--text-md);
 }
 .conv-item.active .conv-icon { background: var(--color-primary-100); }
 
@@ -408,7 +428,7 @@ function goToProfile() {
 .conv-actions {
   display: flex; opacity: 0; transition: opacity var(--transition-fast);
   position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
-  background: var(--color-bg-card); border-radius: 6px; box-shadow: var(--shadow-sm);
+  background: var(--color-bg-card); border-radius: var(--radius-sm); box-shadow: var(--shadow-sm);
 }
 
 /* ═══════ 右侧对话区 ═══════ */
@@ -430,15 +450,15 @@ function goToProfile() {
 .user-avatar { background: var(--color-primary-500); color: #fff; }
 
 .msg-bubble {
-  max-width: 72%; padding: 12px 18px; border-radius: 12px;
+  max-width: 72%; padding: 12px 18px; border-radius: var(--bubble-radius);
   font-size: var(--text-base); line-height: 1.7; white-space: pre-wrap; word-break: break-word;
 }
 
 .msg-ai .msg-bubble {
-  background: #f5f6f7; color: var(--color-text-primary); border-bottom-left-radius: 4px;
+  background: var(--color-bg-page); color: var(--color-text-primary); border-bottom-left-radius: var(--bubble-tail-radius);
 }
 .msg-me .msg-bubble {
-  background: var(--color-primary-500); color: #fff; border-bottom-right-radius: 4px;
+  background: var(--color-primary-500); color: #fff; border-bottom-right-radius: var(--bubble-tail-radius);
 }
 
 /* ═══════ 输入区 ═══════ */
@@ -446,13 +466,13 @@ function goToProfile() {
 
 .input-row {
   display: flex; align-items: flex-end; gap: 8px;
-  background: #f5f6f7; border: 1.5px solid var(--color-border);
-  border-radius: 12px; padding: 8px 8px 8px 18px;
-  max-width: 720px; margin: 0 auto; transition: border-color var(--transition-fast);
+  background: var(--color-bg-page); border: var(--input-border-width) solid var(--color-border);
+  border-radius: var(--bubble-radius); padding: 8px 8px 8px 18px;
+  max-width: 720px; margin: 0 auto; transition: all var(--transition-fast);
 }
 .input-row:focus-within {
-  border-color: var(--color-primary-400); background: #fff;
-  box-shadow: 0 0 0 3px rgba(45,140,94,0.08);
+  border-color: var(--color-primary-400); background: var(--color-bg-card);
+  box-shadow: var(--focus-ring);
 }
 
 .input-field {
@@ -467,8 +487,8 @@ function goToProfile() {
 /* ═══════ 画像完成卡片 ═══════ */
 .profile-done-card {
   margin-top: 40px; text-align: center; padding: 32px 24px;
-  background: linear-gradient(135deg, var(--color-primary-50), #c8e6d4);
-  border-radius: 12px;
+  background: linear-gradient(135deg, var(--color-primary-50), var(--color-primary-100));
+  border-radius: var(--bubble-radius);
 }
 .done-icon { font-size: 48px; color: var(--color-success); margin-bottom: 12px; }
 .profile-done-card h3 { font-size: var(--text-lg); margin: 0 0 8px 0; }

@@ -15,6 +15,7 @@ import {
   BookOutlined,
 } from "@ant-design/icons-vue";
 import { message, Modal } from "ant-design-vue";
+import { notifyError } from "@/utils/notify";
 import { h } from "vue";
 import {
   planPath,
@@ -146,7 +147,7 @@ async function handleAdjustPath() {
         message.info(data.data.reason || "当前无需调整");
       }
     }
-  } catch { message.error("调整失败"); } finally { adjusting.value = false; }
+  } catch (err) { notifyError(err, "路径调整失败"); } finally { adjusting.value = false; }
 }
 
 async function loadAdjustmentHistory() {
@@ -156,7 +157,7 @@ async function loadAdjustmentHistory() {
     if (data.code === 0 && data.data) {
       adjustmentHistory.value = data.data;
     }
-  } catch { /* ignore */ }
+  } catch (e) { console.warn("[LearningView] adjustment history error", e); }
   adjustmentDrawerVisible.value = true;
 }
 
@@ -170,7 +171,7 @@ async function handlePlanPath() {
     } else {
       message.error(data.message || "路径规划失败");
     }
-  } catch { message.error("请求失败"); } finally { loading.value = false; }
+  } catch (err) { notifyError(err, "路径规划请求失败"); } finally { loading.value = false; }
 }
 
 function handleRegeneratePath() {
@@ -189,7 +190,7 @@ async function loadAssessment() {
   try {
     const { data } = await getCourseAssessment(courseId.value);
     if (data.code === 0 && data.data) courseAssessment.value = data.data;
-  } catch { /* ignore */ }
+  } catch (e) { console.warn("[LearningView] course assessment error", e); }
 }
 
 async function handleAssessCourse() {
@@ -200,7 +201,7 @@ async function handleAssessCourse() {
       courseAssessment.value = data.data;
       message.success("课程评估完成！");
     }
-  } catch { message.error("评估失败"); } finally { assessing.value = false; }
+  } catch (err) { notifyError(err, "课程评估失败"); } finally { assessing.value = false; }
 }
 
 /* ────── 候选节点关系图计算 ────── */
@@ -328,7 +329,7 @@ async function fetchData() {
       cachePath(pathRes.data.data);
     }
     if (progressRes?.data?.code === 0) progress.value = progressRes.data.data;
-  } catch { /* ignore */ } finally { loading.value = false; }
+  } catch (e) { console.warn("[LearningView] init error", e); } finally { loading.value = false; }
 }
 
 async function fetchCourseList() {
@@ -368,11 +369,11 @@ onMounted(async () => {
         <!-- 进度环 -->
         <div class="overview-ring">
           <svg viewBox="0 0 100 100" class="ring-svg">
-            <circle cx="50" cy="50" r="42" fill="none" stroke="var(--border-light)" stroke-width="6" />
+            <circle cx="50" cy="50" r="42" fill="none" stroke="var(--color-border-light)" stroke-width="6" />
             <circle
               cx="50" cy="50" r="42"
               fill="none"
-              stroke="var(--accent)"
+              stroke="var(--color-primary-500)"
               stroke-width="6"
               stroke-linecap="round"
               :stroke-dasharray="2 * Math.PI * 42"
@@ -415,8 +416,8 @@ onMounted(async () => {
             @click="handleNodeClick(n)"
           >
             <span class="ov-dot">
-              <CheckCircleFilled v-if="n.status === 'passed' || n.status === 'completed'" style="font-size:10px;color:var(--success);" />
-              <LockOutlined v-else-if="n.status === 'locked'" style="font-size:9px;color:var(--ink-muted);" />
+              <CheckCircleFilled v-if="n.status === 'passed' || n.status === 'completed'" style="font-size:10px;color:var(--color-success);" />
+              <LockOutlined v-else-if="n.status === 'locked'" style="font-size:9px;color:var(--color-text-muted);" />
               <span v-else style="font-size:10px;font-weight:700;color:#fff;">{{ i + 1 }}</span>
             </span>
             <span class="ov-name">{{ n.knowledge_node_name }}</span>
@@ -478,7 +479,7 @@ onMounted(async () => {
           </div>
           <a-progress
             :percent="progressPercent"
-            :stroke-color="{ from: '#4f6ef6', to: '#22c55e' }"
+            :stroke-color="{ from: 'var(--color-primary-400)', to: 'var(--color-success)' }"
             :show-info="false"
             :status="isAllCompleted ? 'success' : 'active'"
             :stroke-width="8"
@@ -526,7 +527,7 @@ onMounted(async () => {
                 <div v-for="node in chapter.nodes" :key="node.id" class="tl-row">
                   <div class="tl-left">
                     <div :class="getTimelineDotClass(node)">
-                      <CheckCircleFilled v-if="node.status === 'passed' || node.status === 'completed'" style="font-size:18px;color:#22c55e;" />
+                      <CheckCircleFilled v-if="node.status === 'passed' || node.status === 'completed'" style="font-size:18px;color:var(--color-success);" />
                       <LockOutlined v-else-if="node.status === 'locked'" style="font-size:12px;color:#c0c0c0;" />
                       <span v-else style="font-size:12px;font-weight:700;color:#fff;">{{ node.order_index + 1 }}</span>
                     </div>
@@ -592,7 +593,7 @@ onMounted(async () => {
                       </div>
 
                       <div v-if="node.status === 'branching'" class="branch-strip" @click.stop="goToBranch(node)">
-                        <ReloadOutlined style="font-size:12px;color:#f59e0b;" />
+                        <ReloadOutlined style="font-size:12px;color:var(--color-warning);" />
                         <span>进入巩固练习</span>
                         <ArrowRightOutlined style="font-size:10px;color:#ccc;margin-left:auto;" />
                       </div>
@@ -608,7 +609,7 @@ onMounted(async () => {
             <div v-for="(node, idx) in path.nodes" :key="node.id" class="tl-row">
               <div class="tl-left">
                 <div :class="getTimelineDotClass(node)">
-                  <CheckCircleFilled v-if="node.status === 'passed' || node.status === 'completed'" style="font-size:18px;color:#22c55e;" />
+                  <CheckCircleFilled v-if="node.status === 'passed' || node.status === 'completed'" style="font-size:18px;color:var(--color-success);" />
                   <LockOutlined v-else-if="node.status === 'locked'" style="font-size:12px;color:#c0c0c0;" />
                   <span v-else style="font-size:12px;font-weight:700;color:#fff;">{{ idx + 1 }}</span>
                 </div>
@@ -652,7 +653,7 @@ onMounted(async () => {
                     </div>
                   </div>
                   <div v-if="node.status === 'branching'" class="branch-strip" @click.stop="goToBranch(node)">
-                    <ReloadOutlined style="font-size:12px;color:#f59e0b;" />
+                    <ReloadOutlined style="font-size:12px;color:var(--color-warning);" />
                     <span>进入巩固练习</span>
                     <ArrowRightOutlined style="font-size:10px;color:#ccc;margin-left:auto;" />
                   </div>
@@ -674,13 +675,13 @@ onMounted(async () => {
               <h4>各维度评分</h4>
               <div v-for="(val, key) in courseAssessment.dimension_scores" :key="key" class="dim-row">
                 <span class="dim-label">{{ key }}</span>
-                <a-progress :percent="val" :size="'small'" :stroke-color="val >= 70 ? '#22c55e' : '#f59e0b'" style="flex:1;margin:0 12px;" />
+                <a-progress :percent="val" :size="'small'" :stroke-color="val >= 70 ? 'var(--color-success)' : 'var(--color-warning)'" style="flex:1;margin:0 12px;" />
                 <span>{{ val }}分</span>
               </div>
             </div>
           </div>
           <div v-else class="assess-trigger">
-            <TrophyFilled style="font-size: 48px; color: #f59e0b; margin-bottom: 16px;" />
+            <TrophyFilled style="font-size: 48px; color: var(--color-warning); margin-bottom: 16px;" />
             <h3>恭喜完成所有学习节点！</h3>
             <p>生成课程综合评估，AI 将分析你的学习效果</p>
             <a-button type="primary" size="large" :loading="assessing" @click="handleAssessCourse">
@@ -781,11 +782,11 @@ onMounted(async () => {
         <a-timeline-item
           v-for="log in adjustmentHistory"
           :key="log.id"
-          :color="log.trigger_event === 'node_passed' ? '#22c55e' : '#f59e0b'"
+          :color="log.trigger_event === 'node_passed' ? 'var(--color-success)' : 'var(--color-warning)'"
         >
           <template #dot>
-            <CheckCircleFilled v-if="log.trigger_event === 'node_passed'" style="font-size:16px;color:#22c55e;" />
-            <ReloadOutlined v-else style="font-size:16px;color:#f59e0b;" />
+            <CheckCircleFilled v-if="log.trigger_event === 'node_passed'" style="font-size:16px;color:var(--color-success);" />
+            <ReloadOutlined v-else style="font-size:16px;color:var(--color-warning);" />
           </template>
           <div class="log-item">
             <div class="log-header">
@@ -817,23 +818,7 @@ onMounted(async () => {
    学术现代主义：沉静、温润、有书卷气
    ═════════════════════════════════════════════════════════ */
 .learning-root {
-  --ink: #2d2a26;
-  --ink-secondary: #5c5853;
-  --ink-muted: #9c9792;
-  --surface: #fefdfb;
-  --surface-warm: #faf8f5;
-  --surface-cool: #f6f8fa;
-  --border: #e8e4df;
-  --border-light: #f0ece7;
-  --accent: #5b6e8a;
-  --accent-soft: #eef1f5;
-  --accent-glow: rgba(91,110,138,0.08);
-  --success: #5c8d7a;
-  --success-soft: #eaf5f0;
-  --warning: #c8843c;
-  --warning-soft: #fdf5eb;
-  --danger: #c4625a;
-  --brand-gradient: linear-gradient(135deg, #5b6e8a 0%, #7d8fa8 100%);
+  /* 使用全局 tokens.css 设计系统 */
 }
 
 /* ═══════════════════════════════════════════
@@ -871,8 +856,8 @@ onMounted(async () => {
    左侧路径概览迷你导航
    ═══════════════════════════════════════════ */
 .overview-card {
-  background: var(--surface);
-  border: 1px solid var(--border-light);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
   border-radius: 14px;
   padding: 20px 16px;
 }
@@ -906,7 +891,7 @@ onMounted(async () => {
 .ring-percent {
   font-size: 18px;
   font-weight: 700;
-  color: var(--ink);
+  color: var(--color-text-primary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -917,7 +902,7 @@ onMounted(async () => {
   gap: 8px;
   margin-bottom: 18px;
   padding-bottom: 16px;
-  border-bottom: 1px solid var(--border-light);
+  border-bottom: 1px solid var(--color-border-light);
 }
 
 .ostat {
@@ -930,17 +915,17 @@ onMounted(async () => {
 .ostat-val {
   font-size: 15px;
   font-weight: 700;
-  color: var(--ink);
+  color: var(--color-text-primary);
 }
 
 .ostat-val.sub {
   font-size: 13px;
-  color: var(--ink-secondary);
+  color: var(--color-text-secondary);
 }
 
 .ostat-label {
   font-size: 10px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   text-transform: uppercase;
   letter-spacing: 0.5px;
   margin-top: 2px;
@@ -966,7 +951,7 @@ onMounted(async () => {
   transition: background 0.15s;
 }
 
-.ov-node:hover { background: var(--surface-warm); }
+.ov-node:hover { background: var(--color-bg-hover); }
 
 .ov-node.ov-locked {
   opacity: 0.4;
@@ -982,16 +967,16 @@ onMounted(async () => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  background: var(--surface-warm);
-  border: 1.5px solid var(--border);
+  background: var(--color-bg-hover);
+  border: 1.5px solid var(--color-border);
 }
 
-.ov-node.ov-done .ov-dot { background: var(--success-soft); border-color: var(--success); }
-.ov-node.ov-active .ov-dot { background: var(--accent); border-color: var(--accent); }
+.ov-node.ov-done .ov-dot { background: var(--color-success-light); border-color: var(--color-success); }
+.ov-node.ov-active .ov-dot { background: var(--color-primary-500); border-color: var(--color-primary-500); }
 
 .ov-name {
   font-size: 12px;
-  color: var(--ink-secondary);
+  color: var(--color-text-secondary);
   line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -999,7 +984,7 @@ onMounted(async () => {
 }
 
 .ov-node.ov-active .ov-name {
-  color: var(--ink);
+  color: var(--color-text-primary);
   font-weight: 600;
 }
 
@@ -1015,7 +1000,7 @@ onMounted(async () => {
   align-items: center;
   gap: 4px;
   font-size: 10px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
 }
 
 .leg-dot {
@@ -1025,9 +1010,9 @@ onMounted(async () => {
   flex-shrink: 0;
 }
 
-.leg-dot.done { background: var(--success); }
-.leg-dot.active { background: var(--accent); }
-.leg-dot.locked { background: var(--border); }
+.leg-dot.done { background: var(--color-success); }
+.leg-dot.active { background: var(--color-primary-500); }
+.leg-dot.locked { background: var(--color-border); }
 
 /* ═══════════════════════════════════════════
    顶部标题栏
@@ -1049,13 +1034,13 @@ onMounted(async () => {
   margin: 0;
   font-size: 24px;
   font-weight: 700;
-  color: var(--ink);
+  color: var(--color-text-primary);
   letter-spacing: -0.3px;
 }
 
 .header-subtitle {
   font-size: 15px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-weight: 400;
 }
 
@@ -1074,8 +1059,8 @@ onMounted(async () => {
 .progress-section {
   margin-bottom: 24px;
   padding: 20px 24px;
-  background: var(--surface);
-  border: 1px solid var(--border-light);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
   border-radius: 14px;
 }
 
@@ -1088,7 +1073,7 @@ onMounted(async () => {
 
 .progress-label {
   font-size: 13px;
-  color: var(--ink-secondary);
+  color: var(--color-text-secondary);
   font-weight: 500;
   letter-spacing: 0.3px;
   text-transform: uppercase;
@@ -1096,7 +1081,7 @@ onMounted(async () => {
 
 .progress-text {
   font-size: 15px;
-  color: var(--accent);
+  color: var(--color-primary-500);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -1110,12 +1095,12 @@ onMounted(async () => {
   gap: 10px;
   padding: 12px 18px;
   margin-bottom: 32px;
-  background: var(--accent-soft);
+  background: var(--color-primary-50);
   border: 1px solid transparent;
-  border-left: 3px solid var(--accent);
+  border-left: 3px solid var(--color-primary-500);
   border-radius: 0 10px 10px 0;
   font-size: 13px;
-  color: var(--ink-secondary);
+  color: var(--color-text-secondary);
   line-height: 1.6;
 }
 
@@ -1126,7 +1111,7 @@ onMounted(async () => {
 }
 
 .dynamic-tip-text strong {
-  color: var(--ink);
+  color: var(--color-text-primary);
   font-weight: 600;
 }
 
@@ -1140,19 +1125,19 @@ onMounted(async () => {
 
 .empty-icon {
   font-size: 64px;
-  color: var(--border);
+  color: var(--color-border);
   margin-bottom: 20px;
 }
 
 .empty-state h3 {
   margin: 0 0 10px;
   font-size: 20px;
-  color: var(--ink);
+  color: var(--color-text-primary);
   font-weight: 600;
 }
 
 .empty-state p {
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   margin: 0 0 28px;
   font-size: 15px;
 }
@@ -1172,8 +1157,8 @@ onMounted(async () => {
   align-items: center;
   gap: 10px;
   padding: 12px 18px;
-  background: var(--surface-warm);
-  border: 1px solid var(--border-light);
+  background: var(--color-bg-hover);
+  border: 1px solid var(--color-border-light);
   border-radius: 12px;
   cursor: pointer;
   user-select: none;
@@ -1182,20 +1167,20 @@ onMounted(async () => {
 }
 
 .chapter-header:hover {
-  background: var(--surface);
-  border-color: var(--border);
+  background: var(--color-bg-card);
+  border-color: var(--color-border);
   box-shadow: 0 2px 8px rgba(0,0,0,0.03);
 }
 
 .chapter-header.ch-active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  box-shadow: 0 0 0 1px var(--accent-glow);
+  border-color: var(--color-primary-500);
+  background: var(--color-primary-50);
+  box-shadow: 0 0 0 1px var(--focus-ring-color);
 }
 
 .ch-caret {
   font-size: 10px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   transition: transform 0.2s;
   width: 14px;
   flex-shrink: 0;
@@ -1206,18 +1191,18 @@ onMounted(async () => {
 .ch-name {
   font-size: 15px;
   font-weight: 650;
-  color: var(--ink);
+  color: var(--color-text-primary);
   flex: 1;
 }
 
 .ch-progress {
   font-size: 13px;
   font-weight: 600;
-  color: var(--accent);
-  background: var(--surface);
+  color: var(--color-primary-500);
+  background: var(--color-bg-card);
   padding: 3px 12px;
   border-radius: 20px;
-  border: 1px solid var(--border-light);
+  border: 1px solid var(--color-border-light);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1249,25 +1234,25 @@ onMounted(async () => {
 }
 
 .tl-dot.tl-done {
-  background: var(--success-soft);
-  border: 2px solid var(--success);
+  background: var(--color-success-light);
+  border: 2px solid var(--color-success);
 }
 
 .tl-dot.tl-active {
-  background: var(--accent);
-  border: 2px solid var(--accent);
-  box-shadow: 0 0 0 6px var(--accent-glow);
+  background: var(--color-primary-500);
+  border: 2px solid var(--color-primary-500);
+  box-shadow: 0 0 0 6px var(--focus-ring-color);
   animation: dotPulse 2.5s ease-in-out infinite;
 }
 
 @keyframes dotPulse {
-  0%, 100% { box-shadow: 0 0 0 4px var(--accent-glow); }
+  0%, 100% { box-shadow: 0 0 0 4px var(--focus-ring-color); }
   50% { box-shadow: 0 0 0 10px rgba(91,110,138,0.03); }
 }
 
 .tl-dot.tl-locked {
-  background: var(--surface-warm);
-  border: 2px solid var(--border);
+  background: var(--color-bg-hover);
+  border: 2px solid var(--color-border);
 }
 
 /* 连接线 */
@@ -1280,8 +1265,8 @@ onMounted(async () => {
   transition: background 0.4s;
 }
 
-.tl-line.line-done { background: var(--success); }
-.tl-line.line-pending { background: var(--border); }
+.tl-line.line-done { background: var(--color-success); }
+.tl-line.line-pending { background: var(--color-border); }
 
 /* ═══════════════════════════════════════════
    节点卡片
@@ -1293,9 +1278,9 @@ onMounted(async () => {
 }
 
 .tl-card {
-  background: var(--surface);
+  background: var(--color-bg-card);
   border-radius: 14px;
-  border: 1px solid var(--border-light);
+  border: 1px solid var(--color-border-light);
   margin-left: 20px;
   transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
   overflow: hidden;
@@ -1315,33 +1300,33 @@ onMounted(async () => {
   transition: background 0.25s;
 }
 
-.tl-card.card-active::before { background: var(--accent); }
-.tl-card.card-branching::before { background: var(--warning); }
+.tl-card.card-active::before { background: var(--color-primary-500); }
+.tl-card.card-branching::before { background: var(--color-warning); }
 
 /* done */
 .tl-card.card-done {
   opacity: 0.85;
 }
 .tl-card.card-done:hover {
-  border-color: var(--accent);
+  border-color: var(--color-primary-500);
   opacity: 1;
   cursor: pointer;
 }
 
 /* active */
 .tl-card.card-active {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent-glow), 0 4px 20px rgba(91,110,138,0.06);
+  border-color: var(--color-primary-500);
+  box-shadow: 0 0 0 1px var(--focus-ring-color), 0 4px 20px rgba(91,110,138,0.06);
   cursor: pointer;
 }
 .tl-card.card-active:hover {
-  box-shadow: 0 0 0 1px var(--accent-glow), 0 8px 30px rgba(91,110,138,0.1);
+  box-shadow: 0 0 0 1px var(--focus-ring-color), 0 8px 30px rgba(91,110,138,0.1);
   transform: translateY(-1px);
 }
 
 /* branching */
 .tl-card.card-branching {
-  border-color: var(--warning);
+  border-color: var(--color-warning);
   box-shadow: 0 0 0 1px rgba(200,132,60,0.06), 0 4px 16px rgba(200,132,60,0.04);
   cursor: pointer;
 }
@@ -1379,7 +1364,7 @@ onMounted(async () => {
 .card-num {
   font-size: 12px;
   font-weight: 700;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
   min-width: 24px;
@@ -1388,14 +1373,14 @@ onMounted(async () => {
 .card-name {
   font-size: 16px;
   font-weight: 650;
-  color: var(--ink);
+  color: var(--color-text-primary);
   letter-spacing: -0.2px;
 }
 
 .card-source {
   font-size: 10px;
-  color: var(--accent);
-  background: var(--accent-soft);
+  color: var(--color-primary-500);
+  background: var(--color-primary-50);
   padding: 3px 8px;
   border-radius: 5px;
   font-weight: 600;
@@ -1412,8 +1397,8 @@ onMounted(async () => {
   letter-spacing: 0.3px;
 }
 
-.card-depth.deep { color: #b0702e; background: var(--warning-soft); }
-.card-depth.basic { color: #4a7c65; background: var(--success-soft); }
+.card-depth.deep { color: #b0702e; background: var(--color-warning-light); }
+.card-depth.basic { color: #4a7c65; background: var(--color-success-light); }
 
 .card-meta {
   display: flex;
@@ -1433,12 +1418,12 @@ onMounted(async () => {
 
 .meta-duration {
   font-size: 12px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
 }
 
 .meta-desc {
   font-size: 12px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1458,7 +1443,7 @@ onMounted(async () => {
 
 .locked-hint {
   font-size: 12px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   display: flex;
   align-items: center;
   gap: 5px;
@@ -1471,7 +1456,7 @@ onMounted(async () => {
   align-items: center;
   gap: 8px;
   padding: 10px 22px;
-  background: var(--warning-soft);
+  background: var(--color-warning-light);
   border-top: 1px solid rgba(200,132,60,0.12);
   font-size: 13px;
   color: #8b5e2e;
@@ -1489,8 +1474,8 @@ onMounted(async () => {
    ═══════════════════════════════════════════ */
 .candidate-panel {
   padding: 26px;
-  background: var(--surface);
-  border: 1px solid var(--border-light);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
   border-radius: 14px;
 }
 
@@ -1506,20 +1491,20 @@ onMounted(async () => {
 .candidate-panel-title {
   font-size: 16px;
   font-weight: 650;
-  color: var(--ink);
+  color: var(--color-text-primary);
 }
 
 .candidate-panel-tip {
   font-size: 13px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   margin: 0 0 22px 0;
   line-height: 1.7;
   padding-bottom: 18px;
-  border-bottom: 1px solid var(--border-light);
+  border-bottom: 1px solid var(--color-border-light);
 }
 
 .candidate-panel-tip strong {
-  color: var(--accent);
+  color: var(--color-primary-500);
   font-weight: 600;
 }
 
@@ -1527,7 +1512,7 @@ onMounted(async () => {
 .relation-graph {
   margin-bottom: 20px;
   padding-bottom: 16px;
-  border-bottom: 1px solid var(--border-light);
+  border-bottom: 1px solid var(--color-border-light);
 }
 
 .graph-svg {
@@ -1543,21 +1528,21 @@ onMounted(async () => {
 }
 
 .graph-edge.edge-prereq {
-  stroke: var(--accent);
+  stroke: var(--color-primary-500);
   stroke-width: 1.8;
   stroke-dasharray: none;
   opacity: 0.5;
 }
 
 .graph-edge.edge-assoc {
-  stroke: var(--ink-muted);
+  stroke: var(--color-text-muted);
   stroke-width: 1.2;
   stroke-dasharray: 4 3;
   opacity: 0.4;
 }
 
 .graph-edge.edge-extend {
-  stroke: var(--warning);
+  stroke: var(--color-warning);
   stroke-width: 1;
   stroke-dasharray: 2 4;
   opacity: 0.35;
@@ -1597,14 +1582,14 @@ onMounted(async () => {
 /* 节点标签 */
 .graph-node-label {
   font-size: 10px;
-  fill: var(--ink-muted);
+  fill: var(--color-text-muted);
   transition: fill 0.2s;
   pointer-events: none;
   user-select: none;
 }
 
 .graph-node-group:hover .graph-node-label {
-  fill: var(--ink);
+  fill: var(--color-text-primary);
   font-weight: 600;
 }
 
@@ -1620,7 +1605,7 @@ onMounted(async () => {
   align-items: center;
   gap: 5px;
   font-size: 10px;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
 }
 
 .gleg-line {
@@ -1632,19 +1617,19 @@ onMounted(async () => {
 
 .gleg-line.prereq {
   border-top-style: solid;
-  border-top-color: var(--accent);
+  border-top-color: var(--color-primary-500);
   opacity: 0.5;
 }
 
 .gleg-line.assoc {
   border-top-style: dashed;
-  border-top-color: var(--ink-muted);
+  border-top-color: var(--color-text-muted);
   opacity: 0.5;
 }
 
 .gleg-line.extend {
   border-top-style: dotted;
-  border-top-color: var(--warning);
+  border-top-color: var(--color-warning);
   border-top-width: 2px;
   opacity: 0.5;
 }
@@ -1660,7 +1645,7 @@ onMounted(async () => {
   align-items: center;
   gap: 12px;
   padding: 13px 16px;
-  background: var(--surface-warm);
+  background: var(--color-bg-hover);
   border: 1px solid transparent;
   border-radius: 10px;
   transition: all 0.2s;
@@ -1668,8 +1653,8 @@ onMounted(async () => {
 }
 
 .candidate-ghost-card:hover {
-  background: var(--surface);
-  border-color: var(--border);
+  background: var(--color-bg-card);
+  border-color: var(--color-border);
   box-shadow: 0 2px 8px rgba(0,0,0,0.03);
 }
 
@@ -1677,14 +1662,14 @@ onMounted(async () => {
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 12px;
   font-weight: 650;
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   flex-shrink: 0;
 }
 
@@ -1699,7 +1684,7 @@ onMounted(async () => {
 .cand-name {
   font-size: 14px;
   font-weight: 550;
-  color: var(--ink-secondary);
+  color: var(--color-text-secondary);
   line-height: 1.4;
 }
 
@@ -1717,13 +1702,13 @@ onMounted(async () => {
   border-radius: 4px;
 }
 
-.cand-dur { color: var(--ink-muted); }
+.cand-dur { color: var(--color-text-muted); }
 
 .cand-badge {
   font-size: 11px;
-  color: var(--ink-muted);
-  background: var(--surface);
-  border: 1px solid var(--border-light);
+  color: var(--color-text-muted);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
   padding: 3px 10px;
   border-radius: 5px;
   flex-shrink: 0;
@@ -1736,8 +1721,8 @@ onMounted(async () => {
 .assessment-section { margin-top: 8px; }
 
 .assessment-card {
-  background: var(--surface);
-  border: 1px solid var(--border-light);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
   border-radius: 14px;
   padding: 24px;
 }
@@ -1745,7 +1730,7 @@ onMounted(async () => {
 .dimension-scores h4 {
   margin-bottom: 14px;
   font-size: 16px;
-  color: var(--ink);
+  color: var(--color-text-primary);
 }
 
 .dim-row {
@@ -1757,25 +1742,25 @@ onMounted(async () => {
 .dim-label {
   width: 100px;
   font-size: 13px;
-  color: var(--ink-secondary);
+  color: var(--color-text-secondary);
   flex-shrink: 0;
 }
 
 .assess-trigger {
   text-align: center;
   padding: 56px 24px;
-  background: var(--surface);
-  border: 1px solid var(--border-light);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
   border-radius: 14px;
 }
 
 .assess-trigger h3 {
   margin: 0 0 10px;
   font-size: 20px;
-  color: var(--ink);
+  color: var(--color-text-primary);
 }
 .assess-trigger p {
-  color: var(--ink-muted);
+  color: var(--color-text-muted);
   margin: 0 0 24px;
   font-size: 15px;
 }
@@ -1785,9 +1770,9 @@ onMounted(async () => {
    ═══════════════════════════════════════════ */
 .log-item { font-size: 13px; }
 .log-header { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-.log-version { color: var(--accent); font-weight: 600; font-size: 12px; }
-.log-time { color: var(--ink-muted); font-size: 12px; }
-.log-summary { margin: 4px 0 8px; color: var(--ink-secondary); line-height: 1.6; }
+.log-version { color: var(--color-primary-500); font-weight: 600; font-size: 12px; }
+.log-time { color: var(--color-text-muted); font-size: 12px; }
+.log-summary { margin: 4px 0 8px; color: var(--color-text-secondary); line-height: 1.6; }
 .log-adjustments { margin-top: 4px; }
 .adj-row { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 13px; }
 
@@ -1836,8 +1821,8 @@ onMounted(async () => {
     margin: 0;
     padding: 0 12px;
     border: none;
-    border-left: 1px solid var(--border-light);
-    border-right: 1px solid var(--border-light);
+    border-left: 1px solid var(--color-border-light);
+    border-right: 1px solid var(--color-border-light);
   }
   .overview-nodes { display: none; }
   .overview-legend { display: none; }

@@ -20,8 +20,10 @@ import {
   WarningOutlined,
   MobileOutlined,
 } from "@ant-design/icons-vue";
+import { notifyError } from "@/utils/notify";
 import { useAuthStore } from "@/stores/auth";
 import { useProfileStore } from "@/stores/profile";
+import { useCourseStore } from "@/stores/course";
 import { getCourseProgress, getCurrentPath, type CourseProgress } from "@/api/path";
 import { getCourseAssessment, type CourseAssessmentResult } from "@/api/assessment";
 import client from "@/api/client";
@@ -31,6 +33,7 @@ use([RadarChart, TooltipComponent, LegendComponent, CanvasRenderer]);
 
 const authStore = useAuthStore();
 const profileStore = useProfileStore();
+const courseStore = useCourseStore();
 const router = useRouter();
 
 const loading = ref(true);
@@ -114,16 +117,17 @@ onMounted(async () => {
       if (profileRes.data.code === 0 && profileRes.data.data) {
         profileStore.setProfile(profileRes.data.data);
       }
-    } catch { /* ignore */ }
+    } catch (e) { console.warn("[ProfileCardView] profile fetch error", e); }
   }
 
   // 并行加载
+  const cid = courseStore.activeCourseId;
   const results = await Promise.allSettled([
-    getCourseProgress(1).catch(() => null),
-    getCurrentPath(1).catch(() => null),
-    getCourseAssessment(1).catch(() => null),
+    getCourseProgress(cid).catch(() => null),
+    getCurrentPath(cid).catch(() => null),
+    getCourseAssessment(cid).catch(() => null),
     client.get<ApiResponse<any[]>>("/api/profile/versions").catch(() => null),
-    client.get<ApiResponse<any>>("/api/profile/radar?course_id=1").catch(() => null),
+    client.get<ApiResponse<any>>(`/api/profile/radar?course_id=${cid}`).catch(() => null),
   ]);
 
   if (results[0].status === "fulfilled" && results[0].value?.data?.code === 0) {
@@ -140,11 +144,11 @@ onMounted(async () => {
   }
   // 学习统计
   try {
-    const ov = await client.get<ApiResponse<any>>("/api/statistics/overview?course_id=1");
+    const ov = await client.get<ApiResponse<any>>(`/api/statistics/overview?course_id=${cid}`);
     if (ov.data.code === 0 && ov.data.data) {
       studyDays.value = ov.data.data.study_days || 0;
     }
-  } catch { }
+  } catch (e) { console.warn("[ProfileCardView] stats fetch error", e); }
 
   loading.value = false;
 });
@@ -173,7 +177,7 @@ function dimensionLabel(key: string): string {
     <a-spin :spinning="loading">
       <!-- 无画像空状态 -->
       <div v-if="!profile" class="empty-state">
-        <IdcardOutlined style="font-size: 64px; color: #d9d9d9; margin-bottom: 20px;" />
+        <IdcardOutlined style="font-size: 64px; color: var(--color-text-muted); margin-bottom: 20px;" />
         <h2>尚未完成画像采集</h2>
         <p>与 AI 导师对话，生成你的专属学习画像</p>
         <a-button type="primary" size="large" @click="router.push('/profile/chat')">
@@ -191,9 +195,9 @@ function dimensionLabel(key: string): string {
               <v-chart :option="radarOption" autoresize style="width: 100%; height: 320px;" />
             </div>
             <div v-else class="radar-empty">
-              <RiseOutlined style="font-size: 48px; color: #d9d9d9; margin-bottom: 12px;" />
+              <RiseOutlined style="font-size: 48px; color: var(--color-text-muted); margin-bottom: 12px;" />
               <p>暂无掌握度数据</p>
-              <span style="font-size: 12px; color: #bbb;">完成节点评估后，这里将展示各方向的掌握情况与课程要求的对比</span>
+              <span style="font-size: var(--text-xs); color: var(--color-text-muted);">完成节点评估后，这里将展示各方向的掌握情况与课程要求的对比</span>
             </div>
           </div>
 
@@ -229,23 +233,23 @@ function dimensionLabel(key: string): string {
             <!-- 学习概况 -->
             <div class="stats-row">
               <div class="stat-mini">
-                <CalendarOutlined style="color: #2d8c5e;" />
+                <CalendarOutlined style="color: var(--color-primary-500);" />
                 <span class="stat-num">{{ progress?.completed_nodes_count ?? '—' }}</span>
                 <span class="stat-lbl">完成节点</span>
               </div>
               <div class="stat-mini">
-                <TrophyOutlined style="color: #f59e0b;" />
+                <TrophyOutlined style="color: var(--color-warning);" />
                 <span class="stat-num">{{ assessment?.overall_score ?? '—' }}</span>
                 <span class="stat-lbl">评估均分</span>
               </div>
               <div class="stat-mini">
-                <FireOutlined style="color: #ef4444;" />
-                <span class="stat-num">{{ streakDays || '—' }}<span v-if="streakDays" style="font-size:12px;color:var(--color-text-muted);">天</span></span>
+                <FireOutlined style="color: var(--color-error);" />
+                <span class="stat-num">{{ streakDays || '—' }}<span v-if="streakDays" style="font-size:var(--text-xs);color:var(--color-text-muted);">天</span></span>
                 <span class="stat-lbl">连续学习</span>
               </div>
               <div class="stat-mini">
-                <BookOutlined style="color: #22c55e;" />
-                <span class="stat-num">{{ studyDays || '—' }}<span v-if="studyDays" style="font-size:12px;color:var(--color-text-muted);">天</span></span>
+                <BookOutlined style="color: var(--color-success);" />
+                <span class="stat-num">{{ studyDays || '—' }}<span v-if="studyDays" style="font-size:var(--text-xs);color:var(--color-text-muted);">天</span></span>
                 <span class="stat-lbl">学习天数</span>
               </div>
             </div>
@@ -530,7 +534,7 @@ function dimensionLabel(key: string): string {
 
 .version-section :deep(.ant-collapse-item) {
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   margin-bottom: 8px;
   overflow: hidden;
 }
@@ -545,7 +549,7 @@ function dimensionLabel(key: string): string {
 }
 
 .vp-ver {
-  font-weight: 700; font-size: 15px; color: var(--color-text-primary);
+  font-weight: 700; font-size: var(--text-md); color: var(--color-text-primary);
   font-variant-numeric: tabular-nums;
 }
 

@@ -9,14 +9,17 @@ import client from "@/api/client";
 import type { ApiResponse } from "@/types/auth";
 import { useAuthStore } from "@/stores/auth";
 import { useProfileStore } from "@/stores/profile";
+import { useCourseStore } from "@/stores/course";
 import { getCurrentPath, getCourseProgress, type CourseProgress } from "@/api/path";
 import { getCourseAssessment, type CourseAssessmentResult } from "@/api/assessment";
 import { listMaterials } from "@/api/knowledge";
 import { getGraphData } from "@/api/knowledgeGraph";
+import { getFeedbackEvents } from "@/api/feedback";
 
 const router = useRouter();
 const authStore = useAuthStore();
 const profileStore = useProfileStore();
+const courseStore = useCourseStore();
 
 const loading = ref(true);
 const progress = ref<CourseProgress | null>(null);
@@ -57,7 +60,7 @@ const guideSteps = computed(() => [
   { num: "01", title: "采集画像", desc: "与 AI 导师对话，让系统了解你的学习背景与目标", path: "/profile/chat", done: hasProfile.value, icon: "🎯" },
   { num: "02", title: "上传教材", desc: "拖拽课程 PDF，自动解析并构建知识库", path: "/knowledge", done: materialCount.value > 0, icon: "📚" },
   { num: "03", title: "构建图谱", desc: "AI 自动抽取知识点关系，生成可视化知识网络", path: "/knowledge-graph", done: hasGraph.value, icon: "🔗" },
-  { num: "04", title: "开始学习", desc: "系统为你规划个性化路径，开启高效学习之旅", path: "/learning/1", done: progress.value !== null, icon: "🗺️" },
+  { num: "04", title: "开始学习", desc: "系统为你规划个性化路径，开启高效学习之旅", path: `/learning/${courseStore.activeCourseId}`, done: progress.value !== null, icon: "🗺️" },
 ]);
 
 const ringCircumference = 2 * Math.PI * 46;
@@ -79,6 +82,7 @@ const goalPercent = computed(() => Math.min(100, Math.round((todayProgress.value
 // 待复习数量
 const wrongCount = ref(0);
 const weakCount = computed(() => assessment.value?.weakness_areas?.length ?? 0);
+const calendarData = ref<any[]>([]);
 
 // 学习建议（轮换）
 const tips = [
@@ -94,11 +98,14 @@ const currentTip = computed(() => tips[tipIndex.value]);
 
 // 快捷入口
 const shortcuts = [
-  { icon: "🗺️", label: "继续学习", path: "/learning/1" },
+  { icon: "🗺️", label: "继续学习", path: `/learning/${courseStore.activeCourseId}` },
   { icon: "💬", label: "智能辅导", path: "/tutor" },
   { icon: "📚", label: "上传教材", path: "/knowledge" },
   { icon: "📊", label: "学习统计", path: "/statistics" },
 ];
+
+// 最近活动（从 feedback events 获取）
+const recentActivities = ref<Array<{ icon: string; color: string; msg: string; when: string }>>([]);
 
 onMounted(async () => {
   if (!authStore.user) await authStore.fetchUser();
@@ -106,20 +113,25 @@ onMounted(async () => {
     try {
       const r = await client.get<ApiResponse<any>>("/api/profile/me");
       if (r.data.code === 0 && r.data.data) profileStore.setProfile(r.data.data);
-    } catch { }
+    } catch (e) { console.warn("[DashboardView] profile fetch error", e); }
   }
-  const [pathR, assessR, matsR, graphR, statsR, calR] = await Promise.allSettled([
-    getCurrentPath(1).catch(() => null), getCourseAssessment(1).catch(() => null),
-    listMaterials().catch(() => null), getGraphData().catch(() => null),
-    client.get<ApiResponse<any>>("/api/statistics/overview?course_id=1").catch(() => null),
-    client.get<ApiResponse<any[]>>("/api/statistics/calendar?course_id=1").catch(() => null),
+
+  const cid = courseStore.activeCourseId;
+  const [pathR, assessR, matsR, graphR, statsR, calR, feedbackR] = await Promise.allSettled([
+    getCurrentPath(cid).catch(() => null),
+    getCourseAssessment(cid).catch(() => null),
+    listMaterials(cid).catch(() => null),
+    getGraphData(cid).catch(() => null),
+    client.get<ApiResponse<any>>(`/api/statistics/overview?course_id=${cid}`).catch(() => null),
+    client.get<ApiResponse<any[]>>(`/api/statistics/calendar?course_id=${cid}`).catch(() => null),
+    getFeedbackEvents(cid, 5).catch(() => null),
   ]);
+
   if (pathR.status === "fulfilled" && pathR.value?.data?.code === 0) {
     const d = pathR.value.data.data;
     if (d) {
-      const progR = await getCourseProgress(1).catch(() => null);
+      const progR = await getCourseProgress(cid).catch(() => null);
       if (progR?.data?.code === 0) progress.value = progR.data.data;
-      // 找当前 active 节点
       const active = d.nodes?.find((n: any) => n.status === "active");
       if (active) activeNode.value = active;
     }
@@ -127,7 +139,8 @@ onMounted(async () => {
   if (assessR.status === "fulfilled" && assessR.value?.data?.code === 0) assessment.value = assessR.value.data.data;
   if (matsR.status === "fulfilled" && matsR.value?.data?.code === 0) materialCount.value = (matsR.value.data.data || []).length;
   if (graphR.status === "fulfilled" && graphR.value?.data?.code === 0) hasGraph.value = (graphR.value.data.data?.nodes || []).length > 0;
-  // 统计
+
+  // 统计数据
   if (calR.status === "fulfilled" && calR.value?.data?.code === 0) {
     const cal = (calR.value.data.data || []) as any[];
     todaySeconds.value = cal.filter((d: any) => d.date === todayStr).reduce((s: number, d: any) => s + (d.seconds || 0), 0);
@@ -139,12 +152,30 @@ onMounted(async () => {
       seconds: weekData.reduce((s: number, d: any) => s + (d.seconds || 0), 0),
       nodes: progress.value?.completed_nodes_count ?? 0,
     };
+    // 构建日历数据
+    calendarData.value = cal;
   }
-  // 错题数
-  try {
-    const wr = await client.get<ApiResponse<any[]>>("/api/wrong-answers").catch(() => null);
-    if (wr?.data?.code === 0) wrongCount.value = (wr.data.data || []).filter((x: any) => !x.reviewed).length;
-  } catch { }
+
+  // 最近活动（从 feedback events 构建）
+  if (feedbackR.status === "fulfilled" && feedbackR.value?.data?.code === 0) {
+    const events = feedbackR.value.data.data?.events || [];
+    recentActivities.value = events.map((e: any) => {
+      const typeMap: Record<string, { icon: string; color: string }> = {
+        node_passed: { icon: "✓", color: "#2d8c5e" },
+        node_unlocked: { icon: "🔓", color: "#3b82f6" },
+        resource_generated: { icon: "📦", color: "#f0ad4e" },
+        profile_updated: { icon: "👤", color: "#7c3aed" },
+        assessment_completed: { icon: "📊", color: "#c7512e" },
+      };
+      const meta = typeMap[e.event_type] || { icon: "•", color: "#999" };
+      const timeDiff = Date.now() - new Date(e.created_at).getTime();
+      const when = timeDiff < 3600000 ? `${Math.floor(timeDiff / 60000)}分钟前`
+        : timeDiff < 86400000 ? `${Math.floor(timeDiff / 3600000)}小时前`
+        : `${Math.floor(timeDiff / 86400000)}天前`;
+      return { ...meta, msg: e.result_data?.summary || e.event_type, when };
+    });
+  }
+
   loading.value = false;
 });
 </script>
@@ -268,7 +299,7 @@ onMounted(async () => {
           </div>
 
           <div class="mid-cards">
-            <div class="continue-block" @click="router.push('/learning/1')">
+            <div class="continue-block" @click="router.push(`/learning/${courseStore.activeCourseId}`)">
               <span class="cb-label">继续学习</span>
               <span class="cb-course">机器学习</span>
               <span class="cb-stat">{{ progress?.completed_nodes_count ?? 0 }} / {{ progress?.total_nodes_count ?? 0 }} 节点</span>
@@ -277,7 +308,7 @@ onMounted(async () => {
 
             <div class="quick-stats">
               <div class="qs-item">
-                <span class="qs-dot" style="background:#22c55e" />
+                <span class="qs-dot" style="background:var(--color-success)" />
                 <span class="qs-text">已通过 {{ progress?.completed_nodes_count ?? 0 }} 个节点</span>
               </div>
               <div class="qs-item" v-if="activeNode">
@@ -286,7 +317,7 @@ onMounted(async () => {
                 <a-button size="small" type="link" @click="router.push('/learning/1/node/' + activeNode.id)">去学习 →</a-button>
               </div>
               <div class="qs-item" v-if="assessment?.weakness_areas?.length">
-                <span class="qs-dot" style="background:#f59e0b" />
+                <span class="qs-dot" style="background:var(--color-warning)" />
                 <span class="qs-text">{{ assessment.weakness_areas.length }} 个薄弱点需复习</span>
               </div>
             </div>
@@ -301,7 +332,7 @@ onMounted(async () => {
               <div class="cal-weekdays"><span v-for="d in ['一','二','三','四','五','六','日']" :key="d">{{ d }}</span></div>
               <div class="cal-cells">
                 <div v-for="i in 35" :key="i" class="cal-day"
-                  :class="{ filled: i <= 12 || (i > 15 && i <= 21), today: i === 22 }" />
+                  :class="{ filled: calendarData.some((d: any) => d.seconds > 0 && new Date(d.date).getDate() === ((i - 1) % 31) + 1), today: new Date().getDate() === ((i - 1) % 31) + 1 }" />
               </div>
             </div>
             <div class="cal-note">
@@ -313,21 +344,11 @@ onMounted(async () => {
 
           <div class="activity-panel">
             <h4 class="panel-hd">最近活动</h4>
-            <div v-if="progress && progress.completed_nodes_count > 0" class="act-list">
-              <div class="act-row">
-                <span class="act-marker" style="background:#c7512e" />
-                <span class="act-msg">完成了 <b>决策树</b> 节点评估，得分 85</span>
-                <span class="act-when">2h前</span>
-              </div>
-              <div class="act-row">
-                <span class="act-marker" style="background:#c8843c" />
-                <span class="act-msg"><b>神经网络</b> 节点已解锁</span>
-                <span class="act-when">昨天</span>
-              </div>
-              <div class="act-row">
-                <span class="act-marker" style="background:#5c8d7a" />
-                <span class="act-msg">资源生成完成：<b>SVM 习题集</b></span>
-                <span class="act-when">昨天</span>
+            <div v-if="recentActivities.length > 0" class="act-list">
+              <div v-for="(act, i) in recentActivities" :key="i" class="act-row">
+                <span class="act-marker" :style="{ background: act.color }" />
+                <span class="act-msg" v-html="act.msg" />
+                <span class="act-when">{{ act.when }}</span>
               </div>
             </div>
             <div v-else class="act-empty">开始学习后这里会显示活动记录</div>
@@ -425,17 +446,8 @@ onMounted(async () => {
    ════════════════════════════════════ */
 
 .dashboard {
-  --primary: #2d8c5e;
-  --primary-light: #e8f5ee;
-  --accent: #f0ad4e;
-  --accent-light: #fef9f0;
-  --ink: #1a1a1a;
-  --ink-light: #666;
-  --ink-muted: #999;
-  --bg: #f5f6f7;
-  --surface: #fff;
-  --border: #e8e8e8;
-  --border-light: #f0f0f0;
+  --accent-soft: var(--color-warning-light);
+  --gold: var(--color-warning);
 
   max-width: 1100px;
   margin: 0 auto;
@@ -457,14 +469,14 @@ onMounted(async () => {
   font-size: 38px;
   font-weight: 600;
   line-height: 1.3;
-  color: var(--ink);
+  color: var(--color-text-primary);
   letter-spacing: 2px;
 }
 
 .hero-desc {
   margin: 14px 0 0;
   font-size: 15px;
-  color: var(--ink-light);
+  color: var(--color-text-secondary);
   max-width: 360px;
   line-height: 1.7;
 }
@@ -484,8 +496,8 @@ onMounted(async () => {
   align-items: center;
   gap: 14px;
   padding: 20px 22px;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
   border-radius: 12px;
   box-shadow: var(--shadow-sm);
   transition: all .25s ease;
@@ -496,7 +508,7 @@ onMounted(async () => {
 @keyframes tileIn { from { opacity: 0; transform: translateY(10px); } }
 
 .guide-tile.current {
-  border-color: var(--accent);
+  border-color: var(--color-warning);
   box-shadow: 0 0 0 3px rgba(199,81,46,.05), var(--shadow-md);
   cursor: pointer;
 }
@@ -504,27 +516,27 @@ onMounted(async () => {
   box-shadow: 0 0 0 3px rgba(199,81,46,.1), var(--shadow-lg);
   transform: translateY(-1px);
 }
-.guide-tile.done { opacity: .55; border-color: var(--primary); }
+.guide-tile.done { opacity: .55; border-color: var(--color-primary-500); }
 
 .tile-num {
   width: 34px; height: 34px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
   font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 600;
-  color: var(--ink-light); background: var(--border-light);
-  border: 1.5px solid var(--border); flex-shrink: 0;
+  color: var(--color-text-secondary); background: var(--color-border-light);
+  border: 1.5px solid var(--color-border); flex-shrink: 0;
 }
-.guide-tile.current .tile-num { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-.guide-tile.done .tile-num { border-color: var(--primary); color: var(--primary); background: var(--primary-light); }
+.guide-tile.current .tile-num { border-color: var(--color-warning); color: var(--color-warning); background: var(--accent-soft); }
+.guide-tile.done .tile-num { border-color: var(--color-primary-500); color: var(--color-primary-500); background: var(--color-primary-50); }
 
 .tile-icon { font-size: 22px; flex-shrink: 0; }
 .tile-body { flex: 1; min-width: 0; }
-.tile-title { font-size: 14px; font-weight: 600; color: var(--ink); margin: 0 0 2px; }
-.tile-desc { font-size: 12px; color: var(--ink-light); margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-title { font-size: 14px; font-weight: 600; color: var(--color-text-primary); margin: 0 0 2px; }
+.tile-desc { font-size: 12px; color: var(--color-text-secondary); margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .tile-status { flex-shrink: 0; }
-.tile-check { display: inline-flex; width: 26px; height: 26px; border-radius: 50%; background: var(--primary); color: #fff; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
+.tile-check { display: inline-flex; width: 26px; height: 26px; border-radius: 50%; background: var(--color-primary-500); color: #fff; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
 .tile-lock { font-size: 15px; opacity: .4; }
-.tile-go { font-size: 13px; color: var(--accent); font-weight: 600; display: flex; align-items: center; gap: 4px; }
+.tile-go { font-size: 13px; color: var(--color-warning); font-weight: 600; display: flex; align-items: center; gap: 4px; }
 
 /* ═══════════ 老用户·顶行 ═══════════ */
 .top-row {
@@ -539,19 +551,19 @@ onMounted(async () => {
 .grt-heading {
   margin: 0 0 6px;
   font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  font-size: 30px; font-weight: 600; color: var(--ink);
+  font-size: 30px; font-weight: 600; color: var(--color-text-primary);
   letter-spacing: 2px;
 }
 .grt-sub {
-  margin: 0; font-size: 14px; color: var(--ink-light);
+  margin: 0; font-size: 14px; color: var(--color-text-secondary);
   display: flex; align-items: center; gap: 5px;
 }
-.grt-fire { color: var(--accent); font-size: 16px; }
+.grt-fire { color: var(--color-warning); font-size: 16px; }
 
 .metric-cards { display: flex; gap: 12px; flex-shrink: 0; }
 .metric {
   display: flex; align-items: center; gap: 10px;
-  background: var(--surface); border: 1px solid var(--border);
+  background: var(--color-bg-card); border: 1px solid var(--color-border);
   border-radius: 12px; padding: 14px 18px; box-shadow: var(--shadow-sm);
   min-width: 130px;
 }
@@ -562,10 +574,10 @@ onMounted(async () => {
 .metric-info { display: flex; flex-direction: column; }
 .metric-val {
   font-family: 'Playfair Display', serif; font-size: 22px; font-weight: 700;
-  color: var(--ink); line-height: 1;
+  color: var(--color-text-primary); line-height: 1;
 }
-.metric-val small { font-size: 13px; font-weight: 500; color: var(--ink-light); }
-.metric-lbl { font-size: 11px; color: var(--ink-light); margin-top: 2px; }
+.metric-val small { font-size: 13px; font-weight: 500; color: var(--color-text-secondary); }
+.metric-lbl { font-size: 11px; color: var(--color-text-secondary); margin-top: 2px; }
 
 /* ═══════════ 老用户·中行 ═══════════ */
 .mid-row {
@@ -585,36 +597,36 @@ onMounted(async () => {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
 }
 .ph-pct {
-  font-family: 'Playfair Display', serif; font-size: 28px; font-weight: 700; color: var(--ink); line-height: 1;
+  font-family: 'Playfair Display', serif; font-size: 28px; font-weight: 700; color: var(--color-text-primary); line-height: 1;
 }
-.ph-pct small { font-size: 14px; font-weight: 500; color: var(--ink-light); }
-.ph-lbl { font-size: 11px; color: var(--ink-light); margin-top: 2px; }
+.ph-pct small { font-size: 14px; font-weight: 500; color: var(--color-text-secondary); }
+.ph-lbl { font-size: 11px; color: var(--color-text-secondary); margin-top: 2px; }
 
 .mid-cards { flex: 1; display: flex; flex-direction: column; gap: 14px; }
 
 .continue-block {
   display: flex; align-items: center; gap: 16px;
-  background: var(--surface); border: 1px solid var(--border);
+  background: var(--color-bg-card); border: 1px solid var(--color-border);
   border-radius: 14px; padding: 22px 26px; box-shadow: var(--shadow-md);
   cursor: pointer; transition: all .25s ease;
 }
 .continue-block:hover {
-  box-shadow: var(--shadow-lg); transform: translateY(-2px); border-color: var(--accent);
+  box-shadow: var(--shadow-lg); transform: translateY(-2px); border-color: var(--color-warning);
 }
 .cb-label {
   font-size: 10px; text-transform: uppercase; letter-spacing: 2px;
-  color: var(--accent); font-weight: 700; background: var(--accent-soft);
+  color: var(--color-warning); font-weight: 700; background: var(--accent-soft);
   padding: 4px 10px; border-radius: 6px;
 }
-.cb-course { font-size: 18px; font-weight: 600; color: var(--ink); font-family: 'Playfair Display', serif; }
-.cb-stat { font-size: 13px; color: var(--ink-light); flex: 1; }
-.cb-cta { font-size: 13px; color: var(--accent); font-weight: 600; display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.cb-course { font-size: 18px; font-weight: 600; color: var(--color-text-primary); font-family: 'Playfair Display', serif; }
+.cb-stat { font-size: 13px; color: var(--color-text-secondary); flex: 1; }
+.cb-cta { font-size: 13px; color: var(--color-warning); font-weight: 600; display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 
 .quick-stats {
   display: flex; gap: 14px;
 }
 .qs-item {
-  display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-light);
+  display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--color-text-secondary);
 }
 .qs-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 
@@ -627,40 +639,40 @@ onMounted(async () => {
 }
 
 .calendar-panel, .activity-panel {
-  background: var(--surface); border: 1px solid var(--border);
+  background: var(--color-bg-card); border: 1px solid var(--color-border);
   border-radius: 14px; padding: 22px 24px; box-shadow: var(--shadow-sm);
 }
 
 .panel-hd {
   font-family: 'Playfair Display', serif; font-size: 15px;
-  font-weight: 600; color: var(--ink); margin: 0 0 16px;
+  font-weight: 600; color: var(--color-text-primary); margin: 0 0 16px;
 }
 
 .cal-weekdays { display: grid; grid-template-columns: repeat(7,1fr); gap: 2px; margin-bottom: 4px; }
-.cal-weekdays span { font-size: 10px; color: var(--ink-light); text-align: center; }
+.cal-weekdays span { font-size: 10px; color: var(--color-text-secondary); text-align: center; }
 .cal-cells { display: grid; grid-template-columns: repeat(7,1fr); gap: 2px; }
-.cal-day { aspect-ratio: 1; border-radius: 2px; background: var(--border-light); }
-.cal-day.filled { background: var(--ink); opacity: .55; }
-.cal-day.today { background: var(--accent); opacity: .85; }
+.cal-day { aspect-ratio: 1; border-radius: 2px; background: var(--color-border-light); }
+.cal-day.filled { background: var(--color-text-primary); opacity: .55; }
+.cal-day.today { background: var(--color-warning); opacity: .85; }
 
-.cal-note { display: flex; gap: 12px; font-size: 11px; color: var(--ink-light); margin-top: 10px; align-items: center; }
+.cal-note { display: flex; gap: 12px; font-size: 11px; color: var(--color-text-secondary); margin-top: 10px; align-items: center; }
 .cal-note-dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 3px; }
-.cal-note-dot.empty { background: var(--border-light); }
-.cal-note-dot.filled { background: var(--ink); opacity: .55; }
-.cal-note-dot.today { background: var(--accent); opacity: .85; }
+.cal-note-dot.empty { background: var(--color-border-light); }
+.cal-note-dot.filled { background: var(--color-text-primary); opacity: .55; }
+.cal-note-dot.today { background: var(--color-warning); opacity: .85; }
 
 .act-list { display: flex; flex-direction: column; gap: 12px; }
 .act-row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
 .act-marker { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
-.act-msg { flex: 1; color: var(--ink); }
+.act-msg { flex: 1; color: var(--color-text-primary); }
 .act-msg b { font-weight: 600; }
-.act-when { color: var(--ink-light); font-size: 11px; flex-shrink: 0; }
-.act-empty { font-size: 13px; color: var(--ink-light); text-align: center; padding: 28px 0; }
+.act-when { color: var(--color-text-secondary); font-size: 11px; flex-shrink: 0; }
+.act-empty { font-size: 13px; color: var(--color-text-secondary); text-align: center; padding: 28px 0; }
 
 /* 复习条 */
 .review-strip {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 12px 18px; background: var(--accent-light);
+  padding: 12px 18px; background: var(--color-warning-light);
   border-left: 3px solid var(--gold); border-radius: 0 10px 10px 0;
   font-size: 13px; color: #6b4a1e;
 }
@@ -680,7 +692,7 @@ onMounted(async () => {
 
 .weekly-card {
   flex: 1;
-  background: var(--surface); border: 1px solid var(--border);
+  background: var(--color-bg-card); border: 1px solid var(--color-border);
   border-radius: 14px; padding: 22px 24px; box-shadow: var(--shadow-sm);
 }
 
@@ -696,11 +708,11 @@ onMounted(async () => {
 .ws-val {
   display: block;
   font-family: 'Playfair Display', serif; font-size: 28px; font-weight: 700;
-  color: var(--ink); line-height: 1;
+  color: var(--color-text-primary); line-height: 1;
 }
 
 .ws-lbl {
-  font-size: 12px; color: var(--ink-light); margin-top: 4px; display: block;
+  font-size: 12px; color: var(--color-text-secondary); margin-top: 4px; display: block;
 }
 
 .review-strip { flex: 1; }
@@ -714,7 +726,7 @@ onMounted(async () => {
 }
 
 .goal-card, .shortcuts-card {
-  background: var(--surface); border: 1px solid var(--border);
+  background: var(--color-bg-card); border: 1px solid var(--color-border);
   border-radius: 14px; padding: 22px 24px; box-shadow: var(--shadow-sm);
 }
 
@@ -722,32 +734,32 @@ onMounted(async () => {
   display: flex; justify-content: space-between; align-items: center;
 }
 
-.panel-hd { font-family: 'Playfair Display', serif; font-size: 15px; font-weight: 600; color: var(--ink); margin: 0 0 14px; }
+.panel-hd { font-family: 'Playfair Display', serif; font-size: 15px; font-weight: 600; color: var(--color-text-primary); margin: 0 0 14px; }
 
 .goal-edit {
   display: flex; align-items: center; gap: 6px;
-  font-size: 14px; color: var(--ink);
+  font-size: 14px; color: var(--color-text-primary);
 }
 
 .goal-input {
   width: 50px; text-align: center;
-  border: 2px solid var(--accent); border-radius: 8px;
+  border: 2px solid var(--color-warning); border-radius: 8px;
   padding: 4px 8px; font-size: 18px; font-weight: 700;
-  font-family: 'Playfair Display', serif; color: var(--accent);
+  font-family: 'Playfair Display', serif; color: var(--color-warning);
   background: var(--accent-soft); outline: none;
 }
 
 .goal-bar-bg {
-  height: 8px; background: var(--border-light); border-radius: 4px;
+  height: 8px; background: var(--color-border-light); border-radius: 4px;
   margin-bottom: 8px; overflow: hidden;
 }
 
 .goal-bar-fill {
-  height: 100%; background: var(--accent); border-radius: 4px;
+  height: 100%; background: var(--color-warning); border-radius: 4px;
   transition: width .5s ease;
 }
 
-.goal-text { font-size: 13px; color: var(--ink-light); }
+.goal-text { font-size: 13px; color: var(--color-text-secondary); }
 
 /* 快捷入口 */
 .shortcuts-row { display: flex; gap: 10px; }
@@ -760,11 +772,11 @@ onMounted(async () => {
 }
 
 .shortcut-item:hover {
-  background: var(--border-light); border-color: var(--border);
+  background: var(--color-border-light); border-color: var(--color-border);
 }
 
 .sc-icon { font-size: 24px; }
-.sc-label { font-size: 12px; color: var(--ink-light); font-weight: 500; }
+.sc-label { font-size: 12px; color: var(--color-text-secondary); font-weight: 500; }
 
 /* 待复习 + 建议 */
 .review-tip-row {
@@ -775,7 +787,7 @@ onMounted(async () => {
 }
 
 .review-reminder, .tip-card {
-  background: var(--surface); border: 1px solid var(--border);
+  background: var(--color-bg-card); border: 1px solid var(--color-border);
   border-radius: 14px; padding: 22px 24px; box-shadow: var(--shadow-sm);
 }
 
@@ -783,7 +795,7 @@ onMounted(async () => {
 
 .rr-item {
   display: flex; align-items: center; gap: 8px;
-  font-size: 14px; color: var(--ink);
+  font-size: 14px; color: var(--color-text-primary);
 }
 
 .rr-num {
@@ -792,7 +804,7 @@ onMounted(async () => {
 }
 
 .tip-text {
-  font-size: 14px; color: var(--ink-light); line-height: 1.8; margin: 0;
+  font-size: 14px; color: var(--color-text-secondary); line-height: 1.8; margin: 0;
   font-style: italic;
 }
 

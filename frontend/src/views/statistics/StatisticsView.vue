@@ -5,8 +5,11 @@ import {
 } from "@ant-design/icons-vue";
 import { getCourseProgress, type CourseProgress } from "@/api/path";
 import { getCourseAssessment, type CourseAssessmentResult } from "@/api/assessment";
+import { useCourseStore } from "@/stores/course";
 import client from "@/api/client";
 import type { ApiResponse } from "@/types/auth";
+
+const courseStore = useCourseStore();
 
 const progress = ref<CourseProgress | null>(null);
 const assessment = ref<CourseAssessmentResult | null>(null);
@@ -48,11 +51,12 @@ const calendarMonths = computed(() => {
 
 onMounted(async () => {
   try {
+    const cid = courseStore.activeCourseId;
     const [pRes, aRes, ovRes, calRes] = await Promise.all([
-      getCourseProgress(1).catch(() => null),
-      getCourseAssessment(1).catch(() => null),
-      client.get<ApiResponse<any>>("/api/statistics/overview?course_id=1").catch(() => null),
-      client.get<ApiResponse<any[]>>("/api/statistics/calendar?course_id=1").catch(() => null),
+      getCourseProgress(cid).catch(() => null),
+      getCourseAssessment(cid).catch(() => null),
+      client.get<ApiResponse<any>>(`/api/statistics/overview?course_id=${cid}`).catch(() => null),
+      client.get<ApiResponse<any[]>>(`/api/statistics/calendar?course_id=${cid}`).catch(() => null),
     ]);
     if (pRes?.data?.code === 0) progress.value = pRes.data.data;
     if (aRes?.data?.code === 0) assessment.value = aRes.data.data;
@@ -70,25 +74,25 @@ onMounted(async () => {
       <!-- 总览卡片 -->
       <div class="overview-cards">
         <div class="ov-card">
-          <div class="ov-icon" style="background:#eff3ff;"><ClockCircleOutlined style="color:#4f6ef6;font-size:22px;" /></div>
+          <div class="ov-icon ov-icon-info"><ClockCircleOutlined class="ov-icon-svg" /></div>
           <div class="ov-info"><span class="ov-value">{{ totalHours }}<span class="ov-unit">小时</span></span><span class="ov-label">总学习时长</span></div>
         </div>
         <div class="ov-card">
-          <div class="ov-icon" style="background:#f0fdf4;"><TrophyOutlined style="color:#22c55e;font-size:22px;" /></div>
+          <div class="ov-icon ov-icon-success"><TrophyOutlined class="ov-icon-svg" /></div>
           <div class="ov-info">
             <span class="ov-value">{{ progress?.completed_nodes_count ?? '-' }}</span>
             <span class="ov-label">完成节点</span>
           </div>
         </div>
         <div class="ov-card">
-          <div class="ov-icon" style="background:#fef3c7;"><RiseOutlined style="color:#f59e0b;font-size:22px;" /></div>
+          <div class="ov-icon ov-icon-warning"><RiseOutlined class="ov-icon-svg" /></div>
           <div class="ov-info">
             <span class="ov-value">{{ assessment?.overall_score ?? '-' }}<span v-if="assessment" class="ov-unit">分</span></span>
             <span class="ov-label">评估得分</span>
           </div>
         </div>
         <div class="ov-card">
-          <div class="ov-icon" style="background:#fce7f3;"><CalendarOutlined style="color:#ec4899;font-size:22px;" /></div>
+          <div class="ov-icon ov-icon-accent"><CalendarOutlined class="ov-icon-svg" /></div>
           <div class="ov-info"><span class="ov-value">{{ studyDays }}</span><span class="ov-label">学习天数</span></div>
         </div>
       </div>
@@ -110,8 +114,8 @@ onMounted(async () => {
           </div>
         </div>
         <div class="cal-legend">
-          <span class="cal-dot" style="background:#e5e7eb;" /> 未学习
-          <span class="cal-dot" style="background:#4f6ef6;" /> 已学习
+          <span class="cal-dot cal-dot-empty" /> 未学习
+          <span class="cal-dot cal-dot-active" /> 已学习
         </div>
       </div>
 
@@ -121,7 +125,7 @@ onMounted(async () => {
         <div class="dim-list">
           <div v-for="(val, key) in assessment.dimension_scores" :key="key" class="dim-bar-item">
             <span class="dbi-label">{{ key }}</span>
-            <a-progress :percent="val" :size="'small'" :stroke-color="val >= 70 ? '#22c55e' : '#f59e0b'" style="flex:1;margin:0 12px;" />
+            <a-progress :percent="val" :size="'small'" :stroke-color="val >= 70 ? 'var(--color-success)' : 'var(--color-warning)'" style="flex:1;margin:0 12px;" />
             <span class="dbi-score">{{ val }}分</span>
           </div>
         </div>
@@ -131,12 +135,23 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* ════════════════════════════════════
+   StatisticsView — 统一设计系统
+   ════════════════════════════════════ */
 .stats-root { max-width: var(--space-content-max-width); margin: 0 auto; }
 .page-title { font-size: var(--text-2xl); margin-bottom: 24px; }
 
-.overview-cards { display: grid; grid-template-columns: repeat(4,1fr); gap:16px; margin-bottom: 24px; }
-.ov-card { background: var(--color-bg-card); border-radius: var(--radius-md); padding: 20px; box-shadow: var(--shadow-xs); display: flex; align-items: center; gap: 14px; }
+.overview-cards { display: grid; grid-template-columns: repeat(4,1fr); gap: var(--space-section-gap); margin-bottom: 24px; }
+.ov-card { background: var(--color-bg-card); border-radius: var(--radius-md); padding: var(--space-card-padding); box-shadow: var(--shadow-xs); display: flex; align-items: center; gap: 14px; }
 .ov-icon { width: 48px; height: 48px; border-radius: var(--radius-md); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.ov-icon-info { background: var(--color-info-light); }
+.ov-icon-success { background: var(--color-success-light); }
+.ov-icon-warning { background: var(--color-warning-light); }
+.ov-icon-accent { background: var(--color-primary-50); }
+.ov-icon-svg { font-size: var(--text-2xl); color: var(--color-primary-500); }
+.ov-icon-success .ov-icon-svg { color: var(--color-success); }
+.ov-icon-warning .ov-icon-svg { color: var(--color-warning); }
+.ov-icon-accent .ov-icon-svg { color: var(--color-primary-600); }
 .ov-value { font-size: var(--text-2xl); font-weight: 700; display: block; }
 .ov-unit { font-size: var(--text-base); font-weight: 500; color: var(--color-text-secondary); }
 .ov-label { font-size: var(--text-xs); color: var(--color-text-muted); display: block; }
@@ -150,11 +165,13 @@ onMounted(async () => {
 .cal-month-label { font-size: var(--text-xs); color: var(--color-text-secondary); margin-bottom: 4px; display: block; }
 .cal-month-grid { display: flex; gap: 2px; }
 .cal-week { display: flex; flex-direction: column; gap: 2px; }
-.cal-day { width: 14px; height: 14px; border-radius: 3px; background: #e5e7eb; }
+.cal-day { width: 14px; height: 14px; border-radius: var(--radius-xs); background: var(--color-border-light); }
 .cal-day.empty { background: transparent; }
-.cal-day.active { background: #4f6ef6; }
+.cal-day.active { background: var(--color-primary-500); }
 .cal-legend { display: flex; align-items: center; gap: 6px; margin-top: 12px; font-size: var(--text-xs); color: var(--color-text-muted); }
-.cal-dot { width: 12px; height: 12px; border-radius: 2px; display: inline-block; }
+.cal-dot { width: 12px; height: 12px; border-radius: var(--radius-xs); display: inline-block; }
+.cal-dot-empty { background: var(--color-border-light); }
+.cal-dot-active { background: var(--color-primary-500); }
 
 /* 维度 */
 .dim-section { background: var(--color-bg-card); border-radius: var(--radius-md); padding: var(--space-card-padding); box-shadow: var(--shadow-xs); }

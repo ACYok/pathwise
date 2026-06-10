@@ -7,6 +7,7 @@ import {
   ExperimentOutlined, CheckCircleFilled, PlayCircleFilled,
 } from "@ant-design/icons-vue";
 import { message } from "ant-design-vue";
+import { notifyError } from "@/utils/notify";
 import client from "@/api/client";
 import { getCurrentPath, generateBranchContent } from "@/api/path";
 import {
@@ -137,9 +138,9 @@ async function fetchResources(knowledgeNodeId: string) {
             resourcesLoading.value = false;
           }
         }
-      } catch { clearInterval(resourcePollTimer!); resourcePollTimer = null; resourcesLoading.value = false; }
+      } catch (e) { console.warn("[NodeStudyView] resource poll error", e); clearInterval(resourcePollTimer!); resourcePollTimer = null; resourcesLoading.value = false; }
     }, 5000);
-  } catch { resourcesLoading.value = false; }
+  } catch (e) { console.warn("[NodeStudyView] fetchResources error", e); resourcesLoading.value = false; }
 }
 
 // ── 课堂 ──
@@ -158,9 +159,9 @@ async function startClassroomGeneration(topic: string) {
           if (job.status === "succeeded" && job.result) { classroomUrl.value = getClassroomUrl(job.result.classroomId); classroomLoading.value = false; }
           else { classroomError.value = true; classroomLoading.value = false; }
         }
-      } catch { clearClassroomPolling(); classroomError.value = true; classroomLoading.value = false; }
+      } catch (e) { console.warn("[NodeStudyView] classroom poll error", e); clearClassroomPolling(); classroomError.value = true; classroomLoading.value = false; }
     }, 5000);
-  } catch { classroomError.value = true; classroomLoading.value = false; }
+  } catch (e) { console.warn("[NodeStudyView] classroom start error", e); classroomError.value = true; classroomLoading.value = false; }
 }
 
 // ── 评估 ──
@@ -189,11 +190,11 @@ async function submitQuizEval() {
     const { data } = await apiCall;
     if (data.code === 0 && data.data) { evalResult.value = data.data; quizSubmitted.value = true; message[data.data.passed ? "success" : "warning"](`${data.data.passed ? "通过" : "需补强"}，${data.data.score}分`); }
     else message.error(data.message || "评估失败");
-  } catch { message.error("请求失败"); } finally { submittingQuiz.value = false; }
+  } catch (err) { notifyError(err, "评估请求失败"); } finally { submittingQuiz.value = false; }
 }
 async function fetchBranchContent(bId: number) {
   branchContentLoading.value = true;
-  try { const { data } = await generateBranchContent(bId); if (data.code === 0 && data.data) branchContentText.value = data.data.content; } catch { } finally { branchContentLoading.value = false; }
+  try { const { data } = await generateBranchContent(bId); if (data.code === 0 && data.data) branchContentText.value = data.data.content; } catch (e) { console.warn("[NodeStudyView] branch content error", e); } finally { branchContentLoading.value = false; }
 }
 function continueStudy() {
   showCodePractice.value = false; codePracticeResult.value = null; showQuiz.value = false; quizSubmitted.value = false; evalResult.value = null;
@@ -217,7 +218,7 @@ onMounted(async () => {
         } else { startClassroomGeneration(found.knowledge_node_name); fetchResources(found.knowledge_node_id); }
       }
     }
-  } catch { } finally { loading.value = false; }
+  } catch (e) { console.warn("[NodeStudyView] init error", e); } finally { loading.value = false; }
 });
 
 onBeforeUnmount(() => { clearClassroomPolling(); if (resourcePollTimer) clearInterval(resourcePollTimer); stopTimer(); });
@@ -247,7 +248,7 @@ onBeforeUnmount(() => { clearClassroomPolling(); if (resourcePollTimer) clearInt
         <div class="study-main">
           <!-- 节点信息 -->
           <div class="node-header">
-            <BookOutlined style="font-size: 22px; color: #4f6ef6;" />
+            <BookOutlined style="font-size: 22px; color: var(--color-primary-500);" />
             <div>
               <h2>{{ node.knowledge_node_name }}</h2>
               <div class="node-meta-row">
@@ -332,7 +333,7 @@ onBeforeUnmount(() => { clearClassroomPolling(); if (resourcePollTimer) clearInt
               <h4>维度评分</h4>
               <div v-for="(val, key) in evalResult.dimension_scores" :key="key" class="dim-row">
                 <span class="dim-label">{{ dimLabels[key] || key }}</span>
-                <a-progress :percent="val" :size="'small'" :stroke-color="val >= 70 ? '#22c55e' : '#f59e0b'" style="flex:1;margin:0 12px;" />
+                <a-progress :percent="val" :size="'small'" :stroke-color="val >= 70 ? 'var(--color-success)' : 'var(--color-warning)'" style="flex:1;margin:0 12px;" />
                 <span>{{ val }}分</span>
               </div>
             </div>
@@ -349,7 +350,7 @@ onBeforeUnmount(() => { clearClassroomPolling(); if (resourcePollTimer) clearInt
                   <a-tag :color="adj.action === 'skip' ? 'default' : adj.action === 'insert' ? 'green' : adj.action === 'deepen' ? 'orange' : 'blue'" size="small">
                     {{ adj.action === 'skip' ? '跳过' : adj.action === 'insert' ? '新增' : adj.action === 'reorder' ? '排序' : adj.action === 'deepen' ? '深入' : adj.action === 'compress' ? '快速' : adj.action }}
                   </a-tag>
-                  <span style="font-size:13px;color:#6b7280;">{{ adj.reason }}</span>
+                  <span style="font-size:var(--text-sm);color:var(--color-text-secondary);">{{ adj.reason }}</span>
                 </div>
               </div>
             </div>
@@ -370,10 +371,10 @@ onBeforeUnmount(() => { clearClassroomPolling(); if (resourcePollTimer) clearInt
               <a-progress type="circle" :percent="resources.length === 0 ? 0 : resources.length >= 4 ? 100 : resources.length * 25" :width="100" />
             </div>
             <div class="progress-detail">
-              <div class="pd-item"><CheckCircleFilled :style="{ color: resources.length >= 1 ? '#22c55e' : '#d9d9d9' }" /> 文档</div>
-              <div class="pd-item"><CheckCircleFilled :style="{ color: resources.length >= 2 ? '#22c55e' : '#d9d9d9' }" /> 导图</div>
-              <div class="pd-item"><CheckCircleFilled :style="{ color: resources.length >= 3 ? '#22c55e' : '#d9d9d9' }" /> 练习</div>
-              <div class="pd-item"><CheckCircleFilled :style="{ color: resources.length >= 4 ? '#22c55e' : '#d9d9d9' }" /> 代码</div>
+              <div class="pd-item"><CheckCircleFilled :style="{ color: resources.length >= 1 ? 'var(--color-success)' : 'var(--color-text-muted)' }" /> 文档</div>
+              <div class="pd-item"><CheckCircleFilled :style="{ color: resources.length >= 2 ? 'var(--color-success)' : 'var(--color-text-muted)' }" /> 导图</div>
+              <div class="pd-item"><CheckCircleFilled :style="{ color: resources.length >= 3 ? 'var(--color-success)' : 'var(--color-text-muted)' }" /> 练习</div>
+              <div class="pd-item"><CheckCircleFilled :style="{ color: resources.length >= 4 ? 'var(--color-success)' : 'var(--color-text-muted)' }" /> 代码</div>
             </div>
           </div>
 
@@ -453,16 +454,16 @@ onBeforeUnmount(() => { clearClassroomPolling(); if (resourcePollTimer) clearInt
 
 /* 分支内容 */
 .branch-content {
-  background: #fffbeb;
+  background: var(--color-warning-light);
   border-radius: var(--radius-md);
-  border-left: 3px solid #f59e0b;
+  border-left: 3px solid var(--color-warning);
   padding: 16px;
   margin-bottom: 16px;
 }
 
 .branch-content-header {
   font-weight: 600;
-  color: #92400e;
+  color: var(--color-warning-dark);
   margin-bottom: 8px;
 }
 
@@ -547,9 +548,9 @@ onBeforeUnmount(() => { clearClassroomPolling(); if (resourcePollTimer) clearInt
 .path-adjust-notice {
   margin-top: 16px;
   padding: 12px;
-  background: #eff3ff;
+  background: var(--color-primary-50);
   border-radius: var(--radius-md);
-  border: 1px solid #dce5ff;
+  border: 1px solid var(--color-primary-200);
 }
 
 .adj-changes {

@@ -344,6 +344,38 @@ class RLPathPlanTests(unittest.TestCase):
         self.assertEqual(log.trigger_event, "rl_node_passed")
         self.assertEqual(log.path_version, 2)
 
+    def test_path_queries_are_scoped_to_owner(self):
+        from app.models.learning_path import LearningPath, LearningPathNode, PathAdjustmentLog
+        from app.services.path_planner import get_owned_path_adjustments, get_owned_path_detail
+
+        session = self._sqlite_path_session()
+        self.addCleanup(session.close)
+
+        path = LearningPath(user_id=3, course_id=4, knowledge_base_id=1, status="active", path_version=1)
+        session.add(path)
+        session.flush()
+        session.add(LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="machine-learning",
+            order_index=0,
+            status="active",
+            suggested_duration_minutes=30,
+        ))
+        session.add(PathAdjustmentLog(
+            path_id=path.id,
+            trigger_node_id=None,
+            trigger_event="rl_node_passed",
+            adjustments_json="[]",
+            summary="owner only",
+            path_version=2,
+        ))
+        session.commit()
+
+        self.assertIsNotNone(get_owned_path_detail(session, user_id=3, path_id=path.id))
+        self.assertIsNone(get_owned_path_detail(session, user_id=7, path_id=path.id))
+        self.assertEqual(len(get_owned_path_adjustments(session, user_id=3, path_id=path.id)), 1)
+        self.assertEqual(get_owned_path_adjustments(session, user_id=7, path_id=path.id), [])
+
     def test_mastery_merge_failure_preserves_graph_data(self):
         from unittest.mock import patch
 
