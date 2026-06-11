@@ -1,396 +1,567 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, computed } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
-  ArrowLeftOutlined, FileTextOutlined, ApartmentOutlined,
-  FormOutlined, CodeOutlined, ClockCircleOutlined, BookOutlined,
-  ExperimentOutlined, CheckCircleFilled, PlayCircleFilled,
+  ApartmentOutlined,
+  ArrowLeftOutlined,
+  BookOutlined,
+  CheckCircleFilled,
+  ClockCircleOutlined,
+  CodeOutlined,
+  FileTextOutlined,
+  FormOutlined,
+  PauseCircleOutlined,
+  PlayCircleFilled,
+  ReadOutlined,
+  SafetyCertificateOutlined,
+  VideoCameraOutlined,
 } from "@ant-design/icons-vue";
 import { message } from "ant-design-vue";
-import { notifyError } from "@/utils/notify";
 import client from "@/api/client";
-import { getCurrentPath, generateBranchContent } from "@/api/path";
+import { getCurrentPath, generateBranchContent, type PathNode } from "@/api/path";
 import {
-  evaluateNodeWithQuiz, evaluateBranchWithQuiz,
-  type QuizResult, type NodeEvaluationResult, type CodePracticeResult,
+  evaluateBranchWithQuiz,
+  evaluateNodeWithQuiz,
+  type CodePracticeResult,
+  type NodeEvaluationResult,
+  type QuizResult,
 } from "@/api/assessment";
-import { generateClassroom, pollClassroomJob, getClassroomUrl } from "@/api/openmaic";
-import { generateResources, getNodeResources, getGenerationStatus, type ResourceItem } from "@/api/resource";
-import type { PathNode } from "@/api/path";
+import { generateClassroom, getClassroomUrl, pollClassroomJob } from "@/api/openmaic";
+import {
+  generateResources,
+  getGenerationStatus,
+  getNodeResources,
+  type ResourceItem,
+} from "@/api/resource";
 import { renderMarkdown } from "@/utils/markdown";
 import MindMapViewer from "@/components/resource/MindMapViewer.vue";
 import QuizViewer from "@/components/resource/QuizViewer.vue";
-import TutorChatWidget from "@/components/tutor/TutorChatWidget.vue";
 import CodePracticeCard from "@/components/assessment/CodePracticeCard.vue";
+import TutorChatWidget from "@/components/tutor/TutorChatWidget.vue";
+
+type StudyStage = "concept" | "classroom" | "practice" | "assessment";
 
 const route = useRoute();
 const router = useRouter();
-const courseId = Number(route.params.courseId) || 1;
-const nodeId = Number(route.params.nodeId);
-const isBranch = route.query.branch === "1";
+const courseId = computed(() => Number(route.params.courseId) || 1);
+const nodeId = computed(() => Number(route.params.nodeId));
+const isBranch = computed(() => route.query.branch === "1");
 
+const loading = ref(true);
 const node = ref<PathNode | null>(null);
-const branchId = ref<number | null>(null);
-const loading = ref(false);
-const assessmentUnavailable = ref(false);
-const branchContentLoading = ref(false);
-const branchContentText = ref("");
-const showCodePractice = ref(false);
-const codePracticeResult = ref<CodePracticeResult | null>(null);
-const showQuiz = ref(false);
-const quizAnswers = ref<Record<number, string>>({});
-const quizSubmitted = ref(false);
-const evalResult = ref<NodeEvaluationResult | null>(null);
-const submittingQuiz = ref(false);
-const quizQuestions = ref<any[]>([]);
+const branchContent = ref("");
 const resources = ref<ResourceItem[]>([]);
 const resourcesLoading = ref(false);
-const activeResourceTab = ref("doc");
+const activeStage = ref<StudyStage>("concept");
+const activeResource = ref("doc");
+const completedStages = ref<Set<StudyStage>>(new Set());
 const classroomLoading = ref(false);
-const classroomUrl = ref<string | null>(null);
 const classroomError = ref(false);
 const classroomStatus = ref("");
-let pollingTimer: ReturnType<typeof setInterval> | null = null;
-let resourcePollTimer: ReturnType<typeof setInterval> | null = null;
-
-// 学习计时器（持久化）
+const classroomUrl = ref("");
+const codeResult = ref<CodePracticeResult | null>(null);
+const quizQuestions = ref<any[]>([]);
+const quizAnswers = ref<Record<number, string>>({});
+const evaluating = ref(false);
+const evaluation = ref<NodeEvaluationResult | null>(null);
 const studyTime = ref(0);
-let timerInterval: ReturnType<typeof setInterval> | null = null;
+const sessionPaused = ref(false);
+let timer: ReturnType<typeof setInterval> | null = null;
 let sessionId: number | null = null;
-const formattedTime = computed(() => {
-  const h = Math.floor(studyTime.value / 3600);
-  const m = Math.floor((studyTime.value % 3600) / 60);
-  const s = studyTime.value % 60;
-  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-});
+let classroomPoll: ReturnType<typeof setInterval> | null = null;
+let resourcePoll: ReturnType<typeof setInterval> | null = null;
 
-async function startTimer() {
-  if (timerInterval) return;
-  try {
-    const { data } = await client.post("/api/statistics/session/start", null, {
-      params: { course_id: courseId, node_id: nodeId },
-    });
-    if (data.code === 0 && data.data) sessionId = data.data.session_id;
-  } catch { /* ignore */ }
-  timerInterval = setInterval(() => studyTime.value++, 1000);
-}
-async function stopTimer() {
-  if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
-  if (sessionId) {
-    try {
-      await client.post(`/api/statistics/session/${sessionId}/stop`, null, {
-        params: { duration_seconds: studyTime.value },
-      });
-    } catch { /* ignore */ }
-    sessionId = null;
-  }
-}
-
-const resourceTypes = [
-  { key: "doc", label: "讲解文档", icon: FileTextOutlined, color: "#4f6ef6" },
-  { key: "mindmap", label: "思维导图", icon: ApartmentOutlined, color: "#8b5cf6" },
-  { key: "quiz", label: "练习题", icon: FormOutlined, color: "#f59e0b" },
-  { key: "code", label: "代码案例", icon: CodeOutlined, color: "#22c55e" },
+const stages: Array<{ key: StudyStage; label: string }> = [
+  { key: "concept", label: "概念学习" },
+  { key: "classroom", label: "AI 互动课堂" },
+  { key: "practice", label: "实践练习" },
+  { key: "assessment", label: "学习评估" },
 ];
-
-const categoryColors: Record<string, string> = { concept: "blue", technique: "cyan", algorithm: "purple", theory: "orange", tool: "green" };
-const categoryLabels: Record<string, string> = { concept: "概念", technique: "技术", algorithm: "算法", theory: "理论", tool: "工具" };
-const dimLabels: Record<string, string> = {
-  concept_understanding: "概念理解", detail_recall: "细节记忆", application: "应用能力",
-  overall_mastery: "整体掌握", concept_completeness: "体系完整性", practical_ability: "实践能力",
+const resourceTabs = [
+  { key: "doc", label: "讲解文档", icon: FileTextOutlined },
+  { key: "mindmap", label: "思维导图", icon: ApartmentOutlined },
+  { key: "video", label: "视频", icon: VideoCameraOutlined },
+  { key: "quiz", label: "练习题", icon: FormOutlined },
+  { key: "code", label: "代码案例", icon: CodeOutlined },
+];
+const categoryLabels: Record<string, string> = {
+  concept: "概念",
+  technique: "技术",
+  algorithm: "算法",
+  theory: "理论",
+  tool: "工具",
+};
+const dimensionLabels: Record<string, string> = {
+  concept_understanding: "概念理解",
+  detail_recall: "细节记忆",
+  application: "应用能力",
+  overall_mastery: "整体掌握",
+  concept_completeness: "体系完整性",
+  practical_ability: "实践能力",
 };
 
-// ── 资源 ──
-function getResourceByType(type: string): ResourceItem | undefined { return resources.value.find((r) => r.resource_type === type); }
-function renderedContent(res: ResourceItem): string {
-  if (!res.content) return "<p>暂无内容</p>";
-  if (res.resource_type === "quiz") {
-    try {
-      const quiz = JSON.parse(res.content);
-      return (quiz.questions || []).map((q: any, i: number) =>
-        `<div style="margin-bottom:16px;padding:12px;background:#f5f7fa;border-radius:8px;"><p><strong>${i + 1}. [${q.type}] ${q.question}</strong></p>${q.options ? `<p>${q.options.join("<br>")}</p>` : ""}<p style="color:#22c55e;">答案：${q.answer}</p><p style="color:#888;">解析：${q.explanation}</p></div>`
-      ).join("");
-    } catch { return `<pre>${res.content}</pre>`; }
-  }
-  return renderMarkdown(res.content);
+const formattedTime = computed(() => {
+  const hours = Math.floor(studyTime.value / 3600);
+  const minutes = Math.floor((studyTime.value % 3600) / 60);
+  const seconds = studyTime.value % 60;
+  return hours
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
+    : `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+});
+const stageIndex = computed(() => stages.findIndex((stage) => stage.key === activeStage.value));
+const progressPercent = computed(() => evaluation.value?.passed
+  ? 100
+  : Math.round(((stageIndex.value + 0.35) / stages.length) * 100),
+);
+const nextStageLabel = computed(() => stages[stageIndex.value + 1]?.label || "完成学习");
+const currentResource = computed(() => resources.value.find((resource) => resource.resource_type === activeResource.value));
+const goals = computed(() => [
+  { label: "理解当前知识点的核心概念", done: completedStages.value.has("concept"), active: activeStage.value === "concept" },
+  { label: "能够完成代码实践与应用", done: completedStages.value.has("practice"), active: activeStage.value === "practice" },
+  { label: "通过学习评估并更新路径", done: Boolean(evaluation.value?.passed), active: activeStage.value === "assessment" },
+]);
+
+function getResource(type: string) {
+  return resources.value.find((resource) => resource.resource_type === type);
 }
 
-async function fetchResources(knowledgeNodeId: string) {
+function renderedResource(resource?: ResourceItem) {
+  if (!resource?.content) return "";
+  return renderMarkdown(resource.content);
+}
+
+function videoSource(resource?: ResourceItem) {
+  const content = resource?.content?.trim() || "";
+  return /^https?:\/\//.test(content) ? content : "";
+}
+
+function updateCompleted(stage: StudyStage) {
+  completedStages.value = new Set([...completedStages.value, stage]);
+}
+
+async function startSession() {
+  try {
+    const { data } = await client.post("/api/statistics/session/start", null, {
+      params: { course_id: courseId.value, node_id: nodeId.value },
+    });
+    if (data.code === 0 && data.data) sessionId = data.data.session_id;
+  } catch {
+    sessionId = null;
+  }
+  timer = setInterval(() => {
+    if (!sessionPaused.value) studyTime.value += 1;
+  }, 1000);
+}
+
+async function stopSession() {
+  if (timer) clearInterval(timer);
+  timer = null;
+  if (!sessionId) return;
+  try {
+    await client.post(`/api/statistics/session/${sessionId}/stop`, null, {
+      params: { duration_seconds: studyTime.value },
+    });
+  } catch {
+    // Session persistence should not block navigation.
+  }
+  sessionId = null;
+}
+
+async function fetchResources() {
+  if (!node.value) return;
   resourcesLoading.value = true;
   try {
-    const { data } = await getNodeResources(knowledgeNodeId);
-    if (data.code === 0 && data.data) {
-      const resList = (data.data as any).resources;
-      if (resList && resList.length > 0) {
-        resources.value = resList; resourcesLoading.value = false; return;
-      }
+    const { data } = await getNodeResources(node.value.knowledge_node_id);
+    if (data.code === 0 && data.data?.resources?.length) {
+      resources.value = data.data.resources;
+      return;
     }
-    await generateResources(knowledgeNodeId, courseId);
-    resourcePollTimer = setInterval(async () => {
+    await generateResources(node.value.knowledge_node_id, courseId.value);
+    resourcePoll = setInterval(async () => {
+      if (!node.value) return;
       try {
-        const { data: sd } = await getGenerationStatus(knowledgeNodeId);
-        if (sd.code === 0 && sd.data) {
-          if (sd.data.status === "completed" || sd.data.status === "error") {
-            clearInterval(resourcePollTimer!); resourcePollTimer = null;
-            const { data: rd } = await getNodeResources(knowledgeNodeId);
-            if (rd.code === 0 && rd.data) resources.value = (rd.data as any).resources || [];
-            resourcesLoading.value = false;
-          }
+        const status = await getGenerationStatus(node.value.knowledge_node_id);
+        if (status.data.data?.status === "completed" || status.data.data?.status === "error") {
+          if (resourcePoll) clearInterval(resourcePoll);
+          resourcePoll = null;
+          const result = await getNodeResources(node.value.knowledge_node_id);
+          resources.value = result.data.data?.resources || [];
+          resourcesLoading.value = false;
         }
-      } catch (e) { console.warn("[NodeStudyView] resource poll error", e); clearInterval(resourcePollTimer!); resourcePollTimer = null; resourcesLoading.value = false; }
+      } catch {
+        if (resourcePoll) clearInterval(resourcePoll);
+        resourcePoll = null;
+        resourcesLoading.value = false;
+      }
     }, 5000);
-  } catch (e) { console.warn("[NodeStudyView] fetchResources error", e); resourcesLoading.value = false; }
+  } catch {
+    message.warning("学习资源暂时无法加载");
+  } finally {
+    if (!resourcePoll) resourcesLoading.value = false;
+  }
 }
 
-// ── 课堂 ──
-function clearClassroomPolling() { if (pollingTimer) { clearInterval(pollingTimer); pollingTimer = null; } }
-async function startClassroomGeneration(topic: string) {
-  classroomLoading.value = true; classroomError.value = false; classroomStatus.value = "创建中...";
+async function loadBranchContent() {
+  if (!node.value?.branch_id) return;
   try {
-    const { jobId } = await generateClassroom({ requirement: topic });
-    classroomStatus.value = "课堂生成中...";
-    pollingTimer = setInterval(async () => {
+    const { data } = await generateBranchContent(node.value.branch_id);
+    if (data.code === 0 && data.data) branchContent.value = data.data.content;
+  } catch {
+    branchContent.value = "";
+  }
+}
+
+function clearClassroomPoll() {
+  if (classroomPoll) clearInterval(classroomPoll);
+  classroomPoll = null;
+}
+
+async function ensureClassroom() {
+  if (!node.value || classroomUrl.value || classroomLoading.value || isBranch.value) return;
+  classroomLoading.value = true;
+  classroomError.value = false;
+  classroomStatus.value = "正在创建个性化课堂...";
+  try {
+    const { jobId } = await generateClassroom({ requirement: node.value.knowledge_node_name });
+    classroomStatus.value = "AI 正在准备演示内容...";
+    classroomPoll = setInterval(async () => {
       try {
         const job = await pollClassroomJob(jobId);
-        classroomStatus.value = job.message || `生成中...`;
-        if (job.done) {
-          clearClassroomPolling();
-          if (job.status === "succeeded" && job.result) { classroomUrl.value = getClassroomUrl(job.result.classroomId); classroomLoading.value = false; }
-          else { classroomError.value = true; classroomLoading.value = false; }
+        classroomStatus.value = job.message || "课堂生成中...";
+        if (!job.done) return;
+        clearClassroomPoll();
+        if (job.status === "succeeded" && job.result) {
+          classroomUrl.value = getClassroomUrl(job.result.classroomId);
+        } else {
+          classroomError.value = true;
         }
-      } catch (e) { console.warn("[NodeStudyView] classroom poll error", e); clearClassroomPolling(); classroomError.value = true; classroomLoading.value = false; }
+        classroomLoading.value = false;
+      } catch {
+        clearClassroomPoll();
+        classroomError.value = true;
+        classroomLoading.value = false;
+      }
     }, 5000);
-  } catch (e) { console.warn("[NodeStudyView] classroom start error", e); classroomError.value = true; classroomLoading.value = false; }
+  } catch {
+    classroomError.value = true;
+    classroomLoading.value = false;
+  }
 }
 
-// ── 评估 ──
-function extractQuizQuestions(): any[] {
-  const quizRes = getResourceByType("quiz");
-  if (!quizRes?.content) return [];
-  try { return JSON.parse(quizRes.content).questions || []; } catch { return []; }
+function extractQuiz() {
+  const quiz = getResource("quiz");
+  if (!quiz?.content) return [];
+  try {
+    return JSON.parse(quiz.content).questions || [];
+  } catch {
+    return [];
+  }
 }
-function startEvalFlow() {
-  quizQuestions.value = extractQuizQuestions();
-  if (quizQuestions.value.length === 0) { assessmentUnavailable.value = true; message.warning("评估题尚未生成完成"); return; }
-  assessmentUnavailable.value = false;
-  showCodePractice.value = true; codePracticeResult.value = null;
+
+function enterStage(stage: StudyStage) {
+  const requestedIndex = stages.findIndex((item) => item.key === stage);
+  const maxReachable = completedStages.value.size + 1;
+  if (requestedIndex > maxReachable) {
+    message.info("请先完成当前学习阶段");
+    return;
+  }
+  activeStage.value = stage;
 }
-function handleCodeSubmit(result: CodePracticeResult) { codePracticeResult.value = result; showCodePractice.value = false; showQuiz.value = true; quizAnswers.value = {}; quizSubmitted.value = false; evalResult.value = null; }
-function handleCodeSkip() { codePracticeResult.value = null; showCodePractice.value = false; showQuiz.value = true; quizAnswers.value = {}; quizSubmitted.value = false; evalResult.value = null; }
-async function submitQuizEval() {
-  if (submittingQuiz.value) return; submittingQuiz.value = true;
-  const results: QuizResult[] = quizQuestions.value.map((q: any, i: number) => {
-    const sa = (quizAnswers.value[i] || "").trim(); const ca = (q.answer || "").trim();
-    return { question: q.question || "", student_answer: sa, correct_answer: ca,
-      is_correct: q.type === "choice" && q.options?.length > 0 ? sa.startsWith(ca) || sa === ca : sa.toLowerCase() === ca.toLowerCase() };
+
+function advanceStage() {
+  updateCompleted(activeStage.value);
+  if (activeStage.value === "concept") activeStage.value = "classroom";
+  else if (activeStage.value === "classroom") activeStage.value = "practice";
+  else if (activeStage.value === "practice") {
+    quizQuestions.value = extractQuiz();
+    activeStage.value = "assessment";
+  } else if (evaluation.value?.passed) {
+    goBack();
+  }
+}
+
+function handleCodeSubmit(result: CodePracticeResult) {
+  codeResult.value = result;
+  updateCompleted("practice");
+  quizQuestions.value = extractQuiz();
+  activeStage.value = "assessment";
+}
+
+function handleCodeSkip() {
+  codeResult.value = null;
+  updateCompleted("practice");
+  quizQuestions.value = extractQuiz();
+  activeStage.value = "assessment";
+}
+
+async function submitAssessment() {
+  if (!quizQuestions.value.length) {
+    message.warning("评估题正在生成，请稍后重试");
+    return;
+  }
+  evaluating.value = true;
+  const results: QuizResult[] = quizQuestions.value.map((question, index) => {
+    const student = (quizAnswers.value[index] || "").trim();
+    const correct = (question.answer || "").trim();
+    return {
+      question: question.question || "",
+      student_answer: student,
+      correct_answer: correct,
+      is_correct: student === correct || student.startsWith(correct),
+    };
   });
   try {
-    const apiCall = isBranch && branchId.value ? evaluateBranchWithQuiz(branchId.value, results, codePracticeResult.value) : evaluateNodeWithQuiz(nodeId, results, codePracticeResult.value);
-    const { data } = await apiCall;
-    if (data.code === 0 && data.data) { evalResult.value = data.data; quizSubmitted.value = true; message[data.data.passed ? "success" : "warning"](`${data.data.passed ? "通过" : "需补强"}，${data.data.score}分`); }
-    else message.error(data.message || "评估失败");
-  } catch (err) { notifyError(err, "评估请求失败"); } finally { submittingQuiz.value = false; }
-}
-async function fetchBranchContent(bId: number) {
-  branchContentLoading.value = true;
-  try { const { data } = await generateBranchContent(bId); if (data.code === 0 && data.data) branchContentText.value = data.data.content; } catch (e) { console.warn("[NodeStudyView] branch content error", e); } finally { branchContentLoading.value = false; }
-}
-function continueStudy() {
-  showCodePractice.value = false; codePracticeResult.value = null; showQuiz.value = false; quizSubmitted.value = false; evalResult.value = null;
-  assessmentUnavailable.value = false; quizAnswers.value = {}; quizQuestions.value = [];
-  if (branchId.value) fetchBranchContent(branchId.value);
+    const response = isBranch.value && node.value?.branch_id
+      ? await evaluateBranchWithQuiz(node.value.branch_id, results, codeResult.value)
+      : await evaluateNodeWithQuiz(nodeId.value, results, codeResult.value);
+    if (response.data.code === 0 && response.data.data) {
+      evaluation.value = response.data.data;
+      if (evaluation.value.passed) updateCompleted("assessment");
+      message[evaluation.value.passed ? "success" : "warning"](
+        `${evaluation.value.passed ? "评估通过" : "需要补强"}：${evaluation.value.score} 分`,
+      );
+    } else message.error(response.data.message || "评估提交失败");
+  } catch {
+    message.error("评估提交失败");
+  } finally {
+    evaluating.value = false;
+  }
 }
 
-function goBack() { router.push(`/learning/${courseId}`); }
+function goBack() {
+  router.push(`/learning/${courseId.value}`);
+}
 
-onMounted(async () => {
-  loading.value = true; startTimer();
-  try {
-    const { data } = await getCurrentPath(courseId);
-    if (data.code === 0 && data.data) {
-      const found = data.data.nodes.find((n: PathNode) => n.id === nodeId);
-      if (found) {
-        node.value = found; branchId.value = found.branch_id;
-        if (isBranch) {
-          if (found.branch_id) fetchBranchContent(found.branch_id);
-          fetchResources(found.knowledge_node_id);
-        } else { startClassroomGeneration(found.knowledge_node_name); fetchResources(found.knowledge_node_id); }
-      }
-    }
-  } catch (e) { console.warn("[NodeStudyView] init error", e); } finally { loading.value = false; }
+watch(activeStage, (stage) => {
+  if (stage === "classroom") ensureClassroom();
+  if (stage === "assessment" && !quizQuestions.value.length) quizQuestions.value = extractQuiz();
 });
 
-onBeforeUnmount(() => { clearClassroomPolling(); if (resourcePollTimer) clearInterval(resourcePollTimer); stopTimer(); });
+onMounted(async () => {
+  await startSession();
+  try {
+    const { data } = await getCurrentPath(courseId.value);
+    const found = data.code === 0 && data.data
+      ? data.data.nodes.find((item) => item.id === nodeId.value)
+      : null;
+    if (found) {
+      node.value = found;
+      await Promise.all([fetchResources(), isBranch.value ? loadBranchContent() : Promise.resolve()]);
+    }
+  } finally {
+    loading.value = false;
+  }
+});
+
+onBeforeUnmount(() => {
+  clearClassroomPoll();
+  if (resourcePoll) clearInterval(resourcePoll);
+  stopSession();
+});
 </script>
 
 <template>
-  <div class="study-root">
+  <div class="study-center">
     <a-spin :spinning="loading">
-      <!-- ═══════ 顶部返回 ═══════ -->
-      <div class="topbar">
-        <a-breadcrumb>
-          <a-breadcrumb-item>
-            <a @click="goBack">机器学习</a>
-          </a-breadcrumb-item>
-          <a-breadcrumb-item v-if="node?.chapter_name">
-            {{ node.chapter_name }}
-          </a-breadcrumb-item>
-          <a-breadcrumb-item>
-            <strong>{{ node?.knowledge_node_name }}</strong>
-          </a-breadcrumb-item>
-        </a-breadcrumb>
-        <a-tag v-if="isBranch" color="warning">巩固练习</a-tag>
-      </div>
-
-      <div v-if="node" class="study-layout">
-        <!-- ═══════ 左侧：学习内容 (70%) ═══════ -->
-        <div class="study-main">
-          <!-- 节点信息 -->
-          <div class="node-header">
-            <BookOutlined style="font-size: 22px; color: var(--color-primary-500);" />
+      <template v-if="node">
+        <header class="study-header">
+          <div class="breadcrumb">
+            <span>数据结构与算法</span><i>/</i><span>{{ node.chapter_name || "个性化课程" }}</span><i>/</i><b>{{ node.knowledge_node_name }}</b>
+            <button @click="goBack"><ArrowLeftOutlined />返回课程路径</button>
+          </div>
+          <div class="heading-row">
             <div>
-              <h2>{{ node.knowledge_node_name }}</h2>
-              <div class="node-meta-row">
-                <a-tag v-if="node.category" :color="categoryColors[node.category] || 'default'" size="small">{{ categoryLabels[node.category] || node.category }}</a-tag>
-                <span class="meta-text"><ClockCircleOutlined /> {{ node.suggested_duration_minutes }} 分钟</span>
+              <div class="title-row"><h1>{{ node.knowledge_node_name }}</h1><span>学习中</span></div>
+              <p>{{ node.description || "完成概念理解、互动课堂、实践练习与学习评估。" }}</p>
+              <div class="meta-tags">
+                <span>{{ categoryLabels[node.category] || node.category || "知识点" }}</span>
+                <span><ClockCircleOutlined />预计 {{ node.suggested_duration_minutes || 45 }} 分钟</span>
+                <span><BookOutlined />个性化学习资源</span>
               </div>
             </div>
+            <div class="session-box">
+              <ClockCircleOutlined />
+              <div><small>本次学习</small><b>{{ formattedTime }}</b></div>
+              <a-button @click="sessionPaused = !sessionPaused">
+                <PlayCircleFilled v-if="sessionPaused" /><PauseCircleOutlined v-else />
+                {{ sessionPaused ? "继续学习" : "暂存进度" }}
+              </a-button>
+            </div>
           </div>
-          <p v-if="node.description" class="node-desc">{{ node.description }}</p>
+        </header>
 
-          <!-- 分支内容 -->
-          <div v-if="isBranch && branchContentText" class="branch-content">
-            <div class="branch-content-header">个性化巩固材料</div>
-            <div class="branch-content-body" v-html="renderMarkdown(branchContentText)"></div>
-          </div>
+        <nav class="stage-nav">
+          <button
+            v-for="(stage, index) in stages"
+            :key="stage.key"
+            :class="{ active: activeStage === stage.key, done: completedStages.has(stage.key) }"
+            @click="enterStage(stage.key)"
+          >
+            <i>{{ completedStages.has(stage.key) ? "✓" : index + 1 }}</i>
+            <span>{{ stage.label }}</span>
+          </button>
+          <div class="overall-progress"><b>{{ progressPercent }}%</b><span>整体进度</span></div>
+        </nav>
 
-          <!-- 学习资源 Tabs -->
-          <div class="resource-section">
-            <a-tabs v-model:activeKey="activeResourceTab" size="small">
-              <a-tab-pane v-for="rt in resourceTypes" :key="rt.key">
-                <template #tab><component :is="rt.icon" /> {{ rt.label }}</template>
-                <div v-if="getResourceByType(rt.key)" class="resource-body">
-                  <MindMapViewer v-if="rt.key === 'mindmap'" :content="getResourceByType(rt.key)!.content || ''" />
-                  <QuizViewer v-else-if="rt.key === 'quiz'" :content="getResourceByType(rt.key)!.content || ''" />
-                  <div v-else class="markdown-body" v-html="renderedContent(getResourceByType(rt.key)!)"></div>
+        <main class="study-grid">
+          <section class="stage-panel">
+            <div class="panel-heading">
+              <div>
+                <h2>{{ stages[stageIndex]?.label }}</h2>
+                <p v-if="activeStage === 'concept'">完成核心资源学习后进入 AI 互动课堂</p>
+                <p v-else-if="activeStage === 'classroom'">跟随 AI 讲师完成可视化理解与互动演示</p>
+                <p v-else-if="activeStage === 'practice'">通过代码操作验证理解并训练实践能力</p>
+                <p v-else>提交评估后，系统将更新掌握度与后续学习路径</p>
+              </div>
+              <a-tag v-if="isBranch" color="orange">个性化巩固</a-tag>
+            </div>
+
+            <template v-if="activeStage === 'concept'">
+              <div class="resource-tabs">
+                <button
+                  v-for="tab in resourceTabs"
+                  :key="tab.key"
+                  :class="{ active: activeResource === tab.key }"
+                  @click="activeResource = tab.key"
+                >
+                  <component :is="tab.icon" />{{ tab.label }}
+                </button>
+              </div>
+              <div class="concept-content">
+                <div v-if="isBranch && branchContent" class="branch-material">
+                  <h3>个性化巩固材料</h3>
+                  <div v-html="renderMarkdown(branchContent)" />
                 </div>
-                <div v-else class="resource-empty">
-                  <a-spin v-if="resourcesLoading" tip="生成中..." />
-                  <a-empty v-else description="资源生成中..." />
+                <a-spin v-if="resourcesLoading" tip="正在生成个性化学习资源..." class="resource-loading" />
+                <template v-else-if="currentResource">
+                  <MindMapViewer v-if="activeResource === 'mindmap'" :content="currentResource.content || ''" />
+                  <QuizViewer v-else-if="activeResource === 'quiz'" :content="currentResource.content || ''" />
+                  <div v-else-if="activeResource === 'video' && videoSource(currentResource)" class="video-wrap">
+                    <iframe :src="videoSource(currentResource)" title="知识视频" allowfullscreen />
+                  </div>
+                  <article v-else class="markdown-content" v-html="renderedResource(currentResource)" />
+                </template>
+                <div v-else class="resource-placeholder">
+                  <ReadOutlined />
+                  <h3>{{ resourceTabs.find((tab) => tab.key === activeResource)?.label }}正在准备中</h3>
+                  <p>资源生成完成后会自动显示，你也可以先浏览其他学习材料。</p>
                 </div>
-              </a-tab-pane>
-            </a-tabs>
-          </div>
+              </div>
+            </template>
 
-          <!-- AI 课堂 -->
-          <div v-if="!isBranch" class="classroom-section">
-            <h4><ExperimentOutlined style="color: #8b5cf6; margin-right: 6px;" />AI 互动课堂</h4>
-            <div v-if="classroomLoading" class="classroom-status">
-              <a-spin size="small" /> {{ classroomStatus }}
-              <a-progress :percent="undefined" status="active" style="max-width: 200px; margin: 8px auto;" />
-            </div>
-            <div v-else-if="classroomError" class="classroom-error-state">
-              <span>生成失败</span>
-              <a-button type="link" @click="startClassroomGeneration(node!.knowledge_node_name)">重试</a-button>
-            </div>
-            <div v-else-if="classroomUrl" class="classroom-iframe-wrap">
-              <iframe :src="classroomUrl" class="classroom-iframe" title="AI课堂" allow="microphone; camera" allowfullscreen />
-            </div>
-          </div>
+            <template v-else-if="activeStage === 'classroom'">
+              <div class="classroom-shell">
+                <div v-if="isBranch" class="classroom-empty">
+                  <ApartmentOutlined />
+                  <h3>巩固分支不需要重复进入 AI 课堂</h3>
+                  <p>完成个性化材料后可直接进入实践练习。</p>
+                </div>
+                <div v-else-if="classroomLoading" class="classroom-empty">
+                  <a-spin size="large" />
+                  <h3>{{ classroomStatus }}</h3>
+                  <p>AI 正在根据当前知识点生成互动演示。</p>
+                </div>
+                <div v-else-if="classroomError" class="classroom-empty">
+                  <ApartmentOutlined />
+                  <h3>AI 课堂生成失败</h3>
+                  <p>你可以重试，或先进入实践练习。</p>
+                  <a-button type="primary" @click="ensureClassroom">重新生成</a-button>
+                </div>
+                <iframe v-else-if="classroomUrl" :src="classroomUrl" title="AI 互动课堂" allow="microphone; camera" allowfullscreen />
+              </div>
+            </template>
 
-          <!-- ═══════ 评估流程 ═══════ -->
-          <!-- 入口 -->
-          <div v-if="!showCodePractice && !showQuiz && !quizSubmitted" class="eval-entry">
-            <a-alert v-if="assessmentUnavailable" type="warning" show-icon message="评估题尚未就绪" style="margin-bottom:12px;" />
-            <a-button type="primary" size="large" block :disabled="resourcesLoading" @click="startEvalFlow">
-              {{ resourcesLoading ? "资源生成中..." : "提交学习评估" }}
+            <template v-else-if="activeStage === 'practice'">
+              <CodePracticeCard @submit="handleCodeSubmit" @skip="handleCodeSkip" />
+            </template>
+
+            <template v-else>
+              <div v-if="!evaluation" class="assessment-panel">
+                <div class="assessment-intro">
+                  <SafetyCertificateOutlined />
+                  <div><h3>知识点学习评估</h3><p>评估结果将用于计算掌握度，并自动调整后续学习路径。</p></div>
+                </div>
+                <div v-if="quizQuestions.length" class="quiz-list">
+                  <div v-for="(question, index) in quizQuestions" :key="index" class="quiz-item">
+                    <h4>{{ index + 1 }}. {{ question.question }}</h4>
+                    <a-radio-group v-if="question.options?.length" v-model:value="quizAnswers[index]">
+                      <a-radio v-for="option in question.options" :key="option" :value="option">{{ option }}</a-radio>
+                    </a-radio-group>
+                    <a-input v-else v-model:value="quizAnswers[index]" placeholder="请输入答案" />
+                  </div>
+                  <a-button type="primary" size="large" :loading="evaluating" @click="submitAssessment">提交学习评估</a-button>
+                </div>
+                <a-empty v-else description="评估题正在生成中，请稍后重试" />
+              </div>
+              <div v-else class="evaluation-result">
+                <a-result
+                  :status="evaluation.passed ? 'success' : 'warning'"
+                  :title="`${evaluation.passed ? '评估通过' : '需要补强'} · ${evaluation.score} 分`"
+                  :sub-title="evaluation.understanding_summary"
+                />
+                <div class="dimension-grid">
+                  <div v-for="(score, key) in evaluation.dimension_scores" :key="key">
+                    <span>{{ dimensionLabels[key] || key }}</span><a-progress :percent="score" :stroke-color="score >= 70 ? '#168653' : '#ef9b24'" />
+                  </div>
+                </div>
+                <div v-if="evaluation.weak_points?.length" class="weak-points">
+                  <b>薄弱环节</b><a-tag v-for="point in evaluation.weak_points" :key="point" color="orange">{{ point }}</a-tag>
+                </div>
+                <a-alert
+                  v-if="evaluation.path_adjusted"
+                  type="info"
+                  show-icon
+                  message="学习路径已根据本次表现自动调整"
+                  :description="evaluation.path_adjustment?.summary"
+                />
+              </div>
+            </template>
+          </section>
+
+          <aside class="study-aside">
+            <section class="side-card progress-card">
+              <h3>本节进度</h3>
+              <div class="progress-content">
+                <a-progress type="circle" :percent="progressPercent" :width="112" stroke-color="#168653" />
+                <div class="stage-list">
+                  <div v-for="stage in stages" :key="stage.key" :class="{ done: completedStages.has(stage.key), active: activeStage === stage.key }">
+                    <i>{{ completedStages.has(stage.key) ? "✓" : activeStage === stage.key ? "●" : "○" }}</i>
+                    <span>{{ stage.label }}</span>
+                    <b>{{ completedStages.has(stage.key) ? "已完成" : activeStage === stage.key ? "进行中" : "待完成" }}</b>
+                  </div>
+                </div>
+              </div>
+              <a-button v-if="activeStage !== 'practice' && activeStage !== 'assessment'" type="primary" size="large" block @click="advanceStage">
+                {{ activeStage === "concept" ? "进入 AI 互动课堂" : "进入实践练习" }}
+              </a-button>
+            </section>
+
+            <section class="side-card goals-card">
+              <h3>学习目标</h3>
+              <div v-for="(goal, index) in goals" :key="goal.label" :class="['goal-row', { done: goal.done, active: goal.active }]">
+                <i>{{ goal.done ? "✓" : index + 1 }}</i><span>{{ goal.label }}</span><b>{{ goal.done ? "已完成" : goal.active ? "进行中" : "待完成" }}</b>
+              </div>
+            </section>
+          </aside>
+        </main>
+
+        <footer class="study-footer">
+          <span>☁ 已自动保存 · {{ formattedTime }}</span>
+          <div>
+            <a-button @click="goBack">返回课程路径</a-button>
+            <a-button
+              v-if="activeStage !== 'practice' && !(activeStage === 'assessment' && !evaluation?.passed)"
+              type="primary"
+              @click="advanceStage"
+            >
+              {{ activeStage === "assessment" ? "查看更新后的课程路径" : `下一步：${nextStageLabel}` }}
             </a-button>
           </div>
-
-          <!-- 代码练习 -->
-          <CodePracticeCard v-if="showCodePractice" @submit="handleCodeSubmit" @skip="handleCodeSkip" />
-
-          <!-- 答题 -->
-          <div v-if="showQuiz && !quizSubmitted" class="quiz-section">
-            <h4>请作答</h4>
-            <div v-for="(q, qi) in quizQuestions" :key="qi" class="quiz-item">
-              <p class="quiz-q">{{ qi + 1 }}. {{ q.question }}</p>
-              <a-radio-group v-if="q.options?.length" v-model:value="quizAnswers[qi]" style="display:flex;flex-direction:column;gap:6px;">
-                <a-radio v-for="(opt, oi) in q.options" :key="oi" :value="opt">{{ opt }}</a-radio>
-              </a-radio-group>
-              <a-input v-else v-model:value="quizAnswers[qi]" placeholder="输入答案" style="max-width:400px;" />
-            </div>
-            <a-button type="primary" size="large" :loading="submittingQuiz" @click="submitQuizEval">提交答案</a-button>
-          </div>
-
-          <!-- 评估结果 -->
-          <div v-if="quizSubmitted && evalResult" class="eval-result">
-            <a-result :status="evalResult.passed ? 'success' : 'warning'"
-              :title="`${evalResult.passed ? '通过' : '需补强'} — ${evalResult.score} 分`"
-              :sub-title="evalResult.understanding_summary" />
-            <div v-if="evalResult.dimension_scores" class="dim-scores">
-              <h4>维度评分</h4>
-              <div v-for="(val, key) in evalResult.dimension_scores" :key="key" class="dim-row">
-                <span class="dim-label">{{ dimLabels[key] || key }}</span>
-                <a-progress :percent="val" :size="'small'" :stroke-color="val >= 70 ? 'var(--color-success)' : 'var(--color-warning)'" style="flex:1;margin:0 12px;" />
-                <span>{{ val }}分</span>
-              </div>
-            </div>
-            <div v-if="evalResult.weak_points?.length" class="weak-pts">
-              <h4>薄弱环节</h4>
-              <a-tag v-for="(wp, i) in evalResult.weak_points" :key="i" color="warning" style="margin:4px;">{{ wp }}</a-tag>
-            </div>
-
-            <!-- 路径调整通知 -->
-            <div v-if="evalResult.path_adjusted && evalResult.path_adjustment" class="path-adjust-notice">
-              <a-alert type="info" show-icon :message="'学习路径已自动调整'" :description="evalResult.path_adjustment.summary || '后续节点已根据你的表现进行调整'" />
-              <div v-if="evalResult.path_adjustment.adjustments?.length" class="adj-changes">
-                <div v-for="(adj, i) in evalResult.path_adjustment.adjustments" :key="i" class="adj-change-item">
-                  <a-tag :color="adj.action === 'skip' ? 'default' : adj.action === 'insert' ? 'green' : adj.action === 'deepen' ? 'orange' : 'blue'" size="small">
-                    {{ adj.action === 'skip' ? '跳过' : adj.action === 'insert' ? '新增' : adj.action === 'reorder' ? '排序' : adj.action === 'deepen' ? '深入' : adj.action === 'compress' ? '快速' : adj.action }}
-                  </a-tag>
-                  <span style="font-size:var(--text-sm);color:var(--color-text-secondary);">{{ adj.reason }}</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="eval-actions">
-              <a-button v-if="evalResult.passed" type="primary" size="large" @click="goBack">查看更新后的课程地图</a-button>
-              <a-button v-else-if="isBranch" type="primary" size="large" @click="continueStudy">继续巩固学习</a-button>
-              <a-button v-else type="primary" size="large" @click="goBack">返回查看补强分支</a-button>
-            </div>
-          </div>
-        </div>
-
-        <!-- ═══════ 右侧：学习面板 (30%) ═══════ -->
-        <div class="study-sidebar">
-          <div class="sidebar-card">
-            <h4>学习进度</h4>
-            <div class="progress-ring">
-              <a-progress type="circle" :percent="resources.length === 0 ? 0 : resources.length >= 4 ? 100 : resources.length * 25" :width="100" />
-            </div>
-            <div class="progress-detail">
-              <div class="pd-item"><CheckCircleFilled :style="{ color: resources.length >= 1 ? 'var(--color-success)' : 'var(--color-text-muted)' }" /> 文档</div>
-              <div class="pd-item"><CheckCircleFilled :style="{ color: resources.length >= 2 ? 'var(--color-success)' : 'var(--color-text-muted)' }" /> 导图</div>
-              <div class="pd-item"><CheckCircleFilled :style="{ color: resources.length >= 3 ? 'var(--color-success)' : 'var(--color-text-muted)' }" /> 练习</div>
-              <div class="pd-item"><CheckCircleFilled :style="{ color: resources.length >= 4 ? 'var(--color-success)' : 'var(--color-text-muted)' }" /> 代码</div>
-            </div>
-          </div>
-
-          <div class="sidebar-card">
-            <h4><ClockCircleOutlined /> 学习计时</h4>
-            <div class="timer-display">{{ formattedTime }}</div>
-          </div>
-
-          <div class="sidebar-card">
-            <h4>学习提示</h4>
-            <p class="tip-text">建议先阅读讲解文档，再看思维导图建立知识框架，最后通过练习题检验掌握程度。</p>
-          </div>
-        </div>
-      </div>
-
-      <a-empty v-if="!node && !loading" description="节点不存在" />
+        </footer>
+      </template>
+      <a-empty v-else-if="!loading" description="未找到当前学习节点">
+        <a-button type="primary" @click="goBack">返回课程路径</a-button>
+      </a-empty>
     </a-spin>
 
     <TutorChatWidget :node-id="nodeId" :node-name="node?.knowledge_node_name || ''" :course-id="courseId" />
@@ -398,237 +569,30 @@ onBeforeUnmount(() => { clearClassroomPolling(); if (resourcePollTimer) clearInt
 </template>
 
 <style scoped>
-.study-root {
-  max-width: var(--space-content-max-width);
-  margin: 0 auto;
-}
-
-.topbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 16px;
-}
-
-.study-layout {
-  display: grid;
-  grid-template-columns: 1fr 280px;
-  gap: 24px;
-  align-items: start;
-}
-
-/* ── 左侧主内容 ── */
-.study-main {
-  min-width: 0;
-}
-
-.node-header {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-bottom: 8px;
-}
-
-.node-header h2 {
-  font-size: var(--text-xl);
-  margin: 0 0 4px 0;
-}
-
-.node-meta-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.meta-text {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-.node-desc {
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  line-height: 1.6;
-  margin: 8px 0 16px;
-}
-
-/* 分支内容 */
-.branch-content {
-  background: var(--color-warning-light);
-  border-radius: var(--radius-md);
-  border-left: 3px solid var(--color-warning);
-  padding: 16px;
-  margin-bottom: 16px;
-}
-
-.branch-content-header {
-  font-weight: 600;
-  color: var(--color-warning-dark);
-  margin-bottom: 8px;
-}
-
-.branch-content-body {
-  font-size: var(--text-sm);
-  line-height: 1.8;
-  max-height: 300px;
-  overflow-y: auto;
-}
-
-/* 资源 */
-.resource-section {
-  margin-bottom: 16px;
-}
-
-.resource-body {
-  min-height: 200px;
-}
-
-.resource-empty {
-  min-height: 150px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.markdown-body {
-  font-size: var(--text-sm);
-  line-height: 1.8;
-  max-height: 500px;
-  overflow-y: auto;
-}
-
-/* 课堂 */
-.classroom-section {
-  margin-bottom: 20px;
-}
-
-.classroom-section h4 { margin-bottom: 8px; }
-
-.classroom-status {
-  text-align: center;
-  padding: 32px;
-  background: var(--color-bg-card);
-  border-radius: var(--radius-sm);
-}
-
-.classroom-error-state {
-  text-align: center;
-  padding: 24px;
-  color: var(--color-text-muted);
-}
-
-.classroom-iframe-wrap {
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  box-shadow: var(--shadow-sm);
-}
-
-.classroom-iframe {
-  width: 100%;
-  height: 600px;
-  border: none;
-}
-
-/* 评估 */
-.eval-entry { margin-top: 24px; text-align: center; }
-.quiz-section { background: var(--color-bg-card); border-radius: var(--radius-md); padding: 20px; box-shadow: var(--shadow-xs); }
-.quiz-section h4 { margin-bottom: 16px; }
-.quiz-item { margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--color-border-light); }
-.quiz-q { font-weight: 500; margin-bottom: 6px; }
-.eval-result { text-align: center; }
-.dim-scores { margin-top: 12px; }
-.dim-scores h4 { margin-bottom: 10px; }
-.dim-row { display: flex; align-items: center; margin-bottom: 6px; }
-.dim-label { width: 80px; font-size: var(--text-sm); color: var(--color-text-secondary); flex-shrink: 0; }
-.weak-pts { margin-top: 12px; }
-.weak-pts h4 { margin-bottom: 8px; }
-.eval-actions { margin-top: 20px; }
-
-/* ── 路径调整通知 ── */
-.path-adjust-notice {
-  margin-top: 16px;
-  padding: 12px;
-  background: var(--color-primary-50);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-primary-200);
-}
-
-.adj-changes {
-  margin-top: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.adj-change-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-/* ── 右侧面板 ── */
-.study-sidebar {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  position: sticky;
-  top: 20px;
-}
-
-.sidebar-card {
-  background: var(--color-bg-card);
-  border-radius: var(--radius-md);
-  padding: 16px;
-  box-shadow: var(--shadow-xs);
-}
-
-.sidebar-card h4 {
-  font-size: var(--text-sm);
-  margin: 0 0 12px 0;
-}
-
-.progress-ring {
-  display: flex;
-  justify-content: center;
-  margin-bottom: 12px;
-}
-
-.progress-detail {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}
-
-.pd-item {
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.timer-display {
-  font-size: var(--text-2xl);
-  font-weight: 700;
-  font-family: var(--font-mono);
-  color: var(--color-primary-500);
-  text-align: center;
-  padding: 8px 0;
-}
-
-.tip-text {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  line-height: 1.7;
-  margin: 0;
-}
-
-@media (max-width: 800px) {
-  .study-layout {
-    grid-template-columns: 1fr;
-  }
-  .study-sidebar {
-    position: static;
-  }
-}
+.study-center { min-height: 100%; padding-bottom: 72px; background: #f5f7f6; color: #17211c; }
+.study-header { padding: 20px 32px 18px; background: #fff; border-bottom: 1px solid #e2e9e5; }
+.breadcrumb, .heading-row, .title-row, .meta-tags, .session-box, .stage-nav, .panel-heading, .progress-content, .study-footer, .study-footer > div { display: flex; align-items: center; }
+.breadcrumb { gap: 10px; color: #748179; font-size: 12px; }.breadcrumb i { color: #b2bbb6; font-style: normal; }.breadcrumb b { color: #526058; }.breadcrumb button { margin-left: 24px; color: #526058; background: transparent; border: 0; cursor: pointer; }
+.heading-row { justify-content: space-between; margin-top: 15px; }.title-row { gap: 12px; }.title-row h1 { margin: 0; font-size: 29px; }.title-row span { padding: 4px 11px; color: #168653; background: #eaf6ef; border: 1px solid #b9ddc8; border-radius: 20px; font-size: 12px; }
+.heading-row p { margin: 6px 0 10px; color: #5f6c65; }.meta-tags { gap: 8px; }.meta-tags span { padding: 4px 9px; color: #65726b; background: #f7f9f8; border: 1px solid #e1e7e3; border-radius: 5px; font-size: 12px; }
+.session-box { gap: 12px; padding: 10px 12px; border: 1px solid #dfe6e2; border-radius: 10px; }.session-box > span { font-size: 21px; }.session-box small { display: block; color: #7a8780; }.session-box b { font-size: 18px; }
+.stage-nav { height: 64px; padding: 0 34px; background: #fff; border-bottom: 1px solid #e2e9e5; }
+.stage-nav button { flex: 1; display: flex; align-items: center; gap: 10px; position: relative; color: #748179; background: transparent; border: 0; cursor: pointer; text-align: left; }
+.stage-nav button:not(:nth-child(4))::after { content: "→"; position: absolute; right: 28px; color: #a9b3ad; }.stage-nav button i { width: 32px; height: 32px; display: grid; place-items: center; font-style: normal; font-weight: 700; background: #f6f8f7; border: 1px solid #cad4ce; border-radius: 50%; }
+.stage-nav button.active { color: #168653; font-weight: 700; }.stage-nav button.active i { color: #fff; background: #168653; border-color: #168653; }.stage-nav button.done { color: #168653; }.stage-nav button.done i { color: #168653; background: #eaf6ef; border-color: #9bceb1; }
+.overall-progress { width: 90px; text-align: right; }.overall-progress b, .overall-progress span { display: block; }.overall-progress b { color: #168653; font-size: 19px; }.overall-progress span { color: #7b8881; font-size: 11px; }
+.study-grid { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 18px; padding: 16px 32px; }
+.stage-panel, .side-card { background: #fff; border: 1px solid #e2e9e5; border-radius: 13px; box-shadow: 0 5px 17px rgba(31,71,49,.055); }
+.stage-panel { min-height: 570px; padding: 20px; }.panel-heading { justify-content: space-between; margin-bottom: 14px; }.panel-heading h2 { margin: 0; font-size: 20px; }.panel-heading p { margin: 4px 0 0; color: #7a8780; font-size: 12px; }
+.resource-tabs { height: 48px; display: flex; gap: 28px; border-bottom: 1px solid #e4e9e6; }.resource-tabs button { height: 48px; display: flex; align-items: center; gap: 7px; position: relative; color: #5d6b63; background: transparent; border: 0; cursor: pointer; }.resource-tabs button.active { color: #168653; font-weight: 700; }.resource-tabs button.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: #168653; border-radius: 3px; }
+.concept-content { min-height: 450px; padding: 18px 4px 0; }.resource-loading { width: 100%; padding: 120px 0; }.markdown-content { max-height: 430px; overflow: auto; padding: 0 12px; line-height: 1.85; }.markdown-content :deep(h1), .markdown-content :deep(h2), .markdown-content :deep(h3) { color: #1d2a23; }.markdown-content :deep(pre) { padding: 16px; color: #dce9e1; background: #17261e; border-radius: 9px; overflow: auto; }.markdown-content :deep(blockquote) { margin-left: 0; padding: 10px 14px; color: #17663f; background: #edf8f1; border-left: 3px solid #168653; }
+.branch-material { margin-bottom: 16px; padding: 16px; color: #7b531c; background: #fff8e9; border: 1px solid #f0d6a8; border-radius: 8px; }.branch-material h3 { margin: 0 0 10px; }.video-wrap iframe { width: 100%; height: 430px; border: 0; border-radius: 10px; }.resource-placeholder, .classroom-empty { min-height: 390px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #859189; text-align: center; }.resource-placeholder > span, .classroom-empty > span { color: #168653; font-size: 50px; }.resource-placeholder h3, .classroom-empty h3 { margin: 18px 0 6px; color: #324138; }
+.classroom-shell { height: 500px; overflow: hidden; background: #f8fbf9; border: 1px solid #dce5e0; border-radius: 10px; }.classroom-shell iframe { width: 100%; height: 100%; border: 0; }
+.assessment-panel { padding: 8px 6px; }.assessment-intro { display: flex; align-items: center; gap: 14px; padding: 16px; background: #edf8f1; border-radius: 9px; }.assessment-intro > span { color: #168653; font-size: 28px; }.assessment-intro h3, .assessment-intro p { margin: 0; }.assessment-intro p { color: #66736c; }
+.quiz-list { margin-top: 16px; }.quiz-item { padding: 16px 4px; border-bottom: 1px solid #e7ece9; }.quiz-item h4 { margin: 0 0 12px; }.quiz-item :deep(.ant-radio-group) { display: flex; flex-direction: column; gap: 8px; }.quiz-list > .ant-btn { margin-top: 18px; }
+.evaluation-result { max-width: 760px; margin: 0 auto; }.dimension-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 22px; }.dimension-grid span { color: #59675f; }.weak-points { margin: 18px 0; }.weak-points b { margin-right: 10px; }
+.study-aside { display: flex; flex-direction: column; gap: 15px; }.side-card { padding: 18px; }.side-card h3 { margin: 0 0 16px; font-size: 17px; }.progress-card { min-height: 306px; }.progress-content { gap: 18px; }.stage-list { flex: 1; }.stage-list div { display: grid; grid-template-columns: 20px 1fr auto; gap: 7px; padding: 7px 0; color: #7a8780; }.stage-list .done { color: #168653; }.stage-list .active { color: #ef9518; }.stage-list i { font-style: normal; }.stage-list b { font-size: 11px; font-weight: 500; }.progress-card > .ant-btn { margin-top: 16px; background: #168653; border-color: #168653; }
+.goals-card { flex: 1; }.goal-row { display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 9px; min-height: 56px; border-bottom: 1px solid #e7ece9; color: #65726b; }.goal-row i { width: 27px; height: 27px; display: grid; place-items: center; color: #168653; background: #eaf6ef; border-radius: 50%; font-style: normal; }.goal-row b { color: #87918c; font-size: 11px; font-weight: 500; }.goal-row.active b { color: #ef9518; }.goal-row.done { color: #168653; }
+.study-footer { position: fixed; left: 200px; right: 0; bottom: 0; z-index: 20; height: 64px; justify-content: space-between; padding: 0 32px; background: #fff; border-top: 1px solid #dfe6e2; color: #748179; }.study-footer > div { gap: 12px; }.study-footer :deep(.ant-btn-primary) { min-width: 210px; background: #168653; border-color: #168653; }
+@media (max-width: 1050px) { .study-grid { grid-template-columns: 1fr; }.stage-nav button::after { display: none; }.study-footer { left: 0; } }
 </style>
