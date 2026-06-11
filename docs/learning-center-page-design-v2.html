@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>智学 - 学习中心设计稿</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root {
+      --green: #168653;
+      --green-dark: #116b43;
+      --green-soft: #eaf6ef;
+      --amber: #ef9b24;
+      --ink: #17211c;
+      --muted: #718078;
+      --line: #e3e9e5;
+      --page: #f5f7f6;
+      --card: #fff;
+      --shadow: 0 4px 16px rgba(25, 62, 43, .07);
+    }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--page);
+      font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+      font-size: 14px;
+    }
+    button { font: inherit; }
+    .app { width: 1680px; height: 945px; overflow: hidden; background: var(--page); }
+    .topbar {
+      height: 64px; display: flex; align-items: center; padding: 0 34px;
+      background: #fff; border-bottom: 1px solid var(--line);
+    }
+    .brand { width: 240px; display: flex; align-items: center; gap: 11px; font-size: 25px; font-weight: 800; }
+    .logo {
+      width: 38px; height: 38px; display: grid; place-items: center; color: #fff;
+      background: linear-gradient(145deg, #27a36b, #0e6840); border-radius: 8px 8px 14px 14px;
+      font-size: 22px;
+    }
+    .topnav { align-self: stretch; display: flex; gap: 22px; }
+    .topnav span { min-width: 90px; display: grid; place-items: center; position: relative; font-size: 16px; }
+    .topnav .active { color: var(--green); font-weight: 700; }
+    .topnav .active::after { content: ""; position: absolute; height: 3px; left: 12px; right: 12px; bottom: 0; background: var(--green); border-radius: 4px; }
+    .top-actions { margin-left: auto; display: flex; align-items: center; gap: 18px; }
+    .search { width: 280px; padding: 10px 15px; color: #9aa49f; border: 1px solid var(--line); border-radius: 10px; }
+    .avatar { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; background: #e7eeea; }
+    .body { height: 881px; display: flex; }
+    .sidebar {
+      width: 200px; flex: 0 0 200px; position: relative; padding: 18px 10px;
+      background: #fff; border-right: 1px solid var(--line);
+    }
+    .side-item { height: 54px; display: flex; align-items: center; gap: 16px; padding: 0 23px; color: #46524c; border-radius: 10px; font-size: 15px; }
+    .side-item .ico { width: 22px; text-align: center; font-size: 18px; }
+    .settings { position: absolute; left: 10px; right: 10px; bottom: 18px; }
+    .main { flex: 1; min-width: 0; position: relative; overflow: hidden; }
+    .heading {
+      height: 146px; padding: 17px 32px 14px; background: #fff; border-bottom: 1px solid var(--line);
+    }
+    .crumb { color: #738078; font-size: 13px; margin-bottom: 14px; }
+    .crumb b { margin-left: 28px; color: #526058; font-weight: 500; }
+    .head-row { display: flex; align-items: center; }
+    h1 { margin: 0; font-size: 29px; letter-spacing: 1px; }
+    .pill { margin-left: 12px; padding: 4px 10px; border: 1px solid #b7ddc8; color: var(--green); background: var(--green-soft); border-radius: 999px; }
+    .subtitle { margin: 8px 0 0; color: #58665f; }
+    .tags { margin-top: 11px; display: flex; gap: 8px; }
+    .tag { padding: 4px 10px; color: #65716b; background: #f7f9f8; border: 1px solid var(--line); border-radius: 5px; font-size: 12px; }
+    .session { margin-left: auto; display: flex; align-items: center; gap: 16px; border: 1px solid var(--line); padding: 12px 14px; border-radius: 10px; }
+    .time small { display: block; color: var(--muted); } .time strong { font-size: 17px; }
+    .outline { border: 1px solid var(--green); color: var(--green); background: #fff; border-radius: 7px; padding: 8px 20px; }
+    .steps {
+      height: 62px; display: grid; grid-template-columns: repeat(4, 1fr) 110px; align-items: center;
+      padding: 0 34px; background: #fff; border-bottom: 1px solid var(--line);
+    }
+    .step { position: relative; display: flex; align-items: center; gap: 11px; color: #7b8580; }
+    .step:not(:nth-child(4))::after { content: "→"; position: absolute; right: 30px; color: #a9b4ae; }
+    .num { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid #ccd5d0; border-radius: 50%; background: #f7f9f8; font-weight: 700; }
+    .step.active { color: var(--green); font-weight: 700; }
+    .step.active .num { color: #fff; border-color: var(--green); background: linear-gradient(145deg, #2aa36c, #117043); }
+    .overall { color: var(--green); text-align: right; font-weight: 800; font-size: 18px; }
+    .overall small { display: block; color: #7d8982; font-size: 11px; font-weight: 500; }
+    .content { height: 620px; padding: 14px 32px 68px; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+    .learning-panel { padding: 18px 20px; overflow: hidden; }
+    .panel-title { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 13px; }
+    .panel-title h2 { margin: 0; font-size: 20px; }
+    .panel-title p { margin: 0; color: var(--muted); font-size: 12px; }
+    .tabs { height: 47px; display: flex; gap: 30px; align-items: center; padding: 0 5px; border-bottom: 1px solid var(--line); }
+    .tab { height: 47px; display: flex; align-items: center; gap: 8px; color: #5e6b64; position: relative; }
+    .tab.active { color: var(--green); font-weight: 700; }
+    .tab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; border-radius: 3px; background: var(--green); }
+    .resource { height: 425px; display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 20px; padding: 18px 5px 0; }
+    .article { padding-right: 12px; overflow: hidden; }
+    .article h3 { margin: 0 0 10px; font-size: 19px; }
+    .article p { margin: 8px 0; line-height: 1.75; color: #536159; }
+    .callout { margin: 12px 0; padding: 10px 13px; color: #17663f; background: #edf8f1; border-left: 3px solid var(--green); border-radius: 5px; }
+    .tree-note { display: flex; gap: 24px; margin-top: 16px; }
+    .mini-tree { width: 250px; height: 150px; position: relative; background: #fbfcfb; border: 1px solid var(--line); border-radius: 9px; }
+    .node { position: absolute; width: 35px; height: 35px; display: grid; place-items: center; border: 2px solid var(--green); border-radius: 50%; background: #fff; font-weight: 700; z-index: 2; }
+    .n-a { left: 106px; top: 16px; } .n-b { left: 55px; top: 72px; } .n-c { left: 157px; top: 72px; } .n-d { left: 17px; top: 112px; } .n-e { left: 91px; top: 112px; }
+    .edge { position: absolute; height: 2px; background: #6da889; transform-origin: left center; }
+    .e1 { width: 74px; left: 75px; top: 74px; transform: rotate(-47deg); }
+    .e2 { width: 74px; left: 126px; top: 43px; transform: rotate(47deg); }
+    .e3 { width: 54px; left: 38px; top: 117px; transform: rotate(-42deg); }
+    .e4 { width: 54px; left: 72px; top: 91px; transform: rotate(42deg); }
+    .study-list { flex: 1; }
+    .study-list div { padding: 9px 0; border-bottom: 1px dashed #e0e6e2; color: #536159; }
+    .study-list b { color: var(--green); }
+    .side-resource { border-left: 1px solid var(--line); padding-left: 20px; }
+    .side-resource h4 { margin: 0 0 12px; font-size: 15px; }
+    .resource-row { display: flex; align-items: center; gap: 10px; padding: 12px 10px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 8px; }
+    .resource-row.active { border-color: #93c8aa; background: var(--green-soft); }
+    .resource-row span:first-child { width: 30px; height: 30px; display: grid; place-items: center; background: #f0f5f2; border-radius: 7px; }
+    .resource-row small { margin-left: auto; color: var(--muted); }
+    .stage-rule { margin-top: 12px; padding: 11px; color: #8d5b18; background: #fff8eb; border: 1px solid #f2d7a8; border-radius: 7px; font-size: 12px; line-height: 1.6; }
+    .right { display: flex; flex-direction: column; gap: 14px; }
+    .progress-card { height: 290px; padding: 17px 19px; }
+    .progress-card h3, .goal-card h3 { margin: 0 0 15px; font-size: 17px; }
+    .progress-body { display: grid; grid-template-columns: 135px 1fr; gap: 12px; align-items: center; }
+    .ring { width: 118px; height: 118px; display: grid; place-items: center; border-radius: 50%; background: conic-gradient(var(--green) 0 65%, #e7ece9 65%); position: relative; font-size: 25px; font-weight: 800; }
+    .ring::before { content: ""; position: absolute; inset: 10px; border-radius: 50%; background: #fff; } .ring span { position: relative; }
+    .checklist div { display: flex; justify-content: space-between; padding: 6px 0; color: #59665f; font-size: 13px; }
+    .done { color: var(--green) !important; } .doing { color: var(--amber) !important; }
+    .primary { width: 100%; margin-top: 16px; padding: 11px; border: 0; color: #fff; background: linear-gradient(90deg, #168653, #12925a); border-radius: 7px; font-weight: 700; }
+    .goal-card { flex: 1; padding: 17px 19px; }
+    .goal { display: flex; align-items: center; gap: 11px; padding: 13px 6px; border-bottom: 1px solid var(--line); }
+    .goal i { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: var(--green-soft); color: var(--green); font-style: normal; }
+    .goal small { margin-left: auto; color: var(--muted); }
+    .footer {
+      position: absolute; left: 0; right: 0; bottom: 0; height: 62px; display: flex; align-items: center;
+      padding: 0 32px; background: #fff; border-top: 1px solid var(--line);
+    }
+    .autosave { color: #718078; }
+    .footer-actions { margin-left: auto; display: flex; gap: 12px; }
+    .next { min-width: 210px; border: 0; color: #fff; background: var(--green); border-radius: 8px; font-weight: 700; }
+    .ai-fab {
+      position: absolute; right: 26px; bottom: 78px; width: 58px; height: 58px; display: grid; place-items: center;
+      color: #fff; background: linear-gradient(145deg, #24a76b, #0e7146); border: 4px solid #fff; border-radius: 50%;
+      box-shadow: 0 9px 25px rgba(19, 113, 70, .3); font-size: 24px; z-index: 5;
+    }
+    .ai-fab::after { content: "AI 学习助手"; position: absolute; right: 66px; width: 92px; padding: 7px 10px; color: #24583e; background: #fff; border: 1px solid #b9d8c7; border-radius: 8px; font-size: 12px; box-shadow: var(--shadow); }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand"><div class="logo">♛</div>智学</div>
+      <nav class="topnav"><span>首页</span><span class="active">学习中心</span><span>课程知识库</span><span>个人中心</span></nav>
+      <div class="top-actions"><div class="search">搜索课程、知识点、题目…　⌕</div><span>🔔<sup style="color:#e43">3</sup></span><div class="avatar">👨🏻</div><b>林同学⌄</b></div>
+    </header>
+    <div class="body">
+      <aside class="sidebar">
+        <div class="side-item"><span class="ico">▣</span>画像采集</div>
+        <div class="side-item"><span class="ico">♙</span>学习画像</div>
+        <div class="side-item"><span class="ico">▤</span>课程知识库</div>
+        <div class="side-item"><span class="ico">⌘</span>知识图谱</div>
+        <div class="side-item"><span class="ico">▻</span>课程学习</div>
+        <div class="side-item"><span class="ico">♙</span>智能辅导</div>
+        <div class="side-item"><span class="ico">▥</span>学习统计</div>
+        <div class="side-item settings"><span class="ico">⚙</span>设置</div>
+      </aside>
+      <main class="main">
+        <section class="heading">
+          <div class="crumb">数据结构与算法　/　第 3 章 树结构　/　二叉树遍历 <b>←　返回课程路径</b></div>
+          <div class="head-row">
+            <div><div style="display:flex;align-items:center"><h1>二叉树遍历</h1><span class="pill">学习中</span></div><p class="subtitle">掌握前序、中序、后序遍历的核心思想与实现方法</p><div class="tags"><span class="tag">算法</span><span class="tag">预计 45 分钟</span><span class="tag">6 个知识点</span></div></div>
+            <div class="session"><span style="font-size:22px">◷</span><div class="time"><small>本次学习</small><strong>18:26</strong></div><button class="outline">暂存进度</button></div>
+          </div>
+        </section>
+        <section class="steps">
+          <div class="step active"><span class="num">1</span>概念学习</div>
+          <div class="step"><span class="num">2</span>AI 互动课堂</div>
+          <div class="step"><span class="num">3</span>实践练习</div>
+          <div class="step"><span class="num">4</span>学习评估</div>
+          <div class="overall">20%<small>整体进度</small></div>
+        </section>
+        <section class="content">
+          <article class="card learning-panel">
+            <div class="panel-title"><h2>概念学习</h2><p>完成核心资源学习后进入 AI 互动课堂</p></div>
+            <div class="tabs"><div class="tab active">▤ 讲解文档</div><div class="tab">⌘ 思维导图</div><div class="tab">▶ 视频</div><div class="tab">✎ 练习题</div><div class="tab">⌨ 代码案例</div></div>
+            <div class="resource">
+              <div class="article">
+                <h3>二叉树遍历的基本概念</h3>
+                <p>二叉树遍历是按照特定顺序访问树中每个节点的过程。根据根节点的访问时机，可分为前序、中序与后序遍历。</p>
+                <div class="callout"><b>核心目标：</b>理解三种遍历顺序，并能够根据树结构写出访问序列。</div>
+                <div class="tree-note">
+                  <div class="mini-tree"><span class="edge e1"></span><span class="edge e2"></span><span class="edge e3"></span><span class="edge e4"></span><span class="node n-a">A</span><span class="node n-b">B</span><span class="node n-c">C</span><span class="node n-d">D</span><span class="node n-e">E</span></div>
+                  <div class="study-list"><div><b>前序遍历</b>　根 → 左 → 右</div><div><b>中序遍历</b>　左 → 根 → 右</div><div><b>后序遍历</b>　左 → 右 → 根</div><div>当前示例前序：A → B → D → E → C</div></div>
+                </div>
+              </div>
+              <aside class="side-resource">
+                <h4>本阶段学习资源</h4>
+                <div class="resource-row active"><span>▤</span><b>讲解文档</b><small>阅读中</small></div>
+                <div class="resource-row"><span>⌘</span>思维导图<small>5 分钟</small></div>
+                <div class="resource-row"><span>▶</span>知识视频<small>8 分钟</small></div>
+                <div class="resource-row"><span>✎</span>基础练习题<small>6 题</small></div>
+                <div class="resource-row"><span>⌨</span>代码案例<small>2 个</small></div>
+                <div class="stage-rule">当前仅展示“概念学习”面板。切换阶段后，本区域分别替换为 AI 互动课堂、代码操作或评估系统。</div>
+              </aside>
+            </div>
+          </article>
+          <aside class="right">
+            <div class="card progress-card">
+              <h3>本节进度</h3>
+              <div class="progress-body"><div class="ring"><span>20%</span></div><div class="checklist"><div class="doing">● 概念学习 <b>进行中</b></div><div>○ AI 互动课堂 <span>待完成</span></div><div>○ 实践练习 <span>待完成</span></div><div>○ 学习评估 <span>待完成</span></div></div></div>
+              <button class="primary">继续概念学习</button>
+            </div>
+            <div class="card goal-card"><h3>学习目标</h3><div class="goal"><i>✓</i>认识三种遍历方式<small>进行中</small></div><div class="goal"><i>2</i>能够手写递归实现<small>待完成</small></div><div class="goal"><i>3</i>分析时间与空间复杂度<small>待完成</small></div></div>
+          </aside>
+        </section>
+        <footer class="footer"><span class="autosave">☁　已自动保存 · 22:18</span><div class="footer-actions"><button class="outline">返回课程路径</button><button class="next">下一步：AI 互动课堂　›</button></div></footer>
+        <button class="ai-fab" aria-label="AI 学习助手">✦</button>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

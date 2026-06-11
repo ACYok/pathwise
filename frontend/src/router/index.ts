@@ -34,7 +34,7 @@ const router = createRouter({
         {
           path: "knowledge",
           name: "knowledge",
-          component: () => import("@/views/knowledge/KnowledgeView.vue"),
+          component: () => import("@/views/knowledge/KnowledgeWorkspaceView.vue"),
         },
         {
           path: "knowledge/resource/:resourceId",
@@ -50,6 +50,11 @@ const router = createRouter({
           path: "learning/:courseId",
           name: "learning",
           component: () => import("@/views/learning/LearningView.vue"),
+        },
+        {
+          path: "study-center",
+          name: "study-center",
+          component: () => import("@/views/learning/StudyCenterEntryView.vue"),
         },
         {
           path: "learning/:courseId/node/:nodeId",

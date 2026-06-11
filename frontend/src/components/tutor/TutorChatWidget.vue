@@ -261,14 +261,14 @@ onBeforeUnmount(() => {
   right: 32px;
   height: 48px;
   border-radius: 24px;
-  background: linear-gradient(135deg, #667eea, #764ba2);
+  background: linear-gradient(135deg, #2d9b67, #116b43);
   color: #fff;
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 0 18px;
   cursor: pointer;
-  box-shadow: 0 4px 16px rgba(102, 126, 234, 0.4);
+  box-shadow: 0 5px 18px rgba(22, 134, 83, 0.34);
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   z-index: 1000;
   overflow: hidden;
@@ -276,7 +276,7 @@ onBeforeUnmount(() => {
 
 .tutor-fab:hover {
   transform: scale(1.05);
-  box-shadow: 0 6px 24px rgba(102, 126, 234, 0.55);
+  box-shadow: 0 7px 24px rgba(22, 134, 83, 0.45);
 }
 
 .tutor-fab.active {
@@ -301,7 +301,7 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   border-radius: 24px;
-  background: rgba(102, 126, 234, 0.25);
+  background: rgba(22, 134, 83, 0.22);
   animation: pulse 2s infinite;
 }
 
@@ -356,8 +356,8 @@ onBeforeUnmount(() => {
 
 .tutor-avatar-icon {
   font-size: 20px;
-  color: #667eea;
-  background: #f0f0ff;
+  color: #168653;
+  background: #eaf6ef;
   padding: 8px;
   border-radius: 10px;
 }
@@ -411,12 +411,12 @@ onBeforeUnmount(() => {
 }
 
 .msg-ai .msg-avatar {
-  background: #f0f0ff;
-  color: #667eea;
+  background: #eaf6ef;
+  color: #168653;
 }
 
 .msg-me .msg-avatar {
-  background: #667eea;
+  background: #168653;
   color: #fff;
 }
 
@@ -437,7 +437,7 @@ onBeforeUnmount(() => {
 }
 
 .msg-me .msg-bubble {
-  background: #667eea;
+  background: #168653;
   color: #fff;
   border-top-right-radius: 4px;
 }
@@ -466,7 +466,7 @@ onBeforeUnmount(() => {
 .msg-content :deep(ul), .msg-content :deep(ol) { padding-left: 18px; margin: 4px 0; }
 .msg-content :deep(li) { margin: 2px 0; }
 .msg-content :deep(blockquote) {
-  border-left: 3px solid #667eea;
+  border-left: 3px solid #168653;
   padding-left: 8px;
   margin: 6px 0;
   color: #888;
