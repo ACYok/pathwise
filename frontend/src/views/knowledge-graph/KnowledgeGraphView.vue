@@ -41,13 +41,13 @@ const viewMode = ref<"category" | "chapter">("category");
 const masteryMode = ref(false);
 
 const chartRef = ref<InstanceType<typeof KnowledgeGraphChart> | null>(null);
-const chartZoomPercent = ref(100);
+const chartZoomPercent = ref(300);
 
 const categoryColors: Record<string, string> = {
-  concept: "#5b7cfa",
-  technique: "#16a085",
-  algorithm: "#d97706",
-  theory: "#7c3aed",
+  concept: "#3498db",
+  technique: "#2d8c5e",
+  algorithm: "#f0ad4e",
+  theory: "#8b5cf6",
   tool: "#0891b2",
 };
 
@@ -74,14 +74,14 @@ const relationLabels: Record<string, string> = {
 };
 
 const chapterPalette = [
-  "#2563eb",
-  "#16a34a",
-  "#f59e0b",
-  "#dc2626",
+  "#2d8c5e",
+  "#3498db",
+  "#f0ad4e",
+  "#e74c3c",
   "#0891b2",
-  "#7c3aed",
+  "#8b5cf6",
   "#db2777",
-  "#475569",
+  "#666666",
 ];
 
 const chapterList = computed(() => {
@@ -94,25 +94,6 @@ const chapterList = computed(() => {
     name,
     count,
     color: chapterPalette[index % chapterPalette.length],
-  }));
-});
-
-const categories = computed(() => {
-  if (masteryMode.value) {
-    return Object.entries(masteryLabels).map(([key, label]) => ({
-      name: label,
-      itemStyle: { color: categoryColors[key] || "#64748b" },
-    }));
-  }
-  if (viewMode.value === "chapter") {
-    return chapterList.value.map((chapter) => ({
-      name: chapter.name,
-      itemStyle: { color: chapter.color },
-    }));
-  }
-  return Array.from(new Set(graphData.value.nodes.map((node) => node.category))).map((category) => ({
-    name: categoryLabels[category] || category,
-    itemStyle: { color: categoryColors[category] || "#64748b" },
   }));
 });
 
@@ -136,10 +117,7 @@ const filteredData = computed(() => {
   if (relationFilter.value !== "all") {
     edges = edges.filter((edge) => edge.relation === relationFilter.value);
   }
-  return {
-    nodes,
-    edges,
-  };
+  return { nodes, edges };
 });
 
 const relationSummary = computed(() => summarizeGraphRelations(graphData.value.edges));
@@ -164,7 +142,7 @@ async function fetchCourses() {
       }
     }
   } catch {
-    // Course selector is optional for the graph surface.
+    // Course selector is optional
   }
 }
 
@@ -255,14 +233,14 @@ function zoomOut() {
 
 function zoomIn() {
   if (chartRef.value) {
-    chartRef.value.zoomPercent = Math.min(300, chartRef.value.zoomPercent + 10);
+    chartRef.value.zoomPercent = Math.min(800, chartRef.value.zoomPercent + 10);
     chartZoomPercent.value = chartRef.value.zoomPercent;
   }
 }
 
 function resetZoom() {
   chartRef.value?.resetView();
-  chartZoomPercent.value = 100;
+  chartZoomPercent.value = 300;
 }
 
 function requestGraphFullscreen() {
@@ -279,51 +257,70 @@ onMounted(async () => {
 </script>
 
 <template>
-  <a-card class="kg-shell" :bordered="false">
-    <div class="kg-title">课程知识图谱</div>
+  <div class="kg-page">
+    <!-- Page Header -->
+    <div class="kg-header">
+      <div class="kg-header-left">
+        <div class="kg-header-dot" />
+        <h2 class="kg-header-title">课程知识图谱</h2>
+      </div>
+      <div class="kg-header-actions">
+        <a-select v-model:value="selectedCourseId" class="kg-course-select">
+          <a-select-option v-for="course in courses" :key="course.id" :value="course.id">
+            <BookOutlined style="margin-right: 6px" />{{ course.name }}
+          </a-select-option>
+        </a-select>
+      </div>
+    </div>
 
+    <!-- Toolbar -->
     <div class="kg-toolbar">
-      <a-select v-model:value="selectedCourseId" class="kg-course-select">
-        <a-select-option v-for="course in courses" :key="course.id" :value="course.id">
-          <BookOutlined style="margin-right: 6px" />{{ course.name }}
-        </a-select-option>
-      </a-select>
-      <a-button type="primary" :loading="building" @click="handleBuild">
-        <BuildOutlined /> 构建图谱
-      </a-button>
-      <a-button :loading="loading" @click="fetchGraph">
-        <ReloadOutlined /> 刷新
-      </a-button>
-      <a-popconfirm title="确定清除当前课程的知识图谱吗？" @confirm="handleDelete">
-        <a-button danger><DeleteOutlined /> 清除</a-button>
-      </a-popconfirm>
+      <div class="kg-toolbar-group">
+        <a-button type="primary" :loading="building" @click="handleBuild">
+          <BuildOutlined /> 构建图谱
+        </a-button>
+        <a-button :loading="loading" @click="fetchGraph">
+          <ReloadOutlined /> 刷新
+        </a-button>
+        <a-popconfirm title="确定清除当前课程的知识图谱吗？" @confirm="handleDelete">
+          <a-button danger><DeleteOutlined /> 清除</a-button>
+        </a-popconfirm>
+      </div>
+
+      <div class="kg-toolbar-divider" />
+
+      <div class="kg-toolbar-group">
+        <a-radio-group v-model:value="masteryMode" button-style="solid" size="small">
+          <a-radio-button :value="false">结构</a-radio-button>
+          <a-radio-button :value="true">掌握度</a-radio-button>
+        </a-radio-group>
+        <a-radio-group v-if="!masteryMode" v-model:value="viewMode" button-style="solid" size="small">
+          <a-radio-button value="category">类别</a-radio-button>
+          <a-radio-button value="chapter">章节</a-radio-button>
+        </a-radio-group>
+      </div>
 
       <div class="kg-toolbar-spacer" />
 
-      <a-radio-group v-model:value="masteryMode" button-style="solid">
-        <a-radio-button :value="false">结构</a-radio-button>
-        <a-radio-button :value="true">掌握度</a-radio-button>
-      </a-radio-group>
-      <a-radio-group v-if="!masteryMode" v-model:value="viewMode" button-style="solid">
-        <a-radio-button value="category">类别</a-radio-button>
-        <a-radio-button value="chapter">章节</a-radio-button>
-      </a-radio-group>
-      <a-select v-if="!masteryMode && viewMode === 'category'" v-model:value="categoryFilter" allow-clear placeholder="类别" class="kg-compact-select">
-        <a-select-option v-for="(label, key) in categoryLabels" :key="key" :value="key">{{ label }}</a-select-option>
-      </a-select>
-      <a-select v-if="!masteryMode && viewMode === 'chapter'" v-model:value="chapterFilter" allow-clear placeholder="章节" class="kg-compact-select">
-        <a-select-option v-for="chapter in chapterList" :key="chapter.name" :value="chapter.name">{{ chapter.name }} ({{ chapter.count }})</a-select-option>
-      </a-select>
-      <a-select v-model:value="relationFilter" class="kg-relation-select">
-        <a-select-option value="prerequisite_of">前置关系</a-select-option>
-        <a-select-option value="all">全部关系</a-select-option>
-        <a-select-option value="contains">包含</a-select-option>
-        <a-select-option value="related_to">相关</a-select-option>
-        <a-select-option value="applies_to">应用</a-select-option>
-      </a-select>
-      <a-input-search v-model:value="searchKeyword" placeholder="搜索知识点" class="kg-search" />
+      <div class="kg-toolbar-group">
+        <a-select v-if="!masteryMode && viewMode === 'category'" v-model:value="categoryFilter" allow-clear placeholder="类别筛选" class="kg-filter-select">
+          <a-select-option v-for="(label, key) in categoryLabels" :key="key" :value="key">{{ label }}</a-select-option>
+        </a-select>
+        <a-select v-if="!masteryMode && viewMode === 'chapter'" v-model:value="chapterFilter" allow-clear placeholder="章节筛选" class="kg-filter-select">
+          <a-select-option v-for="chapter in chapterList" :key="chapter.name" :value="chapter.name">{{ chapter.name }} ({{ chapter.count }})</a-select-option>
+        </a-select>
+        <a-select v-model:value="relationFilter" class="kg-filter-select">
+          <a-select-option value="prerequisite_of">前置关系</a-select-option>
+          <a-select-option value="all">全部关系</a-select-option>
+          <a-select-option value="contains">包含</a-select-option>
+          <a-select-option value="related_to">相关</a-select-option>
+          <a-select-option value="applies_to">应用</a-select-option>
+        </a-select>
+        <a-input-search v-model:value="searchKeyword" placeholder="搜索知识点..." class="kg-search" allow-clear />
+      </div>
     </div>
 
+    <!-- Main Content -->
     <div class="kg-main">
       <div class="kg-graph-stage">
         <a-empty v-if="showEmpty" description="尚未构建知识图谱" class="kg-center" />
@@ -344,105 +341,174 @@ onMounted(async () => {
         />
       </div>
 
+      <!-- Detail Panel -->
       <aside class="kg-detail">
-        <h3>知识点详情</h3>
-        <div v-if="!selectedNode" class="kg-empty-detail">
-          <div class="kg-empty-illustration">
-            <span />
-          </div>
-          <p>点击图中的节点查看详情</p>
+        <div class="kg-detail-header">
+          <h3>知识点详情</h3>
         </div>
-        <template v-else>
-          <h4>{{ selectedNode.name }}</h4>
-          <a-descriptions :column="1" size="small" bordered>
-            <a-descriptions-item label="类别">
-              <a-tag :color="categoryColors[selectedNode.category]">{{ categoryLabels[selectedNode.category] || selectedNode.category }}</a-tag>
-            </a-descriptions-item>
-            <a-descriptions-item label="章节">{{ selectedNode.chapter_name || "未分类" }}</a-descriptions-item>
-            <a-descriptions-item label="描述">{{ selectedNode.description || "暂无描述" }}</a-descriptions-item>
-            <a-descriptions-item label="ID"><code>{{ selectedNode.id }}</code></a-descriptions-item>
-          </a-descriptions>
 
-          <a-collapse ghost style="margin-top: 14px">
-            <a-collapse-panel key="pre" :header="relationTitle('前置知识', selectedNode.prerequisites)">
-              <div v-for="item in selectedNode.prerequisites || []" :key="item.id" class="relation-row">
-                <span>{{ item.name }}</span><a-tag color="red">指向当前</a-tag>
+        <div v-if="!selectedNode" class="kg-empty-detail">
+          <div class="kg-empty-icon">
+            <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
+              <circle cx="24" cy="24" r="20" stroke="#e8e8e8" stroke-width="2" stroke-dasharray="4 3" />
+              <circle cx="24" cy="24" r="6" fill="#f0f0f0" />
+              <circle cx="14" cy="16" r="3" fill="#e8e8e8" />
+              <circle cx="34" cy="16" r="3" fill="#e8e8e8" />
+              <circle cx="24" cy="36" r="3" fill="#e8e8e8" />
+              <line x1="24" y1="24" x2="14" y2="16" stroke="#e8e8e8" stroke-width="1.5" />
+              <line x1="24" y1="24" x2="34" y2="16" stroke="#e8e8e8" stroke-width="1.5" />
+              <line x1="24" y1="24" x2="24" y2="36" stroke="#e8e8e8" stroke-width="1.5" />
+            </svg>
+          </div>
+          <p class="kg-empty-hint">点击图中的节点查看详情</p>
+        </div>
+
+        <template v-else>
+          <div class="kg-detail-body">
+            <h4 class="kg-detail-name">{{ selectedNode.name }}</h4>
+
+            <div class="kg-detail-meta">
+              <div class="kg-meta-row">
+                <span class="kg-meta-label">类别</span>
+                <a-tag :color="categoryColors[selectedNode.category]" class="kg-meta-tag">
+                  {{ categoryLabels[selectedNode.category] || selectedNode.category }}
+                </a-tag>
               </div>
-              <div v-if="!selectedNode.prerequisites?.length" class="relation-empty">该节点暂无前置知识</div>
-            </a-collapse-panel>
-            <a-collapse-panel key="next" :header="relationTitle('后继知识', selectedNode.successors)">
-              <div v-for="item in selectedNode.successors || []" :key="item.id" class="relation-row">
-                <span>{{ item.name }}</span><a-tag color="blue">由当前指向</a-tag>
+              <div class="kg-meta-row">
+                <span class="kg-meta-label">章节</span>
+                <span class="kg-meta-value">{{ selectedNode.chapter_name || "未分类" }}</span>
               </div>
-              <div v-if="!selectedNode.successors?.length" class="relation-empty">该节点暂无后继知识</div>
-            </a-collapse-panel>
-            <a-collapse-panel key="rel" :header="relationTitle('相关知识', selectedNode.related)">
-              <div v-for="item in selectedNode.related || []" :key="item.id + item.relation" class="relation-row">
-                <span>{{ item.name }}</span><a-tag>{{ relationLabels[item.relation] || item.relation }}</a-tag>
+              <div v-if="selectedNode.description" class="kg-meta-row kg-meta-desc">
+                <span class="kg-meta-label">描述</span>
+                <span class="kg-meta-value">{{ selectedNode.description }}</span>
               </div>
-              <div v-if="!selectedNode.related?.length" class="relation-empty">暂无其他类型关系</div>
-            </a-collapse-panel>
-          </a-collapse>
+            </div>
+
+            <div class="kg-detail-relations">
+              <a-collapse ghost :bordered="false">
+                <a-collapse-panel key="pre" :header="relationTitle('前置知识', selectedNode.prerequisites)">
+                  <div v-for="item in selectedNode.prerequisites || []" :key="item.id" class="kg-relation-row">
+                    <span class="kg-relation-name">{{ item.name }}</span>
+                    <a-tag color="blue" size="small">前置</a-tag>
+                  </div>
+                  <div v-if="!selectedNode.prerequisites?.length" class="kg-relation-empty">暂无前置知识</div>
+                </a-collapse-panel>
+                <a-collapse-panel key="next" :header="relationTitle('后继知识', selectedNode.successors)">
+                  <div v-for="item in selectedNode.successors || []" :key="item.id" class="kg-relation-row">
+                    <span class="kg-relation-name">{{ item.name }}</span>
+                    <a-tag color="green" size="small">后继</a-tag>
+                  </div>
+                  <div v-if="!selectedNode.successors?.length" class="kg-relation-empty">暂无后继知识</div>
+                </a-collapse-panel>
+                <a-collapse-panel key="rel" :header="relationTitle('相关知识', selectedNode.related)">
+                  <div v-for="item in selectedNode.related || []" :key="item.id + item.relation" class="kg-relation-row">
+                    <span class="kg-relation-name">{{ item.name }}</span>
+                    <a-tag size="small">{{ relationLabels[item.relation] || item.relation }}</a-tag>
+                  </div>
+                  <div v-if="!selectedNode.related?.length" class="kg-relation-empty">暂无其他关系</div>
+                </a-collapse-panel>
+              </a-collapse>
+            </div>
+          </div>
         </template>
       </aside>
     </div>
 
+    <!-- Footer Status Bar -->
     <div class="kg-footer">
       <div class="kg-status">
-        <InfoCircleOutlined />
-        <span>
-          {{ graphData.nodes.length }} 个知识点，{{ relationSummary.total }} 条关系，其中 {{ relationSummary.prerequisite }} 条前置关系
+        <InfoCircleOutlined class="kg-status-icon" />
+        <span class="kg-status-text">
+          {{ graphData.nodes.length }} 个知识点 · {{ relationSummary.total }} 条关系 · {{ relationSummary.prerequisite }} 条前置
           <template v-if="searchKeyword || categoryFilter || chapterFilter || relationFilter !== 'all'">
-            ，当前显示 {{ filteredData.nodes.length }} 个节点，{{ filteredRelationSummary.total }} 条关系
+            <span class="kg-status-filter">（当前显示 {{ filteredData.nodes.length }} 节点 / {{ filteredRelationSummary.total }} 关系）</span>
           </template>
         </span>
       </div>
       <div class="kg-zoom-controls">
-        <a-button size="small" @click="zoomOut"><MinusOutlined /></a-button>
+        <button class="kg-zoom-btn" type="button" @click="zoomOut"><MinusOutlined /></button>
         <button class="kg-zoom-value" type="button" @click="resetZoom">{{ chartZoomPercent }}%</button>
-        <a-button size="small" @click="zoomIn"><PlusOutlined /></a-button>
-        <a-button size="small" @click="requestGraphFullscreen"><FullscreenOutlined /></a-button>
+        <button class="kg-zoom-btn" type="button" @click="zoomIn"><PlusOutlined /></button>
+        <div class="kg-zoom-divider" />
+        <button class="kg-zoom-btn" type="button" @click="requestGraphFullscreen"><FullscreenOutlined /></button>
       </div>
     </div>
-  </a-card>
+  </div>
 </template>
 
 <style scoped>
-.kg-shell {
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.04);
+/* ============================================================
+   Page Container
+   ============================================================ */
+.kg-page {
+  padding: var(--space-page-padding, 24px);
+  max-width: 100%;
 }
 
-.kg-title {
-  margin-bottom: 14px;
-  color: #111827;
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 1.35;
+/* ============================================================
+   Header
+   ============================================================ */
+.kg-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
 }
 
-.kg-toolbar {
+.kg-header-left {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.kg-header-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-primary-500, #2d8c5e);
+  box-shadow: 0 0 0 3px var(--color-primary-50, #e8f5ee);
+}
+
+.kg-header-title {
+  margin: 0;
+  font-size: var(--text-2xl, 22px);
+  font-weight: 700;
+  color: var(--color-text-primary, #1a1a1a);
+  letter-spacing: -0.02em;
+}
+
+.kg-course-select {
+  width: 240px;
+}
+
+/* ============================================================
+   Toolbar
+   ============================================================ */
+.kg-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
   margin-bottom: 16px;
-  min-width: 0;
+  background: var(--color-bg-card, #ffffff);
+  border: 1px solid var(--color-border-light, #f0f0f0);
+  border-radius: var(--radius-lg, 12px);
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(0,0,0,0.03));
   overflow-x: auto;
-  padding-bottom: 2px;
   white-space: nowrap;
 }
 
 .kg-toolbar :deep(.ant-btn),
 .kg-toolbar :deep(.ant-select-selector),
 .kg-toolbar :deep(.ant-input-affix-wrapper) {
-  height: 40px;
-  border-radius: 5px;
+  height: 36px;
+  border-radius: var(--radius-md, 8px);
 }
 
 .kg-toolbar :deep(.ant-radio-button-wrapper) {
-  height: 40px;
-  line-height: 38px;
+  height: 32px;
+  line-height: 30px;
+  font-size: var(--text-sm, 13px);
 }
 
 .kg-toolbar :deep(.ant-radio-group),
@@ -452,43 +518,55 @@ onMounted(async () => {
   flex: 0 0 auto;
 }
 
-.kg-course-select {
-  width: 258px;
+.kg-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
-.kg-compact-select {
-  width: 122px;
-}
-
-.kg-relation-select {
-  width: 144px;
-}
-
-.kg-search {
-  width: 206px;
+.kg-toolbar-divider {
+  width: 1px;
+  height: 24px;
+  background: var(--color-border-light, #f0f0f0);
+  flex-shrink: 0;
 }
 
 .kg-toolbar-spacer {
   flex: 1 1 auto;
-  min-width: 12px;
+  min-width: 8px;
 }
 
+.kg-filter-select {
+  width: 130px;
+}
+
+.kg-search {
+  width: 200px;
+}
+
+/* ============================================================
+   Main Content Area
+   ============================================================ */
 .kg-main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 304px;
+  grid-template-columns: minmax(0, 1fr) 320px;
   gap: 16px;
   min-height: 0;
 }
 
+/* ============================================================
+   Graph Canvas
+   ============================================================ */
 .kg-graph-stage {
   position: relative;
   min-width: 0;
-  height: clamp(520px, calc(100vh - 360px), 680px);
-  min-height: 520px;
+  height: clamp(620px, calc(100vh - 280px), 840px);
+  min-height: 620px;
   overflow: hidden;
-  border: 1px solid #e2e8f0;
-  border-radius: 5px;
-  background: #f8fafc;
+  border: 1px solid var(--color-border-light, #f0f0f0);
+  border-radius: var(--radius-lg, 12px);
+  background: #fafbfc;
+  box-shadow: var(--shadow-sm, 0 1px 4px rgba(0,0,0,0.06));
 }
 
 .kg-chart,
@@ -505,162 +583,258 @@ onMounted(async () => {
   justify-content: center;
 }
 
+/* ============================================================
+   Detail Panel
+   ============================================================ */
 .kg-detail {
-  min-height: 520px;
-  max-height: clamp(520px, calc(100vh - 360px), 680px);
+  min-height: 540px;
+  max-height: clamp(540px, calc(100vh - 320px), 720px);
   overflow-y: auto;
-  border: 1px solid #e2e8f0;
-  border-radius: 5px;
-  background: #ffffff;
-  padding: 18px 18px;
+  background: var(--color-bg-card, #ffffff);
+  border: 1px solid var(--color-border-light, #f0f0f0);
+  border-radius: var(--radius-lg, 12px);
+  box-shadow: var(--shadow-sm, 0 1px 4px rgba(0,0,0,0.06));
 }
 
-.kg-detail h3 {
+.kg-detail-header {
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--color-border-light, #f0f0f0);
+}
+
+.kg-detail-header h3 {
   margin: 0;
-  color: #111827;
-  font-size: 16px;
-  font-weight: 700;
-  line-height: 1.35;
+  font-size: var(--text-md, 15px);
+  font-weight: 600;
+  color: var(--color-text-primary, #1a1a1a);
+  letter-spacing: -0.01em;
 }
 
-.kg-detail h4 {
-  margin: 18px 0 12px;
-  color: #111827;
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1.35;
+.kg-detail-body {
+  padding: 0 20px 20px;
 }
 
-.kg-empty-detail {
+.kg-detail-name {
+  margin: 18px 0 14px;
+  font-size: var(--text-lg, 16px);
+  font-weight: 700;
+  color: var(--color-text-primary, #1a1a1a);
+  letter-spacing: -0.01em;
+  line-height: 1.4;
+}
+
+.kg-detail-meta {
   display: flex;
-  min-height: 420px;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  color: #94a3b8;
-  text-align: center;
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--color-bg-hover, #f8f9fa);
+  border-radius: var(--radius-md, 8px);
+  margin-bottom: 16px;
 }
 
-.kg-empty-detail p {
-  margin: 0;
+.kg-meta-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: var(--text-sm, 13px);
 }
 
-.kg-empty-illustration {
-  position: relative;
-  width: 104px;
-  height: 88px;
-  border-radius: 48% 52% 48% 52%;
-  background: #f1f5f9;
+.kg-meta-label {
+  flex-shrink: 0;
+  width: 36px;
+  color: var(--color-text-muted, #999999);
+  font-size: var(--text-xs, 12px);
+  line-height: 1.6;
 }
 
-.kg-empty-illustration::before {
-  position: absolute;
-  top: 24px;
-  left: 36px;
-  width: 34px;
-  height: 44px;
-  content: "";
-  border-radius: 5px;
-  background: linear-gradient(180deg, #d8dee8 0%, #eef2f7 100%);
-  transform: rotate(-12deg);
+.kg-meta-value {
+  color: var(--color-text-primary, #1a1a1a);
+  line-height: 1.6;
 }
 
-.kg-empty-illustration::after {
-  position: absolute;
-  right: 24px;
-  bottom: 18px;
-  width: 26px;
-  height: 26px;
-  content: "";
-  border: 4px solid #cbd5e1;
-  border-radius: 50%;
-  box-shadow: 18px 18px 0 -10px #cbd5e1;
+.kg-meta-desc {
+  flex-direction: column;
+  gap: 4px;
 }
 
-.kg-empty-illustration span {
-  position: absolute;
-  top: 42px;
-  left: 46px;
-  z-index: 1;
-  width: 22px;
-  height: 3px;
-  border-radius: 999px;
-  background: #cbd5e1;
-  box-shadow: 0 10px 0 #cbd5e1, 0 20px 0 #cbd5e1;
+.kg-meta-desc .kg-meta-value {
+  color: var(--color-text-secondary, #666666);
+  font-size: var(--text-sm, 13px);
+  line-height: 1.65;
 }
 
-.relation-row {
+.kg-meta-tag {
+  border-radius: var(--radius-sm, 6px) !important;
+}
+
+.kg-detail-relations {
+  margin-top: 4px;
+}
+
+.kg-detail-relations :deep(.ant-collapse-header) {
+  font-size: var(--text-sm, 13px) !important;
+  font-weight: 600;
+  color: var(--color-text-primary, #1a1a1a) !important;
+  padding: 8px 0 !important;
+}
+
+.kg-relation-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 0;
-  border-bottom: 1px solid #f1f5f9;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border-light, #f0f0f0);
 }
 
-.relation-empty {
-  padding: 6px 0;
-  color: #94a3b8;
-  font-size: 12px;
+.kg-relation-row:last-child {
+  border-bottom: none;
 }
 
-.kg-status {
-  display: flex;
+.kg-relation-name {
+  font-size: var(--text-sm, 13px);
+  color: var(--color-text-primary, #1a1a1a);
   min-width: 0;
-  align-items: center;
-  gap: 10px;
-  color: #64748b;
-  font-size: 12px;
-}
-
-.kg-status span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.kg-relation-empty {
+  padding: 8px 0;
+  color: var(--color-text-muted, #999999);
+  font-size: var(--text-xs, 12px);
+}
+
+/* ============================================================
+   Empty State
+   ============================================================ */
+.kg-empty-detail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 400px;
+  gap: 16px;
+}
+
+.kg-empty-icon {
+  opacity: 0.6;
+}
+
+.kg-empty-hint {
+  margin: 0;
+  color: var(--color-text-muted, #999999);
+  font-size: var(--text-sm, 13px);
+}
+
+/* ============================================================
+   Footer Status Bar
+   ============================================================ */
 .kg-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   margin-top: 16px;
-  min-height: 60px;
-  border: 1px solid #e2e8f0;
-  border-radius: 5px;
-  padding: 0 22px;
-  background: #ffffff;
+  padding: 12px 20px;
+  background: var(--color-bg-card, #ffffff);
+  border: 1px solid var(--color-border-light, #f0f0f0);
+  border-radius: var(--radius-lg, 12px);
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(0,0,0,0.03));
+}
+
+.kg-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kg-status-icon {
+  color: var(--color-text-muted, #999999);
+  font-size: var(--text-sm, 13px);
+  flex-shrink: 0;
+}
+
+.kg-status-text {
+  color: var(--color-text-secondary, #666666);
+  font-size: var(--text-xs, 12px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kg-status-filter {
+  color: var(--color-primary-500, #2d8c5e);
+  font-weight: 500;
 }
 
 .kg-zoom-controls {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
 }
 
-.kg-zoom-controls :deep(.ant-btn) {
+.kg-zoom-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 32px;
   height: 32px;
-  border-radius: 4px;
+  border: 1px solid var(--color-border, #e8e8e8);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--color-bg-card, #ffffff);
+  color: var(--color-text-secondary, #666666);
+  cursor: pointer;
+  font-size: 13px;
+  transition: all var(--transition-fast, 0.15s ease);
+}
+
+.kg-zoom-btn:hover {
+  border-color: var(--color-primary-300, #70c19a);
+  color: var(--color-primary-600, #247a4f);
+  background: var(--color-primary-50, #e8f5ee);
 }
 
 .kg-zoom-value {
   min-width: 48px;
-  border: 0;
+  height: 32px;
+  border: none;
   background: transparent;
-  color: #64748b;
+  color: var(--color-text-secondary, #666666);
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--text-sm, 13px);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  transition: color var(--transition-fast, 0.15s ease);
 }
 
+.kg-zoom-value:hover {
+  color: var(--color-primary-500, #2d8c5e);
+}
+
+.kg-zoom-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--color-border-light, #f0f0f0);
+  margin: 0 2px;
+}
+
+/* ============================================================
+   Responsive
+   ============================================================ */
 @media (max-width: 1280px) {
   .kg-toolbar {
     flex-wrap: wrap;
   }
 
   .kg-toolbar-spacer {
+    display: none;
+  }
+
+  .kg-toolbar-divider {
     display: none;
   }
 
@@ -679,24 +853,35 @@ onMounted(async () => {
 }
 
 @media (max-width: 760px) {
+  .kg-page {
+    padding: 16px;
+  }
+
+  .kg-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
   .kg-course-select,
   .kg-search,
-  .kg-compact-select,
-  .kg-relation-select {
+  .kg-filter-select {
     width: 100%;
   }
 
-  .kg-toolbar > * {
-    flex: 1 1 100%;
+  .kg-toolbar-group {
+    flex-wrap: wrap;
+    width: 100%;
   }
 
   .kg-footer {
-    align-items: flex-start;
     flex-direction: column;
+    align-items: flex-start;
     padding: 14px 16px;
+    gap: 10px;
   }
 
-  .kg-status span {
+  .kg-status-text {
     white-space: normal;
   }
 }

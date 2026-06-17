@@ -10,12 +10,12 @@ export interface GraphPoint {
 /* ------------------------------------------------------------------ */
 
 const CHAPTER_Y = 0;
-const CHAPTER_X_START = 250;
-const KP_Y_START = 380;
+const CHAPTER_X_START = 480;
+const KP_Y_START = 660;
 const GRID_COLS = 3;
-const NODE_H_GAP = 190;
-const NODE_V_GAP = 210;
-const MIN_CHAPTER_X_GAP = 500;
+const NODE_H_GAP = 400;
+const NODE_V_GAP = 460;
+const MIN_CHAPTER_X_GAP = 1200;
 
 export interface ChapterGroup {
   chapterName: string;
@@ -67,7 +67,7 @@ export function layoutChapterGrouped(
     return (cols - 1) * NODE_H_GAP;
   });
   const maxChapterWidth = Math.max(0, ...chapterWidths);
-  const chapterGap = Math.max(MIN_CHAPTER_X_GAP, maxChapterWidth + 280);
+  const chapterGap = Math.max(MIN_CHAPTER_X_GAP, maxChapterWidth + 440);
 
   // 4. Place chapter headers and knowledge point grids
   const positions: Record<string, GraphPoint> = {};

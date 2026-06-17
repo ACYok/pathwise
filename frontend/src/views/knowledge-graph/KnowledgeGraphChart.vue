@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { ChapterGroup, GraphPoint } from "@/lib/graphLayout";
 import type { GraphEdge, GraphNode } from "@/api/knowledgeGraph";
 
@@ -18,16 +18,19 @@ const emit = defineEmits<{
 }>();
 
 /* ---- constants ---- */
-const NODE_R = 22;
-const CHAPTER_W = 180;
-const CHAPTER_H = 52;
-const CHAPTER_RX = 10;
+const NODE_R = 105;
+const RING_R = NODE_R + 10;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_R;
+const CHAPTER_W = 1000;
+const CHAPTER_H = 260;
+const CHAPTER_RX = 28;
+const ACCENT_W = 14;
 
 const masteryColorMap: Record<string, string> = {
-  not_started: "#9ca3af",
-  weak: "#ef4444",
-  learning: "#f59e0b",
-  mastered: "#22c55e",
+  not_started: "#b0b8c4",
+  weak: "#e74c3c",
+  learning: "#f0ad4e",
+  mastered: "#2d8c5e",
 };
 
 const masteryLabelMap: Record<string, string> = {
@@ -48,10 +51,10 @@ const edgeStyleMap: Record<
   string,
   { color: string; dash: string; arrow: string; width: number }
 > = {
-  prerequisite_of: { color: "#3b82f6", dash: "", arrow: "blue", width: 1.6 },
-  contains: { color: "#94a3b8", dash: "6 3", arrow: "", width: 1.2 },
-  related_to: { color: "#b0b8c4", dash: "2 3", arrow: "", width: 1.0 },
-  applies_to: { color: "#8b5cf6", dash: "", arrow: "purple", width: 1.6 },
+  prerequisite_of: { color: "#3498db", dash: "", arrow: "blue", width: 4.2 },
+  contains: { color: "#999999", dash: "12 7", arrow: "", width: 3.2 },
+  related_to: { color: "#b0b8c4", dash: "7 7", arrow: "", width: 2.8 },
+  applies_to: { color: "#8b5cf6", dash: "", arrow: "purple", width: 4.2 },
 };
 
 /* ---- viewport / pan / zoom ---- */
@@ -61,14 +64,16 @@ const viewportH = ref(550);
 
 const panX = ref(0);
 const panY = ref(0);
-const zoomPercent = ref(100);
+const initialPanX = ref(0);
+const initialPanY = ref(0);
+const zoomPercent = ref(300);
 
 let isPanning = false;
 let dragStartX = 0;
 let dragStartY = 0;
 let panStartX = 0;
 let panStartY = 0;
-let lastEmitPercent = 100;
+let lastEmitPercent = 300;
 
 /* ---- tooltip ---- */
 const tooltip = ref({
@@ -110,13 +115,13 @@ const graphBounds = computed(() => {
     maxY = Math.max(maxY, ch.anchorY + CHAPTER_H / 2);
   }
   for (const p of Object.values(props.positions)) {
-    minX = Math.min(minX, p.x - NODE_R - 30);
-    maxX = Math.max(maxX, p.x + NODE_R + 30);
-    minY = Math.min(minY, p.y - NODE_R - 10);
-    maxY = Math.max(maxY, p.y + NODE_R + 55);
+    minX = Math.min(minX, p.x - NODE_R - 100);
+    maxX = Math.max(maxX, p.x + NODE_R + 100);
+    minY = Math.min(minY, p.y - NODE_R - 16);
+    maxY = Math.max(maxY, p.y + NODE_R + 130);
   }
   if (!isFinite(minX)) return { minX: 0, maxX: 900, minY: 0, maxY: 550, w: 900, h: 550 };
-  const pad = 80;
+  const pad = 200;
   const bMinX = minX - pad;
   const bMaxX = maxX + pad;
   const bMinY = minY - pad;
@@ -161,6 +166,7 @@ const groupingLines = computed(() =>
         y1: ch.anchorY + CHAPTER_H / 2,
         x2: props.positions[id].x,
         y2: props.positions[id].y,
+        color: ch.color,
       })),
   ),
 );
@@ -199,14 +205,13 @@ const renderedEdges = computed(() => {
 
     const style = edgeStyleMap[edge.relation] || edgeStyleMap.related_to;
 
-    const s = edgePoint(sp.x, sp.y, tp.x, tp.y, NODE_R + 2);
-    const e = edgePoint(tp.x, tp.y, sp.x, sp.y, NODE_R + 10);
+    const s = edgePoint(sp.x, sp.y, tp.x, tp.y, RING_R + 4);
+    const e = edgePoint(tp.x, tp.y, sp.x, sp.y, RING_R + 12);
 
     let path: string;
     let midX: number;
     let midY: number;
 
-    // Use quadratic Bezier for prerequisite_of and applies_to
     if (edge.relation === "prerequisite_of" || edge.relation === "applies_to") {
       const px = -(tp.y - sp.y) / dist;
       const py = (tp.x - sp.x) / dist;
@@ -224,7 +229,7 @@ const renderedEdges = computed(() => {
 
     const markerEnd = style.arrow ? `url(#arrow-${style.arrow})` : "";
     const labelText = relationLabelMap[edge.relation] || edge.relation;
-    const labelW = labelText.length * 10 + 12;
+    const labelW = labelText.length * 22 + 32;
 
     const sn = nodeMap.get(edge.source);
     const tn = nodeMap.get(edge.target);
@@ -241,7 +246,7 @@ const renderedEdges = computed(() => {
       labelText,
       labelColor: style.color,
       labelBgW: labelW,
-      labelBgH: 18,
+      labelBgH: 44,
       relation: edge.relation,
       sourceName: sn?.name || edge.source,
       targetName: tn?.name || edge.target,
@@ -255,16 +260,20 @@ const chapterHeaders = computed(() =>
     const kpCount = ch.nodeIds.length;
     const cx = ch.anchorX;
     const cy = ch.anchorY;
-    const labelY1 = cy - 4;
-    const labelY2 = cy + 14;
+    const labelY1 = cy - 24;
+    const labelY2 = cy + 52;
     return {
       key: ch.chapterName,
       cx,
       cy,
       rectX: cx - CHAPTER_W / 2,
       rectY: cy - CHAPTER_H / 2,
-      name: truncate(ch.chapterName, 12),
+      accentX: cx - CHAPTER_W / 2,
+      accentY: cy - CHAPTER_H / 2 + 20,
+      accentH: CHAPTER_H - 40,
+      name: truncate(ch.chapterName, 20),
       sub: `${kpCount} 个知识点`,
+      color: ch.color,
       labelY1,
       labelY2,
     };
@@ -282,41 +291,72 @@ const kpNodes = computed(() =>
     const isSelected = props.selectedNodeId === node.id;
 
     let fill: string;
-    let stroke: string;
-    let pctColor: string;
-    let shadow: string;
+    let strokeColor: string;
+    let ringColor: string;
+    let ringTrack: string;
+    let pctFill: string;
+    let pctText: string;
 
     if (props.masteryMode) {
       const mc = masteryColorMap[node.mastery_status || "not_started"] || masteryColorMap.not_started;
-      fill = mc;
-      stroke = mc;
-      pctColor = mc;
-      shadow = "rgba(0,0,0,0.08)";
+      fill = "#ffffff";
+      strokeColor = mc;
+      ringColor = mc;
+      ringTrack = "#e8e8e8";
+      pctFill = mc;
+      pctText = mc;
     } else {
-      fill = hasProgress ? "#4ade80" : "#cbd5e1";
-      stroke = hasProgress ? "#22c55e" : "#94a3b8";
-      pctColor = hasProgress ? "#16a34a" : "#94a3b8";
-      shadow = hasProgress ? "rgba(34,197,94,0.15)" : "rgba(0,0,0,0.04)";
+      fill = "#ffffff";
+      strokeColor = hasProgress ? "#2d8c5e" : "#b0b8c4";
+      ringColor = hasProgress ? "#2d8c5e" : "#d0d5d0";
+      ringTrack = "#e8e8e8";
+      pctFill = hasProgress ? "#247a4f" : "#999999";
+      pctText = hasProgress ? "#2d8c5e" : "#999999";
     }
+
+    const ringDash = RING_CIRCUMFERENCE * (pct / 100);
+    const ringGap = RING_CIRCUMFERENCE - ringDash;
 
     return {
       key: node.id,
       cx: pos.x,
       cy: pos.y,
       name: node.name,
-      truncName: truncate(node.name, 10),
+      truncName: truncate(node.name, 20),
       pct,
       fill,
-      stroke,
-      strokeWidth: isSelected ? 3 : 2,
-      pctColor,
-      shadow,
+      strokeColor,
+      strokeWidth: isSelected ? 6 : 3,
+      ringColor,
+      ringTrack,
+      ringDash,
+      ringGap,
+      pctFill,
+      pctText,
       chapter: node.chapter_name || "未分类",
       description: node.description || "",
       masteryStatus: node.mastery_status || "not_started",
     };
   }).filter(Boolean),
 );
+
+/* ---- legend items ---- */
+const legendItems = computed(() => {
+  if (props.masteryMode) {
+    return [
+      { label: "已掌握", color: "#2d8c5e" },
+      { label: "学习中", color: "#f0ad4e" },
+      { label: "薄弱", color: "#e74c3c" },
+      { label: "未学习", color: "#b0b8c4" },
+    ];
+  }
+  return [
+    { label: "前置", color: "#3498db" },
+    { label: "包含", color: "#999999" },
+    { label: "相关", color: "#b0b8c4" },
+    { label: "应用", color: "#8b5cf6" },
+  ];
+});
 
 /* ---- SVG event handlers ---- */
 function onMouseDown(e: MouseEvent) {
@@ -342,7 +382,7 @@ function onMouseUp() {
 function onWheel(e: WheelEvent) {
   e.preventDefault();
   const delta = e.deltaY > 0 ? -8 : 8;
-  const newPercent = Math.max(30, Math.min(300, zoomPercent.value + delta));
+  const newPercent = Math.max(30, Math.min(800, zoomPercent.value + delta));
   if (newPercent !== zoomPercent.value) {
     zoomPercent.value = newPercent;
     if (Math.abs(newPercent - lastEmitPercent) >= 8) {
@@ -396,12 +436,37 @@ function updateViewportSize() {
 
 let resizeObserver: ResizeObserver | null = null;
 
+let initialPanSet = false;
+
+function computeInitialPan() {
+  if (initialPanSet) return;
+  const ratio = zoomPercent.value / 100;
+  const s = autoFitScale.value * ratio;
+  const firstCh = props.chapters[0];
+  if (firstCh) {
+    initialPanSet = true;
+    const screenX = baseTranslate.value.x * ratio + firstCh.anchorX * s;
+    const screenY = baseTranslate.value.y * ratio + firstCh.anchorY * s;
+    initialPanX.value = 60 - screenX;
+    initialPanY.value = 50 - screenY;
+    panX.value = initialPanX.value;
+    panY.value = initialPanY.value;
+  }
+}
+
 onMounted(() => {
   updateViewportSize();
   if (svgEl.value?.parentElement) {
     resizeObserver = new ResizeObserver(updateViewportSize);
     resizeObserver.observe(svgEl.value.parentElement);
   }
+  if (props.chapters.length) {
+    nextTick(computeInitialPan);
+  }
+});
+
+watch(() => props.chapters.length, (len) => {
+  if (len > 0) nextTick(computeInitialPan);
 });
 
 onBeforeUnmount(() => {
@@ -413,11 +478,11 @@ onBeforeUnmount(() => {
 defineExpose({
   zoomPercent,
   resetView() {
-    panX.value = 0;
-    panY.value = 0;
-    zoomPercent.value = 100;
-    emit("zoom-change", 100);
-    lastEmitPercent = 100;
+    panX.value = initialPanX.value;
+    panY.value = initialPanY.value;
+    zoomPercent.value = 300;
+    emit("zoom-change", 300);
+    lastEmitPercent = 300;
   },
 });
 </script>
@@ -436,22 +501,38 @@ defineExpose({
       @wheel.prevent="onWheel"
     >
       <defs>
-        <marker id="arrow-blue" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="10" markerHeight="7" orient="auto">
-          <polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6" opacity="0.7" />
+        <!-- Dot grid pattern -->
+        <pattern id="dot-grid" x="0" y="0" width="28" height="28" patternUnits="userSpaceOnUse">
+          <circle cx="14" cy="14" r="0.9" fill="#c8cdd0" opacity="0.45" />
+        </pattern>
+
+        <!-- Arrow markers -->
+        <marker id="arrow-blue" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="28" markerHeight="20" orient="auto">
+          <polygon points="0 0.5, 10 3.5, 0 6.5" fill="#3498db" opacity="0.85" />
         </marker>
-        <marker id="arrow-purple" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="10" markerHeight="7" orient="auto">
-          <polygon points="0 0, 10 3.5, 0 7" fill="#8b5cf6" opacity="0.7" />
+        <marker id="arrow-purple" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="28" markerHeight="20" orient="auto">
+          <polygon points="0 0.5, 10 3.5, 0 6.5" fill="#8b5cf6" opacity="0.85" />
         </marker>
-        <marker id="arrow-gray" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="10" markerHeight="7" orient="auto">
-          <polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8" opacity="0.7" />
-        </marker>
-        <filter id="card-shadow" x="-20%" y="-20%" width="140%" height="140%">
-          <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#475569" flood-opacity="0.08" />
+
+        <!-- Card shadow -->
+        <filter id="card-shadow" x="-20%" y="-20%" width="140%" height="150%">
+          <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#1a1a1a" flood-opacity="0.06" />
         </filter>
-        <filter id="node-shadow" x="-50%" y="-50%" width="200%" height="200%">
-          <feDropShadow dx="0" dy="1" stdDeviation="2.5" flood-color="#334155" flood-opacity="0.10" />
+
+        <!-- Node shadow -->
+        <filter id="node-shadow" x="-60%" y="-60%" width="220%" height="220%">
+          <feDropShadow dx="0" dy="1.5" stdDeviation="3" flood-color="#1a1a1a" flood-opacity="0.08" />
+        </filter>
+
+        <!-- Selected node glow -->
+        <filter id="node-glow" x="-80%" y="-80%" width="260%" height="260%">
+          <feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#2d8c5e" flood-opacity="0.25" />
         </filter>
       </defs>
+
+      <!-- Canvas background with dot grid -->
+      <rect x="0" y="0" :width="viewportW" :height="viewportH" fill="#fafbfc" />
+      <rect x="0" y="0" :width="viewportW" :height="viewportH" fill="url(#dot-grid)" />
 
       <g :transform="transformStyle">
         <!-- Layer 1: Chapter-to-node grouping lines -->
@@ -460,7 +541,10 @@ defineExpose({
           :key="'g-' + line.key"
           :x1="line.x1" :y1="line.y1"
           :x2="line.x2" :y2="line.y2"
-          stroke="#cbd5e1" stroke-width="0.8" opacity="0.15"
+          :stroke="line.color"
+          stroke-width="1.2"
+          stroke-dasharray="4 6"
+          opacity="0.12"
           class="grouping-line"
         />
 
@@ -474,7 +558,7 @@ defineExpose({
           :stroke-dasharray="edge.dash || undefined"
           :marker-end="edge.markerEnd || undefined"
           fill="none"
-          opacity="0.55"
+          opacity="0.5"
           class="edge-path"
           @mouseenter="showEdgeTooltip(edge, $event)"
           @mouseleave="hideTooltip"
@@ -491,11 +575,11 @@ defineExpose({
             :y="edge.labelY - edge.labelBgH / 2"
             :width="edge.labelBgW"
             :height="edge.labelBgH"
-            rx="4"
-            fill="rgba(255,255,255,0.94)"
+            rx="5"
+            fill="rgba(255,255,255,0.92)"
             :stroke="edge.labelColor"
-            stroke-width="0.6"
-            stroke-opacity="0.25"
+            stroke-width="0.5"
+            stroke-opacity="0.2"
           />
           <text
             :x="edge.labelX"
@@ -503,7 +587,7 @@ defineExpose({
             text-anchor="middle"
             dominant-baseline="central"
             :fill="edge.labelColor"
-            font-size="9"
+            font-size="20"
             font-weight="500"
           >{{ edge.labelText }}</text>
         </g>
@@ -514,29 +598,41 @@ defineExpose({
           :key="'ch-' + ch.key"
           class="chapter-card"
         >
+          <!-- Card body -->
           <rect
             :x="ch.rectX" :y="ch.rectY"
             :width="CHAPTER_W" :height="CHAPTER_H"
             :rx="CHAPTER_RX"
-            fill="#eef2f8"
-            stroke="#c8d3e5"
-            stroke-width="1.5"
+            fill="#ffffff"
+            stroke="#e8e8e8"
+            stroke-width="1"
             filter="url(#card-shadow)"
           />
+          <!-- Left accent bar -->
+          <rect
+            :x="ch.accentX"
+            :y="ch.accentY"
+            :width="ACCENT_W"
+            :height="ch.accentH"
+            :rx="2.5"
+            :fill="ch.color"
+          />
+          <!-- Chapter name -->
           <text
-            :x="ch.cx" :y="ch.labelY1"
+            :x="ch.cx + 6" :y="ch.labelY1"
             text-anchor="middle"
             dominant-baseline="central"
-            fill="#1e293b"
-            font-size="13"
-            font-weight="700"
+            fill="#1a1a1a"
+            font-size="42"
+            font-weight="600"
           >{{ ch.name }}</text>
+          <!-- Node count -->
           <text
-            :x="ch.cx" :y="ch.labelY2"
+            :x="ch.cx + 6" :y="ch.labelY2"
             text-anchor="middle"
             dominant-baseline="central"
-            fill="#64748b"
-            font-size="10"
+            fill="#999999"
+            font-size="30"
           >{{ ch.sub }}</text>
         </g>
 
@@ -550,26 +646,63 @@ defineExpose({
           @mouseenter="showNodeTooltip(node!, $event)"
           @mouseleave="hideTooltip"
         >
+          <!-- Progress ring track -->
+          <circle
+            :cx="node!.cx" :cy="node!.cy" :r="RING_R"
+            fill="none"
+            :stroke="node!.ringTrack"
+            stroke-width="10"
+            opacity="0.5"
+          />
+          <!-- Progress ring fill -->
+          <circle
+            :cx="node!.cx" :cy="node!.cy" :r="RING_R"
+            fill="none"
+            :stroke="node!.ringColor"
+            stroke-width="12"
+            stroke-linecap="round"
+            :stroke-dasharray="`${node!.ringDash} ${node!.ringGap}`"
+            :transform="`rotate(-90, ${node!.cx}, ${node!.cy})`"
+            class="progress-ring"
+          />
+          <!-- Node circle -->
           <circle
             :cx="node!.cx" :cy="node!.cy" :r="NODE_R"
             :fill="node!.fill"
-            :stroke="node!.stroke"
+            :stroke="node!.strokeColor"
             :stroke-width="node!.strokeWidth"
-            filter="url(#node-shadow)"
+            :filter="selectedNodeId === node!.key ? 'url(#node-glow)' : 'url(#node-shadow)'"
           />
+          <!-- Percentage inside circle -->
           <text
-            :x="node!.cx" :y="node!.cy + NODE_R + 16"
+            :x="node!.cx" :y="node!.cy + 2"
             text-anchor="middle"
-            fill="#374151"
-            font-size="10"
-          >{{ node!.truncName }}</text>
-          <text
-            :x="node!.cx" :y="node!.cy + NODE_R + 32"
-            text-anchor="middle"
-            :fill="node!.pctColor"
-            font-size="10"
+            dominant-baseline="central"
+            :fill="node!.pctText"
+            font-size="30"
             font-weight="700"
           >{{ node!.pct }}%</text>
+          <!-- Node name below -->
+          <text
+            :x="node!.cx" :y="node!.cy + RING_R + 36"
+            text-anchor="middle"
+            fill="#1a1a1a"
+            font-size="24"
+            font-weight="500"
+          >{{ node!.truncName }}</text>
+        </g>
+      </g>
+
+      <!-- Floating legend -->
+      <g class="svg-legend" :transform="`translate(${viewportW - 160}, 16)`">
+        <rect x="0" y="0" width="144" :height="28 + legendItems.length * 24" rx="8"
+          fill="rgba(255,255,255,0.88)" stroke="#e8e8e8" stroke-width="0.8" />
+        <text x="12" y="18" fill="#666666" font-size="11" font-weight="600">
+          {{ masteryMode ? '掌握度' : '关系类型' }}
+        </text>
+        <g v-for="(item, i) in legendItems" :key="item.label" :transform="`translate(12, ${30 + i * 24})`">
+          <circle cx="5" cy="5" r="5" :fill="item.color" />
+          <text x="16" y="9" fill="#1a1a1a" font-size="11">{{ item.label }}</text>
         </g>
       </g>
     </svg>
@@ -593,6 +726,7 @@ defineExpose({
   width: 100%;
   height: 100%;
   overflow: hidden;
+  border-radius: var(--radius-lg, 12px);
 }
 
 .kg-svg-canvas {
@@ -600,7 +734,6 @@ defineExpose({
   width: 100%;
   height: 100%;
   cursor: grab;
-  background: #f8fafc;
   user-select: none;
 }
 
@@ -614,12 +747,12 @@ defineExpose({
 
 .edge-path {
   cursor: pointer;
-  transition: opacity 0.15s ease;
+  transition: opacity 0.18s ease, stroke-width 0.18s ease;
 }
 
 .edge-path:hover {
-  opacity: 0.9 !important;
-  stroke-width: 2.5;
+  opacity: 0.85 !important;
+  stroke-width: 6.5;
 }
 
 .edge-label-group {
@@ -630,22 +763,29 @@ defineExpose({
   pointer-events: none;
 }
 
+.chapter-card rect {
+  transition: filter 0.2s ease;
+}
+
 .kp-node {
   cursor: pointer;
 }
 
 .kp-node circle {
-  transition: stroke-width 0.15s ease, filter 0.15s ease;
+  transition: stroke-width 0.18s ease, filter 0.18s ease;
 }
 
 .kp-node:hover circle {
-  stroke-width: 3.5;
-  filter: url(#node-shadow) brightness(1.06);
+  stroke-width: 6;
 }
 
 .kp-node.is-selected circle {
-  stroke: #2563eb !important;
-  stroke-width: 3.5;
+  stroke: #2d8c5e !important;
+  stroke-width: 6;
+}
+
+.kp-node .progress-ring {
+  transition: stroke-dasharray 0.5s ease;
 }
 
 .kp-node text {
@@ -653,23 +793,42 @@ defineExpose({
   user-select: none;
 }
 
+.svg-legend {
+  pointer-events: none;
+}
+
+.svg-legend rect,
+.svg-legend text {
+  pointer-events: none;
+}
+
 .kg-svg-tooltip {
   position: absolute;
   z-index: 100;
-  max-width: 280px;
-  padding: 8px 12px;
-  border-radius: 6px;
-  background: rgba(15, 23, 42, 0.9);
-  color: #e2e8f0;
+  max-width: 300px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(26, 26, 26, 0.88);
+  backdrop-filter: blur(12px) saturate(1.2);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #e0e0e0;
   font-size: 12px;
-  line-height: 1.55;
+  line-height: 1.6;
   pointer-events: none;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.18);
+  animation: tooltip-in 0.15s ease;
+}
+
+@keyframes tooltip-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .kg-svg-tooltip .tip-title {
   font-weight: 600;
-  color: #fff;
-  margin-bottom: 2px;
+  color: #ffffff;
+  margin-bottom: 3px;
+  font-size: 13px;
 }
 </style>
