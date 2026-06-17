@@ -96,7 +96,13 @@ def evaluate_node_with_llm(
 
         _save_feedback(
             db, user_id, path.course_id, "node_passed", node_id,
-            source_data={"score": eval_data.get("score"), "node_name": node_name},
+            source_data={
+                "score": eval_data.get("score"),
+                "node_name": node_name,
+                "dimension_scores": eval_data.get("dimension_scores", {}),
+                "weak_points": eval_data.get("weak_points", []),
+                "recommendation": eval_data.get("recommendation", ""),
+            },
         )
 
         # ★ 触发动态路径调整
@@ -154,7 +160,9 @@ def evaluate_node_with_llm(
             db, user_id, path.course_id, "node_reinforced", node_id,
             source_data={
                 "score": eval_data.get("score"),
+                "dimension_scores": eval_data.get("dimension_scores", {}),
                 "weak_points": eval_data.get("weak_points", []),
+                "recommendation": eval_data.get("recommendation", ""),
                 "node_name": node_name,
             },
         )
@@ -249,7 +257,13 @@ def evaluate_branch_with_llm(
 
         _save_feedback(
             db, user_id, path.course_id, "branch_passed", node.id,
-            source_data={"score": eval_data.get("score"), "node_name": node_name},
+            source_data={
+                "score": eval_data.get("score"),
+                "node_name": node_name,
+                "dimension_scores": eval_data.get("dimension_scores", {}),
+                "weak_points": eval_data.get("weak_points", []),
+                "recommendation": eval_data.get("recommendation", ""),
+            },
         )
 
         # ★ 触发动态路径调整
@@ -309,7 +323,9 @@ def evaluate_branch_with_llm(
             db, user_id, path.course_id, "branch_reinforced", node.id,
             source_data={
                 "score": eval_data.get("score"),
+                "dimension_scores": eval_data.get("dimension_scores", {}),
                 "weak_points": eval_data.get("weak_points", []),
+                "recommendation": eval_data.get("recommendation", ""),
                 "node_name": node_name,
                 "round": len(rounds),
             },

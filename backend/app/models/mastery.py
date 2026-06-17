@@ -62,14 +62,26 @@ def ensure_mastery_schema(engine: Engine) -> None:
     with engine.begin() as conn:
         for sql, params in statements:
             conn.execute(text(sql), params or {})
-        conn.execute(text("""
-            UPDATE student_knowledge_mastery
-            SET mastery_score = COALESCE(mastery_score, score, 0)
-        """))
-        conn.execute(text("""
-            UPDATE student_knowledge_mastery
-            SET status = COALESCE(status, mastery_level, 'not_started')
-        """))
+        if "score" in existing:
+            conn.execute(text("""
+                UPDATE student_knowledge_mastery
+                SET mastery_score = COALESCE(mastery_score, score, 0)
+            """))
+        else:
+            conn.execute(text("""
+                UPDATE student_knowledge_mastery
+                SET mastery_score = COALESCE(mastery_score, 0)
+            """))
+        if "mastery_level" in existing:
+            conn.execute(text("""
+                UPDATE student_knowledge_mastery
+                SET status = COALESCE(status, mastery_level, 'not_started')
+            """))
+        else:
+            conn.execute(text("""
+                UPDATE student_knowledge_mastery
+                SET status = COALESCE(status, 'not_started')
+            """))
         conn.execute(text("""
             UPDATE student_knowledge_mastery
             SET attempts = COALESCE(attempts, 0)

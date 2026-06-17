@@ -6,6 +6,7 @@
  */
 import { ref, computed, onMounted } from "vue";
 import { useRouter } from "vue-router";
+import { message } from "ant-design-vue";
 import {
   RightOutlined,
   FireOutlined,
@@ -30,34 +31,24 @@ import {
   SyncOutlined,
   DownOutlined,
 } from "@ant-design/icons-vue";
-import client from "@/api/client";
-import type { ApiResponse } from "@/types/auth";
-import type { ProfileData } from "@/api/chat";
 import { useAuthStore } from "@/stores/auth";
-import { useProfileStore } from "@/stores/profile";
-import { getCurrentPath, getCourseProgress, type CourseProgress, type PathNode } from "@/api/path";
-import { getCourseAssessment, type CourseAssessmentResult } from "@/api/assessment";
-import { listMaterials } from "@/api/knowledge";
-import { getGraphData } from "@/api/knowledgeGraph";
+import { useCourseStore } from "@/stores/course";
+import {
+  getDashboard,
+  updateDailyGoal,
+  type DashboardActivity,
+  type DashboardData,
+} from "@/api/dashboard";
 
 /* ─── 常量 ─── */
-const COURSE_ID = 1;
-const DAILY_GOAL_KEY = "dailyGoal";
 const DEFAULT_DAILY_GOAL = 3;
-const MAX_DAILY_GOAL = 10;
+const MAX_DAILY_GOAL = 20;
 const MIN_DAILY_GOAL = 1;
 const RING_RADIUS = 52;
 const RING_STROKE = 8;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 /* ─── 类型 ─── */
-interface ActiveNode {
-  id: number;
-  knowledge_node_name: string;
-  status: string;
-  completed_at?: string | null;
-}
-
 interface WeeklySummary {
   days: number;
   seconds: number;
@@ -84,12 +75,6 @@ interface Shortcut {
   desc: string;
   path: string;
   color: string;
-}
-
-interface StatisticsOverview {
-  total_seconds: number;
-  session_count: number;
-  study_days: number;
 }
 
 interface TrendPoint {
@@ -126,24 +111,33 @@ function formatDateKey(date: Date) {
 /* ─── 路由 & 状态 ─── */
 const router = useRouter();
 const authStore = useAuthStore();
-const profileStore = useProfileStore();
+const courseStore = useCourseStore();
 
 const loading = ref(true);
-const progress = ref<CourseProgress | null>(null);
-const assessment = ref<CourseAssessmentResult | null>(null);
-const materialCount = ref(0);
-const hasGraph = ref(false);
-const activeNode = ref<ActiveNode | null>(null);
-const pathNodes = ref<PathNode[]>([]);
-const todaySeconds = ref(0);
-const weeklySummary = ref<WeeklySummary>({ days: 0, seconds: 0, nodes: 0 });
-const statisticsOverview = ref<StatisticsOverview>({ total_seconds: 0, session_count: 0, study_days: 0 });
-const wrongCount = ref(0);
-const streakDays = ref(0);
+const loadError = ref("");
+const dashboardData = ref<DashboardData | null>(null);
+const dailyGoal = ref(DEFAULT_DAILY_GOAL);
+const dailyGoalSaving = ref(false);
 
-const hasProfile = computed(() => profileStore.hasProfile);
-const isNewUser = computed(() => !hasProfile.value && !progress.value);
-const weakCount = computed(() => assessment.value?.weakness_areas?.length ?? 0);
+const courseId = computed(() => courseStore.activeCourseId);
+const courseName = computed(() => dashboardData.value?.course.name || courseStore.activeCourse?.name || "当前课程");
+const progress = computed(() => dashboardData.value?.progress ?? null);
+const assessment = computed(() => dashboardData.value?.assessment ?? null);
+const materialCount = computed(() => dashboardData.value?.knowledge.material_count ?? 0);
+const hasGraph = computed(() => (dashboardData.value?.knowledge.graph_node_count ?? 0) > 0);
+const activeNode = computed(() => dashboardData.value?.active_node ?? null);
+const todaySeconds = computed(() => dashboardData.value?.statistics.today_seconds ?? 0);
+const weeklySummary = computed<WeeklySummary>(() => ({
+  days: dashboardData.value?.statistics.week_days ?? 0,
+  seconds: dashboardData.value?.statistics.week_seconds ?? 0,
+  nodes: dashboardData.value?.statistics.week_completed_nodes ?? 0,
+}));
+const streakDays = computed(() => dashboardData.value?.statistics.streak_days ?? 0);
+const hasProfile = computed(() => dashboardData.value?.onboarding.profile_complete ?? false);
+const isNewUser = computed(() => {
+  const onboarding = dashboardData.value?.onboarding;
+  return !onboarding || (!onboarding.profile_complete && !onboarding.path_planned);
+});
 
 /* ─── 问候语 ─── */
 const greeting = computed(() => {
@@ -171,27 +165,14 @@ const weeklyHours = computed(() => {
   return `${(weeklySummary.value.seconds / 3600).toFixed(1)}h`;
 });
 
-const trendPoints = computed<TrendPoint[]>(() => {
-  const dates = Array.from({ length: 7 }, (_, index) => {
-    const date = new Date();
-    date.setDate(date.getDate() - (6 - index));
-    return date;
-  });
-
-  return dates.map(date => {
-    const dateKey = formatDateKey(date);
-    const seconds = calendarDays.value
-      .filter(item => item.date === dateKey)
-      .reduce((sum, item) => sum + (item.seconds || 0), 0);
-    const nodes = pathNodes.value.filter(node => node.completed_at?.slice(0, 10) === dateKey).length;
-    return {
-      date: dateKey,
-      label: `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`,
-      minutes: Math.round(seconds / 60),
-      nodes,
-    };
-  });
-});
+const trendPoints = computed<TrendPoint[]>(() =>
+  (dashboardData.value?.trend || []).map(item => ({
+    date: item.date,
+    label: item.date.slice(5),
+    minutes: Math.round(item.seconds / 60),
+    nodes: item.completed_nodes,
+  }))
+);
 
 const trendMaxMinutes = computed(() => Math.max(30, ...trendPoints.value.map(item => item.minutes)));
 const trendMaxNodes = computed(() => Math.max(3, ...trendPoints.value.map(item => item.nodes)));
@@ -221,59 +202,51 @@ const studyAreaPath = computed(() => {
 });
 
 /* ─── 掌握度统计 ─── */
-const masteredCount = computed(() => progress.value?.completed_nodes_count ?? 0);
-const unmasteredCount = computed(() => weakCount.value);
-const learningCount = computed(() => {
-  const total = progress.value?.total_nodes_count ?? 0;
-  const done = progress.value?.completed_nodes_count ?? 0;
-  const unmastered = weakCount.value;
-  return Math.max(0, total - done - unmastered);
-});
+const masteredCount = computed(() => dashboardData.value?.mastery.mastered ?? 0);
+const unmasteredCount = computed(() => dashboardData.value?.mastery.weak ?? 0);
+const learningCount = computed(() => dashboardData.value?.mastery.learning ?? 0);
 
 /* ─── 每日目标 ─── */
-const dailyGoal = ref(Number(localStorage.getItem(DAILY_GOAL_KEY) || DEFAULT_DAILY_GOAL));
 const editingGoal = ref(false);
 
-function saveGoal(val: number) {
-  dailyGoal.value = Math.max(MIN_DAILY_GOAL, Math.min(MAX_DAILY_GOAL, val || DEFAULT_DAILY_GOAL));
-  localStorage.setItem(DAILY_GOAL_KEY, String(dailyGoal.value));
-  editingGoal.value = false;
+async function saveGoal(val: number) {
+  const nextValue = Math.max(MIN_DAILY_GOAL, Math.min(MAX_DAILY_GOAL, val || DEFAULT_DAILY_GOAL));
+  dailyGoalSaving.value = true;
+  try {
+    const response = await updateDailyGoal(courseId.value, nextValue);
+    if (response.data.code !== 0) throw new Error(response.data.message);
+    dailyGoal.value = response.data.data?.target_nodes ?? nextValue;
+    if (dashboardData.value) dashboardData.value.daily_goal.target_nodes = dailyGoal.value;
+    editingGoal.value = false;
+    message.success("每日学习目标已保存");
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : "目标保存失败，请稍后重试");
+  } finally {
+    dailyGoalSaving.value = false;
+  }
 }
 
-const todayCompletedNodes = computed(() =>
-  pathNodes.value.filter(node => node.completed_at?.slice(0, 10) === todayStr).length
-);
+const todayCompletedNodes = computed(() => dashboardData.value?.daily_goal.completed_nodes ?? 0);
 
 const goalDone = computed(() => Math.min(dailyGoal.value, todayCompletedNodes.value));
 const goalPercent = computed(() => Math.min(100, Math.round((goalDone.value / Math.max(1, dailyGoal.value)) * 100)));
 const goalRemaining = computed(() => Math.max(0, dailyGoal.value - goalDone.value));
 
 /* ─── 学习建议 ─── */
-const TIPS = [
-  "间隔重复是长期记忆的关键——学完一个节点后，隔天复习效果最好。",
-  "费曼学习法：试着把刚学的概念讲给一个完全不懂的人听。",
-  "番茄工作法：25 分钟专注学习 + 5 分钟休息，保持高效。",
-  "先看思维导图建立全局框架，再深入细节，事半功倍。",
-  "动手写代码比只看不练记忆深刻 10 倍。",
-  "学完一个节点立即做几道练习题，巩固效果远超课后复习。",
-];
-const tipIndex = ref(Math.floor(Math.random() * TIPS.length));
-const currentTip = computed(() => TIPS[tipIndex.value]);
-
 const adviceItems = computed<AdviceItem[]>(() => {
-  const weakness = assessment.value?.weakness_areas?.[0] || profileStore.profile?.weak_points || "当前薄弱知识点";
-  const pace = profileStore.profile?.learning_pace || "30 分钟";
+  const weakness = assessment.value?.weakness_areas?.[0] || dashboardData.value?.profile.weak_points || "当前薄弱知识点";
+  const pace = dashboardData.value?.profile.learning_pace || "30 分钟";
   return [
     {
       icon: ExperimentOutlined,
       title: `强化「${weakness}」相关知识点`,
       desc: "基于掌握度分析，建议优先复习并完成针对性练习。",
       tone: "orange",
-      path: "/learning/1",
+      path: `/learning/${courseId.value}`,
     },
     {
       icon: ReadOutlined,
-      title: wrongCount.value > 0 ? `完成 ${wrongCount.value} 道待复习题` : "练习更多分类模型题目",
+      title: unmasteredCount.value > 0 ? `复习 ${unmasteredCount.value} 个薄弱知识点` : "练习更多分类模型题目",
       desc: "用短测验巩固概念，及时发现理解偏差。",
       tone: "green",
       path: "/tutor",
@@ -288,43 +261,41 @@ const adviceItems = computed<AdviceItem[]>(() => {
   ];
 });
 
-const recentActivities = computed(() => {
-  const completed = pathNodes.value
-    .filter(node => node.completed_at)
-    .sort((a, b) => String(b.completed_at).localeCompare(String(a.completed_at)))
-    .slice(0, 3)
-    .map((node, index) => ({
-      time: index === 0 ? "最近" : index === 1 ? "昨天" : "本周",
-      text: `完成「${node.knowledge_node_name}」节点`,
-      tone: index === 0 ? "green" : index === 1 ? "blue" : "orange",
-    }));
+function activityTimeLabel(activity: DashboardActivity) {
+  const occurredAt = new Date(activity.occurred_at);
+  const diffMinutes = Math.max(0, Math.floor((Date.now() - occurredAt.getTime()) / 60000));
+  if (diffMinutes < 1) return "刚刚";
+  if (diffMinutes < 60) return `${diffMinutes} 分钟前`;
+  if (diffMinutes < 1440) return `${Math.floor(diffMinutes / 60)} 小时前`;
+  if (diffMinutes < 2880) return "昨天";
+  return `${occurredAt.getMonth() + 1}月${occurredAt.getDate()}日`;
+}
 
-  if (activeNode.value) {
-    completed.unshift({
-      time: "进行中",
-      text: `学习「${activeNode.value.knowledge_node_name}」`,
-      tone: "purple",
-    });
-  }
-  return completed.slice(0, 4);
-});
+const recentActivities = computed(() =>
+  (dashboardData.value?.recent_activities || []).slice(0, 4).map(activity => ({
+    time: activityTimeLabel(activity),
+    text: activity.title,
+    tone: activity.tone,
+    path: activity.path,
+  }))
+);
 
 /* ─── 引导步骤 ─── */
 const guideSteps = computed<GuideStep[]>(() => [
   { num: "01", title: "采集画像", desc: "与 AI 导师对话，让系统了解你的学习背景与目标", path: "/profile/chat", done: hasProfile.value, icon: AimOutlined },
   { num: "02", title: "上传教材", desc: "拖拽课程 PDF，自动解析并构建知识库", path: "/knowledge", done: materialCount.value > 0, icon: ReadOutlined },
   { num: "03", title: "构建图谱", desc: "AI 自动抽取知识点关系，生成可视化知识网络", path: "/knowledge-graph", done: hasGraph.value, icon: ApartmentOutlined },
-  { num: "04", title: "开始学习", desc: "系统为你规划个性化路径，开启高效学习之旅", path: "/learning/1", done: progress.value !== null, icon: PlayCircleOutlined },
+  { num: "04", title: "开始学习", desc: "系统为你规划个性化路径，开启高效学习之旅", path: `/learning/${courseId.value}`, done: dashboardData.value?.onboarding.path_planned ?? false, icon: PlayCircleOutlined },
 ]);
 
 /* ─── 快捷入口 ─── */
-const shortcuts: Shortcut[] = [
+const shortcuts = computed<Shortcut[]>(() => [
   { icon: ReadOutlined, label: "课程知识库", desc: "系统化知识体系", path: "/knowledge", color: "#287b53" },
   { icon: ApartmentOutlined, label: "知识图谱", desc: "可视化知识关联", path: "/knowledge-graph", color: "#c37b22" },
-  { icon: CalendarOutlined, label: "学习计划", desc: "个性化学习路径", path: "/learning/1", color: "#2d8c5e" },
+  { icon: CalendarOutlined, label: "学习计划", desc: "个性化学习路径", path: `/learning/${courseId.value}`, color: "#2d8c5e" },
   { icon: RobotOutlined, label: "智能辅导", desc: "AI 助力学习答疑", path: "/tutor", color: "#6c5790" },
   { icon: AppstoreOutlined, label: "学习统计", desc: "多维度学习分析", path: "/statistics", color: "#416ca2" },
-];
+]);
 
 /* ─── 日历数据 ─── */
 const todayStr = formatDateKey(new Date());
@@ -335,7 +306,7 @@ function buildCalendarDays(raw: CalendarDay[]) {
 }
 
 function isDayFilled(dateStr: string): boolean {
-  return calendarDays.value.some(d => d.date === dateStr && d.seconds > 0);
+  return calendarDays.value.some(d => d.date === dateStr);
 }
 
 const calendarCells = computed<CalendarCell[]>(() => {
@@ -366,89 +337,54 @@ const calendarCells = computed<CalendarCell[]>(() => {
   return cells.slice(0, 35);
 });
 
-/* ─── 数据加载 ─── */
-onMounted(async () => {
-  if (!authStore.user) await authStore.fetchUser();
-
-  // 获取画像
-  if (!profileStore.profile) {
-    try {
-      const r = await client.get<ApiResponse<unknown>>("/api/profile/me");
-      if (r.data.code === 0 && r.data.data) profileStore.setProfile(r.data.data as ProfileData);
-    } catch { /* 静默 */ }
-  }
-
-  // 并行加载
-  const [pathR, assessR, matsR, graphR, statsR, calR] = await Promise.allSettled([
-    getCurrentPath(COURSE_ID).catch(() => null),
-    getCourseAssessment(COURSE_ID).catch(() => null),
-    listMaterials().catch(() => null),
-    getGraphData().catch(() => null),
-    client.get<ApiResponse<unknown>>(`/api/statistics/overview?course_id=${COURSE_ID}`).catch(() => null),
-    client.get<ApiResponse<CalendarDay[]>>(`/api/statistics/calendar?course_id=${COURSE_ID}`).catch(() => null),
-  ]);
-
-  // 学习路径
-  if (pathR.status === "fulfilled" && pathR.value?.data?.code === 0) {
-    const d = pathR.value.data.data as { nodes?: ActiveNode[] } | null;
-    if (d) {
-      pathNodes.value = (d.nodes || []) as PathNode[];
-      const progR = await getCourseProgress(COURSE_ID).catch(() => null);
-      if (progR?.data?.code === 0) progress.value = progR.data.data;
-      const active = d.nodes?.find(n => n.status === "active");
-      if (active) activeNode.value = active;
-    }
-  }
-
-  // 评估 / 教材 / 图谱
-  if (assessR.status === "fulfilled" && assessR.value?.data?.code === 0) assessment.value = assessR.value.data.data;
-  if (matsR.status === "fulfilled" && matsR.value?.data?.code === 0) materialCount.value = (matsR.value.data.data || []).length;
-  if (graphR.status === "fulfilled" && graphR.value?.data?.code === 0) hasGraph.value = (graphR.value.data.data?.nodes || []).length > 0;
-  if (statsR.status === "fulfilled" && statsR.value?.data?.code === 0 && statsR.value.data.data) {
-    statisticsOverview.value = statsR.value.data.data as StatisticsOverview;
-  }
-
-  // 日历统计
-  if (calR.status === "fulfilled" && calR.value?.data?.code === 0) {
-    const cal = calR.value.data.data || [];
-    buildCalendarDays(cal);
-    todaySeconds.value = cal.filter(d => d.date === todayStr).reduce((s, d) => s + (d.seconds || 0), 0);
-    const now = new Date();
-    const weekAgo = formatDateKey(new Date(now.getTime() - 7 * 86400000));
-    const weekData = cal.filter(d => d.date >= weekAgo);
-    weeklySummary.value = {
-      days: new Set(weekData.map(d => d.date)).size,
-      seconds: weekData.reduce((s, d) => s + (d.seconds || 0), 0),
-      nodes: pathNodes.value.filter(node => node.completed_at && node.completed_at.slice(0, 10) >= weekAgo).length,
-    };
-
-    const activeDates = new Set(cal.filter(item => item.seconds > 0).map(item => item.date));
-    const cursor = new Date();
-    if (!activeDates.has(formatDateKey(cursor))) cursor.setDate(cursor.getDate() - 1);
-    let streak = 0;
-    while (activeDates.has(formatDateKey(cursor))) {
-      streak += 1;
-      cursor.setDate(cursor.getDate() - 1);
-    }
-    streakDays.value = streak;
-  }
-
-  // 错题
-  try {
-    const wr = await client.get<ApiResponse<{ reviewed: boolean }[]>>("/api/wrong-answers").catch(() => null);
-    if (wr?.data?.code === 0) wrongCount.value = (wr.data.data || []).filter(x => !x.reviewed).length;
-  } catch { /* 静默 */ }
-
-  loading.value = false;
+const lastUpdatedLabel = computed(() => {
+  const updatedAt = dashboardData.value?.updated_at;
+  if (!updatedAt) return "尚未更新";
+  const diffSeconds = Math.max(0, Math.floor((Date.now() - new Date(updatedAt).getTime()) / 1000));
+  if (diffSeconds < 60) return "刚刚";
+  if (diffSeconds < 3600) return `${Math.floor(diffSeconds / 60)} 分钟前`;
+  return new Date(updatedAt).toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 });
+
+async function loadDashboard() {
+  loading.value = true;
+  loadError.value = "";
+  try {
+    if (!authStore.user) await authStore.fetchUser();
+    await courseStore.fetchCourses();
+    const response = await getDashboard(courseId.value);
+    if (response.data.code !== 0 || !response.data.data) {
+      throw new Error(response.data.message || "控制台数据加载失败");
+    }
+    dashboardData.value = response.data.data;
+    dailyGoal.value = response.data.data.daily_goal.target_nodes;
+    buildCalendarDays(response.data.data.calendar);
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : "控制台数据加载失败，请稍后重试";
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(loadDashboard);
 </script>
 
 <template>
   <div class="dashboard">
     <a-spin :spinning="loading" wrapper-class-name="dash-spin">
+      <section v-if="loadError" class="load-error" role="alert">
+        <div>
+          <b>控制台数据暂时无法加载</b>
+          <span>{{ loadError }}</span>
+        </div>
+        <a-button type="primary" @click="loadDashboard">重新加载</a-button>
+      </section>
 
       <!-- ═══════ 新用户引导 ═══════ -->
-      <template v-if="isNewUser">
+      <template v-else-if="isNewUser">
         <section class="hero-new">
           <h1 class="hero-h1">你好，准备好开始了吗？</h1>
           <p class="hero-desc">完成四个步骤，AI 将为你构建专属的个性化学习路径。</p>
@@ -549,7 +485,7 @@ onMounted(async () => {
             <div class="course-facts">
               <div class="course-fact">
                 <span>课程</span>
-                <b>机器学习</b>
+                <b>{{ courseName }}</b>
               </div>
               <div class="course-fact">
                 <span>当前节点</span>
@@ -567,7 +503,7 @@ onMounted(async () => {
               <span><ClockCircleOutlined /> 进度</span>
               <span>{{ progress?.completed_nodes_count ?? 0 }} / {{ progress?.total_nodes_count ?? 0 }} 节点</span>
             </div>
-            <a-button type="primary" block class="cp-cta" @click="router.push('/learning/1')">
+            <a-button type="primary" block class="cp-cta" @click="router.push(`/learning/${courseId}`)">
               继续学习 <ArrowRightOutlined />
             </a-button>
           </div>
@@ -642,7 +578,9 @@ onMounted(async () => {
                 </div>
               </div>
             </div>
-            <div class="mastery-update"><SyncOutlined /> 数据更新：刚刚</div>
+            <button type="button" class="mastery-update" :disabled="loading" @click="loadDashboard">
+              <SyncOutlined :spin="loading" /> 数据更新：{{ lastUpdatedLabel }}
+            </button>
           </div>
         </section>
 
@@ -672,11 +610,17 @@ onMounted(async () => {
           <div class="panel activity-panel">
             <h2 class="panel-hd"><ClockCircleOutlined /> 最近活动</h2>
             <div v-if="recentActivities.length" class="act-list">
-              <div v-for="activity in recentActivities" :key="`${activity.time}-${activity.text}`" class="act-row">
+              <button
+                v-for="activity in recentActivities"
+                :key="`${activity.time}-${activity.text}`"
+                type="button"
+                class="act-row"
+                @click="router.push(activity.path)"
+              >
                 <span class="act-icon" :class="activity.tone"><CheckCircleFilled /></span>
                 <span class="act-when">{{ activity.time }}</span>
                 <span class="act-msg">{{ activity.text }}</span>
-              </div>
+              </button>
             </div>
             <div v-else class="empty-state compact">
               <InboxOutlined class="empty-icon" />
@@ -709,6 +653,7 @@ onMounted(async () => {
                 type="number"
                 :min="MIN_DAILY_GOAL"
                 :max="MAX_DAILY_GOAL"
+                :disabled="dailyGoalSaving"
                 @change="saveGoal(Number(($event.target as HTMLInputElement).value))"
               />
             </div>
@@ -805,6 +750,30 @@ onMounted(async () => {
 .panel:hover {
   box-shadow: var(--shadow-hover);
   transform: translateY(-2px);
+}
+
+.load-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 22px 24px;
+  background: #fff8f5;
+  border: 1px solid #f1d1c4;
+  border-radius: var(--radius);
+  color: #7d3929;
+  box-shadow: var(--shadow);
+}
+
+.load-error div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.load-error span {
+  color: #9a6558;
+  font-size: var(--font-aux);
 }
 
 .panel-hd {
@@ -1802,8 +1771,26 @@ onMounted(async () => {
 }
 
 .mastery-update {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: #929c96;
   font-size: 10px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.mastery-update:hover {
+  color: #1b6340;
+}
+
+.mastery-update:disabled {
+  cursor: wait;
+  opacity: 0.7;
 }
 
 .utility-grid {
@@ -1865,8 +1852,21 @@ onMounted(async () => {
   grid-template-columns: 22px 48px minmax(0, 1fr);
   align-items: center;
   gap: 6px;
+  width: 100%;
   padding: 5px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
   font-size: 11px;
+  cursor: pointer;
+  border-radius: 8px;
+  transition: background 0.2s ease;
+}
+
+.act-row:hover {
+  background: #f4f8f5;
 }
 
 .act-icon {

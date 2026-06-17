@@ -4,6 +4,7 @@ from app.models.course_material import CourseKnowledgeBase, CourseMaterial, Cour
 from app.models.learning_path import LearningPath, LearningPathNode, LearningPathBranch, StudentCourseProgress, PathAdjustmentLog
 from app.models.resource import ResourceTask, ResourceItem
 from app.models.assessment import ConversationLog, CourseLearningAssessment, FeedbackEvent, PathNodeResourceMap
+from app.models.study_session import DailyLearningGoal, LearningGoal, StudySession
 
 __all__ = [
     "User",
@@ -24,4 +25,7 @@ __all__ = [
     "FeedbackEvent",
     "PathNodeResourceMap",
     "PathAdjustmentLog",
+    "StudySession",
+    "DailyLearningGoal",
+    "LearningGoal",
 ]

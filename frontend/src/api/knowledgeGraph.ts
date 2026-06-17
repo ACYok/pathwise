@@ -8,6 +8,7 @@ export interface GraphNode {
   description: string | null;
   course_id: number | null;
   chapter_name: string | null;
+  chapter_order?: number | null;
   mastery_score?: number;
   mastery_status?: "not_started" | "learning" | "mastered" | "weak" | string;
 }

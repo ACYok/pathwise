@@ -1,11 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import VChart from "vue-echarts";
-import { use } from "echarts/core";
-import { GraphChart } from "echarts/charts";
-import { LegendComponent, TooltipComponent } from "echarts/components";
-import { CanvasRenderer } from "echarts/renderers";
-import type { EChartsOption } from "echarts";
 import {
   BookOutlined,
   BuildOutlined,
@@ -28,10 +22,9 @@ import {
   type NodeDetail,
   type NodeRelation,
 } from "@/api/knowledgeGraph";
-import { layoutDependencyGraph } from "@/lib/graphLayout";
+import { layoutChapterGrouped, type ChapterGroupedLayout } from "@/lib/graphLayout";
 import { summarizeGraphRelations } from "@/lib/graphStats";
-
-use([GraphChart, TooltipComponent, LegendComponent, CanvasRenderer]);
+import KnowledgeGraphChart from "./KnowledgeGraphChart.vue";
 
 const courses = ref<CourseItem[]>([]);
 const selectedCourseId = ref(1);
@@ -46,7 +39,9 @@ const chapterFilter = ref<string | null>(null);
 const relationFilter = ref<"prerequisite_of" | "all" | "contains" | "related_to" | "applies_to">("prerequisite_of");
 const viewMode = ref<"category" | "chapter">("category");
 const masteryMode = ref(false);
-const zoomPercent = ref(100);
+
+const chartRef = ref<InstanceType<typeof KnowledgeGraphChart> | null>(null);
+const chartZoomPercent = ref(100);
 
 const categoryColors: Record<string, string> = {
   concept: "#5b7cfa",
@@ -64,13 +59,6 @@ const categoryLabels: Record<string, string> = {
   tool: "工具",
 };
 
-const masteryColors: Record<string, string> = {
-  not_started: "#9ca3af",
-  weak: "#ef4444",
-  learning: "#f59e0b",
-  mastered: "#22c55e",
-};
-
 const masteryLabels: Record<string, string> = {
   not_started: "未学习",
   weak: "薄弱",
@@ -83,13 +71,6 @@ const relationLabels: Record<string, string> = {
   contains: "包含",
   related_to: "相关",
   applies_to: "应用",
-};
-
-const relationLineStyle = {
-  prerequisite_of: { curveness: 0.18, color: "#64748b", type: "solid" as const },
-  contains: { curveness: 0.12, color: "#60a5fa", type: "dashed" as const },
-  related_to: { curveness: 0.2, color: "#94a3b8", type: "dotted" as const },
-  applies_to: { curveness: 0.14, color: "#22c55e", type: "solid" as const },
 };
 
 const chapterPalette = [
@@ -116,19 +97,11 @@ const chapterList = computed(() => {
   }));
 });
 
-const chapterColorMap = computed(() => {
-  const result: Record<string, string> = {};
-  chapterList.value.forEach((chapter) => {
-    result[chapter.name] = chapter.color;
-  });
-  return result;
-});
-
 const categories = computed(() => {
   if (masteryMode.value) {
     return Object.entries(masteryLabels).map(([key, label]) => ({
       name: label,
-      itemStyle: { color: masteryColors[key] },
+      itemStyle: { color: categoryColors[key] || "#64748b" },
     }));
   }
   if (viewMode.value === "chapter") {
@@ -158,18 +131,10 @@ const filteredData = computed(() => {
   if (!masteryMode.value && viewMode.value === "chapter" && chapterFilter.value) {
     nodes = nodes.filter((node) => (node.chapter_name || "未分类") === chapterFilter.value);
   }
-  let nodeIds = new Set(nodes.map((node) => node.id));
+  const nodeIds = new Set(nodes.map((node) => node.id));
   let edges = graphData.value.edges.filter((edge) => nodeIds.has(edge.source) && nodeIds.has(edge.target));
   if (relationFilter.value !== "all") {
     edges = edges.filter((edge) => edge.relation === relationFilter.value);
-    const connectedIds = new Set<string>();
-    for (const edge of edges) {
-      connectedIds.add(edge.source);
-      connectedIds.add(edge.target);
-    }
-    nodes = nodes.filter((node) => connectedIds.has(node.id));
-    nodeIds = new Set(nodes.map((node) => node.id));
-    edges = edges.filter((edge) => nodeIds.has(edge.source) && nodeIds.has(edge.target));
   }
   return {
     nodes,
@@ -180,166 +145,9 @@ const filteredData = computed(() => {
 const relationSummary = computed(() => summarizeGraphRelations(graphData.value.edges));
 const filteredRelationSummary = computed(() => summarizeGraphRelations(filteredData.value.edges));
 
-const chartOption = computed<EChartsOption>(() => {
+const chapterGroupedLayout = computed<ChapterGroupedLayout>(() => {
   const { nodes, edges } = filteredData.value;
-  const positions = layoutDependencyGraph(nodes, graphData.value.edges);
-  const pointValues = Object.values(positions);
-  const xValues = pointValues.map((point) => point.x);
-  const yValues = pointValues.map((point) => point.y);
-  const chartCenter = pointValues.length
-    ? [
-        (Math.min(...xValues) + Math.max(...xValues)) / 2,
-        (Math.min(...yValues) + Math.max(...yValues)) / 2,
-      ]
-    : [0, 0];
-  const showAllLabels = nodes.length <= 45 || Boolean(searchKeyword.value || categoryFilter.value || chapterFilter.value);
-  const initialZoom = nodes.length > 70 ? 1.35 : nodes.length > 35 ? 1.25 : 1.1;
-  const chartZoom = initialZoom * (zoomPercent.value / 100);
-  return {
-    tooltip: {
-      trigger: "item",
-      formatter: (params: any) => {
-        if (params.dataType === "node") {
-          const mastery = params.data.masteryStatus
-            ? `<br/>掌握度: ${masteryLabels[params.data.masteryStatus] || params.data.masteryStatus} ${Math.round((params.data.masteryScore || 0) * 100)}%`
-            : "";
-          return `<b>${params.data.name}</b><br/>章节: ${params.data.rawChapter || "未分类"}${mastery}<br/>${params.data.description || ""}`;
-        }
-        const rel = relationLabels[params.data.relation] || params.data.relation;
-        return `${params.data.source} -> ${params.data.target}<br/>${rel}${params.data.weight ? ` (${params.data.weight})` : ""}`;
-      },
-    },
-    legend: {
-      data: categories.value.map((item) => item.name),
-      top: 14,
-      right: 16,
-      orient: "vertical",
-      type: "scroll",
-    },
-    series: [{
-      type: "graph",
-      layout: "none",
-      roam: true,
-      draggable: true,
-      center: chartCenter,
-      zoom: chartZoom,
-      scaleLimit: {
-        min: 0.45,
-        max: 7,
-      },
-      nodeScaleRatio: 0.18,
-      categories: categories.value,
-      force: {
-        repulsion: 1200,
-        gravity: 0,
-        edgeLength: [260, 520],
-        friction: 0.25,
-        layoutAnimation: true,
-      },
-      labelLayout: {
-        hideOverlap: true,
-      },
-      edgeLabel: {
-        show: false,
-        formatter: (params: any) => relationLabels[params.data.relation] || params.data.relation,
-        fontSize: 10,
-        color: "#64748b",
-      },
-      data: nodes.map((node) => {
-        const chapter = node.chapter_name || "未分类";
-        const masteryStatus = node.mastery_status || "not_started";
-        const categoryName = masteryMode.value
-          ? (masteryLabels[masteryStatus] || masteryStatus)
-          : viewMode.value === "chapter"
-            ? chapter
-            : (categoryLabels[node.category] || node.category);
-        const color = masteryMode.value
-          ? (masteryColors[masteryStatus] || masteryColors.not_started)
-          : viewMode.value === "chapter"
-            ? (chapterColorMap.value[chapter] || "#64748b")
-            : (categoryColors[node.category] || "#64748b");
-        return {
-          id: node.id,
-          name: node.name,
-          x: positions[node.id]?.x || 0,
-          y: positions[node.id]?.y || 0,
-          category: categoryName,
-          symbolSize: masteryMode.value ? 20 + Math.round((node.mastery_score || 0) * 14) : 24,
-          description: node.description,
-          rawChapter: chapter,
-          masteryScore: node.mastery_score,
-          masteryStatus,
-          itemStyle: {
-            color,
-            borderColor: "#ffffff",
-            borderWidth: 2,
-            shadowBlur: 4,
-            shadowColor: "rgba(15, 23, 42, 0.14)",
-          },
-          label: {
-            show: showAllLabels,
-            position: "right",
-            distance: 10,
-            fontSize: 12,
-            color: "#1f2937",
-            width: 128,
-            overflow: "truncate",
-            ellipsis: "...",
-            backgroundColor: "rgba(255, 255, 255, 0.9)",
-            borderColor: "rgba(226, 232, 240, 0.9)",
-            borderWidth: 1,
-            borderRadius: 4,
-            padding: [3, 6],
-          },
-        };
-      }),
-      links: edges.map((edge) => {
-        const style = relationLineStyle[edge.relation as keyof typeof relationLineStyle] || relationLineStyle.related_to;
-        return {
-          source: edge.source,
-          target: edge.target,
-          relation: edge.relation,
-          weight: edge.weight,
-          edgeSymbol: edge.relation === "prerequisite_of" ? ["none", "arrow"] : ["none", "none"],
-          edgeSymbolSize: edge.relation === "prerequisite_of" ? 8 : 0,
-          lineStyle: {
-            color: style.color,
-            type: style.type,
-            curveness: edge.relation === "prerequisite_of" ? 0.18 : style.curveness,
-            width: 1,
-            opacity: relationFilter.value === "all" && edge.relation !== "prerequisite_of" ? 0.22 : 0.4,
-          },
-        };
-      }),
-      emphasis: {
-        focus: "adjacency",
-        itemStyle: {
-          borderColor: "#ffffff",
-          borderWidth: 3,
-          shadowBlur: 12,
-          shadowColor: "rgba(15, 23, 42, 0.24)",
-        },
-        label: {
-          show: true,
-          width: 168,
-          overflow: "break",
-          backgroundColor: "rgba(255, 255, 255, 0.96)",
-          color: "#111827",
-          fontWeight: 600,
-          borderColor: "rgba(148, 163, 184, 0.55)",
-          borderWidth: 1,
-          borderRadius: 4,
-          padding: [4, 7],
-        },
-        lineStyle: { width: 2, opacity: 0.95 },
-      },
-      blur: {
-        itemStyle: { opacity: 0.1 },
-        lineStyle: { opacity: 0.08 },
-        label: { opacity: 0.1 },
-      },
-    }],
-  };
+  return layoutChapterGrouped(nodes, edges);
 });
 
 const showEmpty = computed(() =>
@@ -421,10 +229,9 @@ async function handleDelete() {
   }
 }
 
-async function handleChartClick(params: any) {
-  if (params.dataType !== "node") return;
+async function handleNodeClick(nodeId: string) {
   try {
-    const res = await getNodeDetail(params.data.id);
+    const res = await getNodeDetail(nodeId);
     if (res.data.code === 0 && res.data.data) selectedNode.value = res.data.data;
   } catch {
     message.warning("节点详情加载失败");
@@ -435,16 +242,27 @@ function relationTitle(title: string, items?: NodeRelation[]) {
   return `${title} ${items?.length || 0}`;
 }
 
+function handleZoomChange(percent: number) {
+  chartZoomPercent.value = percent;
+}
+
 function zoomOut() {
-  zoomPercent.value = Math.max(60, zoomPercent.value - 10);
+  if (chartRef.value) {
+    chartRef.value.zoomPercent = Math.max(30, chartRef.value.zoomPercent - 10);
+    chartZoomPercent.value = chartRef.value.zoomPercent;
+  }
 }
 
 function zoomIn() {
-  zoomPercent.value = Math.min(180, zoomPercent.value + 10);
+  if (chartRef.value) {
+    chartRef.value.zoomPercent = Math.min(300, chartRef.value.zoomPercent + 10);
+    chartZoomPercent.value = chartRef.value.zoomPercent;
+  }
 }
 
 function resetZoom() {
-  zoomPercent.value = 100;
+  chartRef.value?.resetView();
+  chartZoomPercent.value = 100;
 }
 
 function requestGraphFullscreen() {
@@ -455,7 +273,6 @@ watch([selectedCourseId, masteryMode], () => fetchGraph());
 
 onMounted(async () => {
   selectedNode.value = null;
-  zoomPercent.value = 100;
   await fetchCourses();
   fetchGraph();
 });
@@ -512,7 +329,19 @@ onMounted(async () => {
         <a-empty v-if="showEmpty" description="尚未构建知识图谱" class="kg-center" />
         <a-result v-else-if="error === 'connect'" status="warning" title="无法连接 Neo4j" sub-title="请确认后端图数据库可用" />
         <a-spin v-else-if="loading || building" size="large" class="kg-center" />
-        <v-chart v-else :option="chartOption" autoresize class="kg-chart" @click="handleChartClick" />
+        <KnowledgeGraphChart
+          v-else
+          ref="chartRef"
+          class="kg-chart"
+          :chapters="chapterGroupedLayout.chapters"
+          :nodes="filteredData.nodes"
+          :edges="filteredData.edges"
+          :positions="chapterGroupedLayout.positions"
+          :mastery-mode="masteryMode"
+          :selected-node-id="selectedNode?.id ?? null"
+          @node-click="handleNodeClick"
+          @zoom-change="handleZoomChange"
+        />
       </div>
 
       <aside class="kg-detail">
@@ -570,7 +399,7 @@ onMounted(async () => {
       </div>
       <div class="kg-zoom-controls">
         <a-button size="small" @click="zoomOut"><MinusOutlined /></a-button>
-        <button class="kg-zoom-value" type="button" @click="resetZoom">{{ zoomPercent }}%</button>
+        <button class="kg-zoom-value" type="button" @click="resetZoom">{{ chartZoomPercent }}%</button>
         <a-button size="small" @click="zoomIn"><PlusOutlined /></a-button>
         <a-button size="small" @click="requestGraphFullscreen"><FullscreenOutlined /></a-button>
       </div>

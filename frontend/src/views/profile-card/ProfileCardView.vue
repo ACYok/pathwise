@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
+import type { Component } from "vue";
 import { useRouter } from "vue-router";
+import { Modal, message } from "ant-design-vue";
 import VChart from "vue-echarts";
 import { use } from "echarts/core";
 import { RadarChart } from "echarts/charts";
@@ -15,6 +17,7 @@ import {
   CheckCircleFilled,
   ClockCircleFilled,
   ClockCircleOutlined,
+  DeleteOutlined,
   EditOutlined,
   ExperimentOutlined,
   EyeOutlined,
@@ -31,30 +34,38 @@ import {
 } from "@ant-design/icons-vue";
 import { useAuthStore } from "@/stores/auth";
 import { useProfileStore } from "@/stores/profile";
-import { getCourseProgress, type CourseProgress } from "@/api/path";
-import { getCourseAssessment, type CourseAssessmentResult } from "@/api/assessment";
-import client from "@/api/client";
-import type { ApiResponse } from "@/types/auth";
+import { useCourseStore } from "@/stores/course";
+import {
+  createLearningGoal,
+  deleteLearningGoal,
+  getProfileDashboard,
+  updateLearningGoal,
+  type LearningGoalStatus,
+  type ProfileDashboardData,
+  type ProfileDashboardGoal,
+} from "@/api/profile";
 
 use([RadarChart, TooltipComponent, CanvasRenderer]);
 
 const authStore = useAuthStore();
 const profileStore = useProfileStore();
+const courseStore = useCourseStore();
 const router = useRouter();
 
 const loading = ref(true);
-const progress = ref<CourseProgress | null>(null);
-const assessment = ref<CourseAssessmentResult | null>(null);
-const radarData = ref<{
-  dimensions: string[];
-  requirement: number[];
-  mastery: number[];
-  max: number;
-} | null>(null);
-const studyDays = ref(0);
+const loadError = ref("");
+const dashboard = ref<ProfileDashboardData | null>(null);
 const radarFilter = ref("all");
+const goalModalOpen = ref(false);
+const goalSaving = ref(false);
+const goalForm = reactive({
+  title: "",
+  note: "",
+  deadline: "",
+});
 
-const profile = computed(() => profileStore.profile);
+const courseId = computed(() => courseStore.activeCourseId);
+const profile = computed(() => dashboard.value?.profile || profileStore.profile);
 const displayName = computed(
   () => authStore.user?.nickname || authStore.user?.username || "同学",
 );
@@ -63,10 +74,10 @@ const joinedAt = computed(() => {
   const date = profile.value?.created_at || authStore.user?.created_at;
   return date ? new Date(date).toLocaleDateString("zh-CN") : "暂无记录";
 });
-const overallScore = computed(() => assessment.value?.overall_score ?? 0);
+const overallScore = computed(() => dashboard.value?.summary.overall_score ?? null);
 
 interface ProfileItem {
-  icon: any;
+  icon: Component;
   label: string;
   value: string;
   tone: "green" | "violet" | "blue" | "amber" | "red";
@@ -94,7 +105,7 @@ const overviewItems = computed<ProfileItem[]>(() => [
   },
   {
     icon: ClockCircleOutlined,
-    label: "时间偏好",
+    label: "学习安排",
     value: profile.value?.learning_pace || "未设置",
     tone: "amber",
   },
@@ -107,7 +118,7 @@ const overviewItems = computed<ProfileItem[]>(() => [
   {
     icon: StarFilled,
     label: "综合评估",
-    value: overallScore.value ? `${overallScore.value} 分` : "待评估",
+    value: overallScore.value !== null ? `${overallScore.value} 分` : "待评估",
     tone: "red",
   },
 ]);
@@ -154,25 +165,28 @@ const detailItems = computed<ProfileItem[]>(() => [
   {
     icon: CalendarOutlined,
     label: "活跃天数",
-    value: studyDays.value ? `${studyDays.value} 天` : "暂无记录",
+    value: dashboard.value?.summary.study_days
+      ? `${dashboard.value.summary.study_days} 天`
+      : "暂无记录",
     tone: "blue",
   },
   {
     icon: ExperimentOutlined,
     label: "实践水平",
-    value: overallScore.value >= 80 ? "熟练" : overallScore.value ? "进阶中" : "待评估",
+    value: dashboard.value?.summary.practice_level || "待评估",
     tone: "violet",
   },
 ]);
 
 const radarOption = computed<EChartsOption>(() => {
-  if (!radarData.value?.dimensions.length) return {};
+  const radarData = dashboard.value?.radar;
+  if (!radarData?.dimensions.length) return {};
 
   return {
     animationDuration: 650,
     tooltip: { trigger: "item" },
     radar: {
-      indicator: radarData.value.dimensions.map((name) => ({ name, max: 100 })),
+      indicator: radarData.dimensions.map((name) => ({ name, max: radarData.max })),
       center: ["50%", "51%"],
       radius: "68%",
       splitNumber: 5,
@@ -202,14 +216,14 @@ const radarOption = computed<EChartsOption>(() => {
         symbolSize: 5,
         data: [
           {
-            value: radarData.value.mastery,
+            value: radarData.mastery,
             name: "当前掌握",
             lineStyle: { color: "#2d8c5e", width: 2.2 },
             itemStyle: { color: "#2d8c5e" },
             areaStyle: { color: "rgba(45, 140, 94, 0.18)" },
           },
           {
-            value: radarData.value.requirement,
+            value: radarData.requirement,
             name: "课程要求",
             lineStyle: { color: "#f0ad4e", width: 1.8, type: "dashed" },
             itemStyle: { color: "#f0ad4e" },
@@ -221,77 +235,21 @@ const radarOption = computed<EChartsOption>(() => {
   };
 });
 
-const hasRadarData = computed(() => Boolean(radarData.value?.dimensions.length));
-
-interface WeaknessItem {
-  rank: number;
-  name: string;
-  description: string;
-  mastery: number;
-}
-
-const weaknessList = computed<WeaknessItem[]>(() => {
-  const areas = assessment.value?.weakness_areas?.length
-    ? assessment.value.weakness_areas
-    : profile.value?.weak_points
-      ?.split(/[,，、;；]/)
-      .map((item) => item.trim())
-      .filter(Boolean) || [];
-
-  return areas.slice(0, 4).map((name, index) => ({
+const hasRadarData = computed(
+  () => (dashboard.value?.radar.sample_counts || []).some((count) => count > 0),
+);
+const weaknessList = computed(() =>
+  (dashboard.value?.weaknesses || []).slice(0, 4).map((item, index) => ({
+    ...item,
     rank: index + 1,
-    name,
-    description: index === 0 ? "建议优先巩固核心概念" : "结合例题与实践加强理解",
-    mastery: Math.max(22, 60 - index * 8),
-  }));
-});
+  })),
+);
+const goals = computed(() => dashboard.value?.goals || []);
 
-interface LearningGoal {
-  id: number;
-  text: string;
-  status: "completed" | "in_progress" | "not_started";
-  note: string;
-}
-
-const goals = computed<LearningGoal[]>(() => {
-  const result: LearningGoal[] = [];
-  const currentProgress = progress.value;
-
-  if (currentProgress) {
-    const completed = currentProgress.completed_nodes_count;
-    const total = currentProgress.total_nodes_count;
-    result.push({
-      id: 1,
-      text: `完成课程核心节点学习（${completed}/${total}）`,
-      status: currentProgress.status === "completed"
-        ? "completed"
-        : completed > 0
-          ? "in_progress"
-          : "not_started",
-      note: currentProgress.status === "completed" ? "课程节点已全部完成" : "跟随学习路径稳步推进",
-    });
-  }
-
-  if (profile.value?.learning_goal) {
-    result.push({
-      id: 2,
-      text: profile.value.learning_goal,
-      status: "in_progress",
-      note: "来自你的学习画像",
-    });
-  }
-
-  result.push({
-    id: 3,
-    text: "保持连续学习并完成阶段评估",
-    status: studyDays.value >= 7 ? "completed" : "in_progress",
-    note: studyDays.value ? `当前累计活跃 ${studyDays.value} 天` : "从今天开始积累学习记录",
-  });
-
-  return result.slice(0, 4);
-});
-
-const goalStatusConfig = {
+const goalStatusConfig: Record<
+  LearningGoalStatus,
+  { color: string; bg: string; icon: Component; label: string }
+> = {
   completed: {
     color: "#2d8c5e",
     bg: "#e8f5ee",
@@ -312,36 +270,24 @@ const goalStatusConfig = {
   },
 };
 
-interface ErrorPattern {
-  label: string;
-  percentage: number;
-  color: string;
-  icon: any;
-}
-
-const errorPatterns = computed<ErrorPattern[]>(() => {
-  const weakCount = assessment.value?.weakness_areas?.length || weaknessList.value.length;
-  const base = weakCount ? Math.min(46, 26 + weakCount * 4) : 32;
-  return [
-    { label: "概念理解偏差", percentage: base, color: "#ef5b78", icon: BulbOutlined },
-    { label: "推导过程遗漏", percentage: Math.max(18, base - 11), color: "#f59e0b", icon: ExperimentOutlined },
-    { label: "知识迁移不足", percentage: Math.max(14, base - 18), color: "#8b5cf6", icon: ThunderboltOutlined },
-    { label: "实践应用生疏", percentage: Math.max(10, base - 24), color: "#3b82f6", icon: RiseOutlined },
-  ];
-});
-
-const aiSuggestion = computed(
-  () =>
-    assessment.value?.recommendation ||
-    "建议优先巩固薄弱知识点的核心概念，再通过短周期练习完成即时验证。学习时将理论、示例和代码实践组合起来，能更快形成稳定的知识连接。",
+const patternVisuals: Record<string, { color: string; icon: Component }> = {
+  concept: { color: "#ef5b78", icon: BulbOutlined },
+  detail: { color: "#f59e0b", icon: ExperimentOutlined },
+  transfer: { color: "#8b5cf6", icon: ThunderboltOutlined },
+  application: { color: "#3b82f6", icon: RiseOutlined },
+};
+const errorPatterns = computed(() =>
+  (dashboard.value?.error_patterns || []).map((item) => ({
+    ...item,
+    color: patternVisuals[item.key]?.color || "#2d8c5e",
+    icon: patternVisuals[item.key]?.icon || WarningOutlined,
+  })),
 );
-
-const learningProgress = computed(() => {
-  if (!progress.value?.total_nodes_count) return 0;
-  return Math.round(
-    (progress.value.completed_nodes_count / progress.value.total_nodes_count) * 100,
-  );
-});
+const aiSuggestion = computed(
+  () => dashboard.value?.suggestion.summary || "完成评估后生成学习建议。",
+);
+const suggestionActions = computed(() => dashboard.value?.suggestion.action_items || []);
+const learningProgress = computed(() => dashboard.value?.summary.progress_percent || 0);
 
 function masteryBarColor(value: number) {
   if (value < 35) return "#ef5b78";
@@ -350,47 +296,116 @@ function masteryBarColor(value: number) {
 }
 
 async function loadProfileData() {
+  loadError.value = "";
   if (!authStore.user) await authStore.fetchUser();
   if (!authStore.user) {
     router.push("/login");
     return;
   }
 
-  if (!profileStore.profile) {
-    try {
-      const response = await client.get<ApiResponse<any>>("/api/profile/me");
-      if (response.data.code === 0 && response.data.data) {
-        profileStore.setProfile(response.data.data);
+  await courseStore.fetchCourses();
+  const response = await getProfileDashboard(courseId.value);
+  if (response.data.code !== 0 || !response.data.data) {
+    throw new Error(response.data.message || "学习画像加载失败");
+  }
+  dashboard.value = response.data.data;
+  if (response.data.data.profile) {
+    profileStore.setProfile(response.data.data.profile);
+  }
+}
+
+async function reloadDashboard() {
+  const response = await getProfileDashboard(courseId.value);
+  if (response.data.code !== 0 || !response.data.data) {
+    throw new Error(response.data.message || "学习画像刷新失败");
+  }
+  dashboard.value = response.data.data;
+}
+
+async function retryLoad() {
+  loading.value = true;
+  try {
+    await loadProfileData();
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : "学习画像加载失败";
+  } finally {
+    loading.value = false;
+  }
+}
+
+function openGoalModal() {
+  goalForm.title = "";
+  goalForm.note = "";
+  goalForm.deadline = "";
+  goalModalOpen.value = true;
+}
+
+async function submitGoal() {
+  if (!goalForm.title.trim()) {
+    message.warning("请输入学习目标");
+    return;
+  }
+  goalSaving.value = true;
+  try {
+    const response = await createLearningGoal(courseId.value, {
+      title: goalForm.title.trim(),
+      note: goalForm.note.trim() || null,
+      deadline: goalForm.deadline
+        ? new Date(`${goalForm.deadline}T23:59:59`).toISOString()
+        : null,
+    });
+    if (response.data.code !== 0) throw new Error(response.data.message);
+    await reloadDashboard();
+    goalModalOpen.value = false;
+    message.success("学习目标已创建");
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : "目标创建失败");
+  } finally {
+    goalSaving.value = false;
+  }
+}
+
+async function toggleGoal(goal: ProfileDashboardGoal) {
+  if (!goal.editable || goal.id === null) return;
+  const status: LearningGoalStatus =
+    goal.status === "completed" ? "in_progress" : "completed";
+  try {
+    const response = await updateLearningGoal(goal.id, { status });
+    if (response.data.code !== 0) throw new Error(response.data.message);
+    await reloadDashboard();
+    message.success(status === "completed" ? "目标已完成" : "目标已重新开启");
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : "目标更新失败");
+  }
+}
+
+function removeGoal(goal: ProfileDashboardGoal) {
+  if (!goal.editable || goal.id === null) return;
+  Modal.confirm({
+    title: "删除学习目标",
+    content: `确定删除“${goal.title}”吗？`,
+    okText: "删除",
+    okType: "danger",
+    cancelText: "取消",
+    async onOk() {
+      try {
+        const response = await deleteLearningGoal(goal.id as number);
+        if (response.data.code !== 0) throw new Error(response.data.message);
+        await reloadDashboard();
+        message.success("学习目标已删除");
+      } catch (error) {
+        message.error(error instanceof Error ? error.message : "目标删除失败");
+        throw error;
       }
-    } catch {
-      // The page can still render its empty state when profile loading fails.
-    }
-  }
-
-  const results = await Promise.allSettled([
-    getCourseProgress(1),
-    getCourseAssessment(1),
-    client.get<ApiResponse<any>>("/api/profile/radar?course_id=1"),
-    client.get<ApiResponse<any>>("/api/statistics/overview?course_id=1"),
-  ]);
-
-  if (results[0].status === "fulfilled" && results[0].value.data.code === 0) {
-    progress.value = results[0].value.data.data;
-  }
-  if (results[1].status === "fulfilled" && results[1].value.data.code === 0) {
-    assessment.value = results[1].value.data.data;
-  }
-  if (results[2].status === "fulfilled" && results[2].value.data.code === 0) {
-    radarData.value = results[2].value.data.data;
-  }
-  if (results[3].status === "fulfilled" && results[3].value.data.code === 0) {
-    studyDays.value = results[3].value.data.data?.study_days || 0;
-  }
+    },
+  });
 }
 
 onMounted(async () => {
   try {
     await loadProfileData();
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : "学习画像加载失败";
   } finally {
     loading.value = false;
   }
@@ -400,7 +415,15 @@ onMounted(async () => {
 <template>
   <div class="profile-page">
     <a-spin :spinning="loading">
-      <div v-if="!profile && !loading" class="empty-state">
+      <section v-if="loadError && !loading" class="load-error" role="alert">
+        <div>
+          <strong>学习画像暂时无法加载</strong>
+          <span>{{ loadError }}</span>
+        </div>
+        <a-button type="primary" @click="retryLoad">重新加载</a-button>
+      </section>
+
+      <div v-else-if="!profile && !loading" class="empty-state">
         <div class="empty-state__icon"><IdcardOutlined /></div>
         <h2>尚未完成画像采集</h2>
         <p>与 AI 导师对话，生成你的专属学习画像。</p>
@@ -430,7 +453,7 @@ onMounted(async () => {
               </div>
               <div class="identity-name">
                 {{ displayName }}
-                <span class="level-badge">Lv.6</span>
+                <span class="level-badge">Lv.{{ dashboard?.summary.level || 1 }}</span>
               </div>
               <div class="identity-meta">学号：{{ authStore.user?.id || "暂无" }}</div>
               <div class="identity-meta">加入时间：{{ joinedAt }}</div>
@@ -522,7 +545,7 @@ onMounted(async () => {
                 薄弱点分析
                 <InfoCircleOutlined class="title-info" />
               </h2>
-              <a-button type="link" class="heading-link">
+              <a-button type="link" class="heading-link" @click="router.push('/statistics')">
                 查看全部
                 <span aria-hidden="true">›</span>
               </a-button>
@@ -548,17 +571,17 @@ onMounted(async () => {
                   <span class="mastery-track">
                     <i
                       :style="{
-                        width: `${item.mastery}%`,
-                        background: masteryBarColor(item.mastery),
+                        width: `${item.mastery ?? 0}%`,
+                        background: masteryBarColor(item.mastery ?? 0),
                       }"
                     />
                   </span>
-                  <strong>{{ item.mastery }}%</strong>
+                  <strong>{{ item.mastery !== null ? `${item.mastery}%` : "待评估" }}</strong>
                 </span>
                 <a-button
                   size="small"
                   class="study-button"
-                  @click="router.push('/learning/1')"
+                  @click="router.push(`/learning/${courseId}`)"
                 >
                   针对性学习
                 </a-button>
@@ -580,21 +603,27 @@ onMounted(async () => {
                 学习目标
                 <InfoCircleOutlined class="title-info" />
               </h2>
-              <a-button type="link" class="heading-link">
+              <a-button type="link" class="heading-link" @click="openGoalModal">
                 新建目标 <PlusOutlined />
               </a-button>
             </div>
 
             <div class="goal-list">
-              <article v-for="goal in goals" :key="goal.id" class="goal-item">
+              <article
+                v-for="(goal, index) in goals"
+                :key="`${goal.kind}-${goal.id ?? index}`"
+                class="goal-item"
+              >
                 <span
                   class="goal-status-icon"
+                  :class="{ 'goal-status-icon--editable': goal.editable }"
                   :style="{ color: goalStatusConfig[goal.status].color }"
+                  @click="toggleGoal(goal)"
                 >
                   <component :is="goalStatusConfig[goal.status].icon" />
                 </span>
                 <span class="goal-copy">
-                  <strong>{{ goal.text }}</strong>
+                  <strong>{{ goal.title }}</strong>
                   <small>{{ goal.note }}</small>
                 </span>
                 <span
@@ -606,6 +635,16 @@ onMounted(async () => {
                 >
                   {{ goalStatusConfig[goal.status].label }}
                 </span>
+                <a-button
+                  v-if="goal.editable"
+                  type="text"
+                  danger
+                  class="goal-delete"
+                  aria-label="删除学习目标"
+                  @click="removeGoal(goal)"
+                >
+                  <DeleteOutlined />
+                </a-button>
               </article>
             </div>
           </section>
@@ -617,14 +656,14 @@ onMounted(async () => {
                 错误模式分析与 AI 建议
                 <InfoCircleOutlined class="title-info" />
               </h2>
-              <a-button type="link" class="heading-link">
+              <a-button type="link" class="heading-link" @click="router.push('/statistics')">
                 查看详情
                 <span aria-hidden="true">›</span>
               </a-button>
             </div>
 
             <div class="diagnosis-layout">
-              <div class="error-patterns">
+              <div v-if="errorPatterns.length" class="error-patterns">
                 <h3>高频错误类型</h3>
                 <article v-for="item in errorPatterns" :key="item.label" class="error-item">
                   <span
@@ -649,6 +688,11 @@ onMounted(async () => {
                   </span>
                 </article>
               </div>
+              <div v-else class="error-patterns error-patterns--empty">
+                <CheckCircleFilled />
+                <strong>暂无错误模式数据</strong>
+                <span>完成节点评估后自动生成。</span>
+              </div>
 
               <div class="ai-card">
                 <div class="ai-card__title">
@@ -656,12 +700,10 @@ onMounted(async () => {
                   <strong>AI 学习建议</strong>
                 </div>
                 <p>{{ aiSuggestion }}</p>
-                <ul>
-                  <li>先梳理概念关系，再完成一组针对性练习</li>
-                  <li>将错题归因记录到知识节点，定期回顾</li>
-                  <li>结合案例或代码实践验证理解</li>
+                <ul v-if="suggestionActions.length">
+                  <li v-for="action in suggestionActions" :key="action">{{ action }}</li>
                 </ul>
-                <a-button block class="plan-button" @click="router.push('/learning/1')">
+                <a-button block class="plan-button" @click="router.push(`/learning/${courseId}`)">
                   <template #icon><RocketOutlined /></template>
                   生成个性化学习计划
                 </a-button>
@@ -671,6 +713,37 @@ onMounted(async () => {
         </div>
       </template>
     </a-spin>
+
+    <a-modal
+      v-model:open="goalModalOpen"
+      title="新建学习目标"
+      :confirm-loading="goalSaving"
+      ok-text="创建目标"
+      cancel-text="取消"
+      @ok="submitGoal"
+    >
+      <a-form layout="vertical" class="goal-form">
+        <a-form-item label="目标名称" required>
+          <a-input
+            v-model:value="goalForm.title"
+            :maxlength="300"
+            placeholder="例如：完成决策树专题学习"
+            @press-enter="submitGoal"
+          />
+        </a-form-item>
+        <a-form-item label="目标说明">
+          <a-textarea
+            v-model:value="goalForm.note"
+            :maxlength="2000"
+            :rows="3"
+            placeholder="补充目标范围、验收方式等"
+          />
+        </a-form-item>
+        <a-form-item label="计划完成日期">
+          <a-input v-model:value="goalForm.deadline" type="date" />
+        </a-form-item>
+      </a-form>
+    </a-modal>
   </div>
 </template>
 
@@ -688,6 +761,33 @@ onMounted(async () => {
   border: 1px solid rgba(225, 230, 227, 0.92);
   border-radius: 16px;
   box-shadow: 0 8px 24px rgba(24, 54, 39, 0.045);
+}
+
+.load-error {
+  display: flex;
+  min-height: 180px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 28px;
+  border: 1px solid #f2d6d3;
+  border-radius: 16px;
+  background: #fff8f7;
+}
+
+.load-error div {
+  display: grid;
+  gap: 5px;
+}
+
+.load-error strong {
+  color: #8f352e;
+  font-size: 16px;
+}
+
+.load-error span {
+  color: #a66a65;
+  font-size: 12px;
 }
 
 .panel-heading {
@@ -1208,6 +1308,15 @@ onMounted(async () => {
   font-size: 20px;
 }
 
+.goal-status-icon--editable {
+  cursor: pointer;
+  transition: transform 0.18s ease;
+}
+
+.goal-status-icon--editable:hover {
+  transform: scale(1.12);
+}
+
 .goal-copy {
   display: flex;
   min-width: 0;
@@ -1238,6 +1347,12 @@ onMounted(async () => {
   font-weight: 600;
 }
 
+.goal-delete {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+}
+
 .diagnosis-layout {
   display: grid;
   grid-template-columns: minmax(210px, 0.72fr) minmax(300px, 1.28fr);
@@ -1262,6 +1377,36 @@ onMounted(async () => {
   color: #667085;
   font-size: 12px;
   font-weight: 600;
+}
+
+.error-patterns--empty {
+  display: flex;
+  min-height: 210px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #98a2b3;
+  text-align: center;
+}
+
+.error-patterns--empty > :first-child {
+  margin-bottom: 9px;
+  color: #45a875;
+  font-size: 28px;
+}
+
+.error-patterns--empty strong {
+  color: #667085;
+  font-size: 12px;
+}
+
+.error-patterns--empty span {
+  margin-top: 4px;
+  font-size: 10px;
+}
+
+.goal-form {
+  padding-top: 8px;
 }
 
 .error-item {

@@ -26,6 +26,7 @@ from app.api.agents import router as agent_router
 from app.api.conversation import router as conversation_router
 from app.api.courses import router as courses_router
 from app.api.statistics import router as statistics_router
+from app.api.dashboard import router as dashboard_router
 from app.core.config import settings
 from app.core.database import Base, engine
 from app.core.exceptions import app_exception_handler, http_exception_handler
@@ -58,7 +59,7 @@ from app.models.assessment import (  # noqa: F401
 )
 from app.models.conversation import ChatConversation, ChatMessage  # noqa: F401
 from app.models.knowledge_point import CourseKnowledgePoint  # noqa: F401
-from app.models.study_session import StudySession  # noqa: F401
+from app.models.study_session import DailyLearningGoal, LearningGoal, StudySession  # noqa: F401
 from app.models.mastery import StudentKnowledgeMastery, ensure_mastery_schema  # noqa: F401
 
 
@@ -117,6 +118,7 @@ app.include_router(agent_router)
 app.include_router(conversation_router)
 app.include_router(courses_router)
 app.include_router(statistics_router)
+app.include_router(dashboard_router)
 
 
 @app.get("/api/health")

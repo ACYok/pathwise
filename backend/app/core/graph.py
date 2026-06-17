@@ -111,6 +111,7 @@ def _node_to_dict(node) -> dict:
         "description": node.get("description"),
         "course_id": node.get("course_id"),
         "chapter_name": node.get("chapter_name"),
+        "chapter_order": node.get("chapter_order"),
     }
 
 
