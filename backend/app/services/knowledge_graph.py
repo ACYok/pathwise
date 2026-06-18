@@ -100,6 +100,19 @@ def extract_and_build_graph(
     for warning in cycle_warnings:
         logger.warning(warning)
 
+    # Save old nodes before deletion for mastery reconciliation
+    old_node_map: dict[str, str] = {}  # {node_id: name}
+    try:
+        with get_graph_session() as session:
+            result = session.run(
+                "MATCH (n:KnowledgeNode {course_id: $course_id}) RETURN n.node_id AS id, n.name AS name",
+                course_id=course_id,
+            )
+            for record in result:
+                old_node_map[record["id"]] = record["name"]
+    except Exception as exc:
+        logger.warning("Failed to save old nodes for reconciliation: %s", exc)
+
     with get_graph_session() as session:
         delete_course_graph(session, course_id)
         create_nodes(session, [
@@ -128,6 +141,7 @@ def extract_and_build_graph(
         create_edges(session, edge_data)
 
     _link_knowledge_points_to_graph(db, merged_nodes, course_id)
+    _reconcile_mastery_after_rebuild(db, merged_nodes, old_node_map, course_id)
 
     return {
         "node_count": len(merged_nodes),
@@ -163,8 +177,27 @@ def _merge_mastery_into_graph(data: dict, db: Session | None, user_id: int | Non
             mastery = get_course_mastery(db, user_id, course_id)
         except Exception as exc:
             logger.warning("Query mastery failed; using defaults: %s", exc)
+
+    # Build name→mastery lookup for fuzzy fallback
+    name_mastery: dict[str, dict] = {}
+    for _mid, mdata in mastery.items():
+        # We don't have the name here, so we skip — fuzzy fallback relies on
+        # _reconcile_mastery_after_rebuild having already fixed the IDs.
+        pass
+
     for node in data.get("nodes", []):
-        item = mastery.get(node.get("id", ""))
+        node_id = node.get("id", "")
+        item = mastery.get(node_id)
+        if item is None and node_id:
+            # Fuzzy fallback: try matching by name against all mastery keys
+            best_score = 0.0
+            best_item = None
+            for m_id, m_data in mastery.items():
+                score = SequenceMatcher(None, node_id, m_id).ratio()
+                if score > best_score and score >= 0.80:
+                    best_score = score
+                    best_item = m_data
+            item = best_item
         node["mastery_score"] = float(item.get("mastery_score", 0.0)) if item else 0.0
         node["mastery_status"] = item.get("mastery_status", "not_started") if item else "not_started"
 
@@ -503,3 +536,88 @@ def _link_knowledge_points_to_graph(db: Session, merged_nodes: list[dict], cours
             kp.neo4j_node_id = best_node["node_id"]
             kp.status = "linked"
     db.commit()
+
+
+def _reconcile_mastery_after_rebuild(
+    db: Session,
+    merged_nodes: list[dict],
+    old_node_map: dict[str, str],
+    course_id: int,
+):
+    """After graph rebuild, update mastery records whose knowledge_node_id
+    no longer matches any node in the new graph.
+
+    Uses the old_node_map ({old_id: name}) and new merged_nodes to build
+    a fuzzy name-based mapping from old IDs to new IDs.
+    """
+    if not old_node_map or db is None:
+        return
+
+    from app.models.mastery import StudentKnowledgeMastery
+
+    # Build old_id → new_id mapping via name matching
+    new_nodes_by_name: dict[str, str] = {}  # {name: new_node_id}
+    for node in merged_nodes:
+        new_nodes_by_name[node.get("name", "")] = node["node_id"]
+
+    new_node_ids = {node["node_id"] for node in merged_nodes}
+    old_to_new: dict[str, str] = {}  # {old_id: new_id}
+
+    for old_id, old_name in old_node_map.items():
+        if old_id in new_node_ids:
+            # ID unchanged, no remapping needed
+            continue
+        best_new_id = None
+        best_score = 0.0
+        for new_name, new_id in new_nodes_by_name.items():
+            score = SequenceMatcher(None, old_name, new_name).ratio()
+            if score > best_score and score >= 0.80:
+                best_score = score
+                best_new_id = new_id
+        if best_new_id:
+            old_to_new[old_id] = best_new_id
+
+    if not old_to_new:
+        return
+
+    # Update mastery records for this course
+    mastery_rows = db.execute(
+        select(StudentKnowledgeMastery).where(
+            StudentKnowledgeMastery.course_id == course_id,
+        )
+    ).scalars().all()
+
+    updated = 0
+    skipped = 0
+    for row in mastery_rows:
+        new_id = old_to_new.get(row.knowledge_node_id)
+        if new_id and new_id != row.knowledge_node_id:
+            # Check if a record with the new_id already exists for the same user
+            existing = db.execute(
+                select(StudentKnowledgeMastery).where(
+                    StudentKnowledgeMastery.user_id == row.user_id,
+                    StudentKnowledgeMastery.knowledge_node_id == new_id,
+                )
+            ).scalar_one_or_none()
+            if existing:
+                # Merge: keep the higher mastery score
+                if (row.mastery_score or 0) > (existing.mastery_score or 0):
+                    existing.mastery_score = row.mastery_score
+                    existing.status = row.status
+                    existing.concept_score = row.concept_score
+                    existing.detail_score = row.detail_score
+                    existing.application_score = row.application_score
+                    existing.attempts = row.attempts
+                    existing.last_score = row.last_score
+                db.delete(row)
+                skipped += 1
+            else:
+                row.knowledge_node_id = new_id
+                updated += 1
+
+    if updated or skipped:
+        logger.info(
+            "Mastery reconciliation: updated %d records, merged %d duplicates for course %d",
+            updated, skipped, course_id,
+        )
+    db.flush()
