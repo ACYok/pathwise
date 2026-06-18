@@ -110,9 +110,9 @@ const overviewItems = computed<ProfileItem[]>(() => [
     tone: "amber",
   },
   {
-    icon: BulbOutlined,
-    label: "认知类型",
-    value: profile.value?.cognitive_style || "未设置",
+    icon: ExperimentOutlined,
+    label: "实践水平",
+    value: dashboard.value?.summary.practice_level || "待评估",
     tone: "violet",
   },
   {
@@ -178,9 +178,31 @@ const detailItems = computed<ProfileItem[]>(() => [
   },
 ]);
 
-const radarOption = computed<EChartsOption>(() => {
+const RADAR_CATEGORY_KEYS = ["concept", "theory", "algorithm", "technique", "tool"] as const;
+
+const filteredRadarData = computed(() => {
   const radarData = dashboard.value?.radar;
+  if (!radarData?.dimensions.length) return null;
+
+  if (radarFilter.value === "all") return radarData;
+
+  const idx = RADAR_CATEGORY_KEYS.indexOf(radarFilter.value as typeof RADAR_CATEGORY_KEYS[number]);
+  if (idx === -1) return radarData;
+
+  return {
+    dimensions: [radarData.dimensions[idx]],
+    requirement: [radarData.requirement[idx]],
+    mastery: [radarData.mastery[idx]],
+    sample_counts: [radarData.sample_counts[idx]],
+    max: radarData.max,
+  };
+});
+
+const radarOption = computed<EChartsOption>(() => {
+  const radarData = filteredRadarData.value;
   if (!radarData?.dimensions.length) return {};
+
+  const isSingle = radarData.dimensions.length === 1;
 
   return {
     animationDuration: 650,
@@ -188,32 +210,28 @@ const radarOption = computed<EChartsOption>(() => {
     radar: {
       indicator: radarData.dimensions.map((name) => ({ name, max: radarData.max })),
       center: ["50%", "51%"],
-      radius: "68%",
+      radius: isSingle ? "55%" : "68%",
       splitNumber: 5,
       shape: "polygon",
       axisName: {
         color: "#667085",
-        fontSize: 12,
+        fontSize: isSingle ? 14 : 12,
         lineHeight: 18,
       },
       axisLine: { lineStyle: { color: "#dce6e0" } },
       splitLine: { lineStyle: { color: "#dce6e0" } },
       splitArea: {
         areaStyle: {
-          color: [
-            "rgba(45, 140, 94, 0.015)",
-            "rgba(45, 140, 94, 0.03)",
-            "rgba(45, 140, 94, 0.045)",
-            "rgba(45, 140, 94, 0.06)",
-            "rgba(45, 140, 94, 0.075)",
-          ],
+          color: Array.from({ length: 5 }, (_, i) =>
+            `rgba(45, 140, 94, ${0.015 * (i + 1)})`,
+          ),
         },
       },
     },
     series: [
       {
         type: "radar",
-        symbolSize: 5,
+        symbolSize: isSingle ? 8 : 5,
         data: [
           {
             value: radarData.mastery,
@@ -235,9 +253,10 @@ const radarOption = computed<EChartsOption>(() => {
   };
 });
 
-const hasRadarData = computed(
-  () => (dashboard.value?.radar.sample_counts || []).some((count) => count > 0),
-);
+const hasRadarData = computed(() => {
+  const data = filteredRadarData.value;
+  return !!data && (data.sample_counts || []).some((count) => count > 0);
+});
 const weaknessList = computed(() =>
   (dashboard.value?.weaknesses || []).slice(0, 4).map((item, index) => ({
     ...item,
@@ -514,10 +533,12 @@ onMounted(async () => {
                 <InfoCircleOutlined class="title-info" />
               </h2>
               <a-select v-model:value="radarFilter" class="knowledge-select">
-                <a-select-option value="all">全部知识</a-select-option>
+                <a-select-option value="all">全部维度</a-select-option>
                 <a-select-option value="concept">概念理解</a-select-option>
                 <a-select-option value="theory">理论基础</a-select-option>
-                <a-select-option value="practice">实践应用</a-select-option>
+                <a-select-option value="algorithm">算法掌握</a-select-option>
+                <a-select-option value="technique">技术方法</a-select-option>
+                <a-select-option value="tool">工具应用</a-select-option>
               </a-select>
             </div>
 
@@ -1083,7 +1104,7 @@ onMounted(async () => {
 }
 
 .knowledge-select {
-  width: 126px;
+  width: 140px;
 }
 
 .knowledge-select :deep(.ant-select-selector) {
