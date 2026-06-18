@@ -224,7 +224,6 @@ async function sendMessage() {
     {
       onToken(token: string) {
         aiBubble.content += token;
-        showTyping.value = false;
         detectDimensions(aiBubble.content);
         scrollToBottom();
       },

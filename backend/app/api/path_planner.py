@@ -61,9 +61,9 @@ def get_path_detail(
     db: Session = Depends(get_db),
 ):
     """查询学习路径详情。"""
-    auth_service.get_current_user(cred.credentials, db)
+    user = auth_service.get_current_user(cred.credentials, db)
 
-    result = path_service.get_path_detail(db, path_id)
+    result = path_service.get_owned_path_detail(db, user.id, path_id)
 
     if not result:
         raise HTTPException(status_code=404, detail="学习路径不存在")
@@ -132,9 +132,9 @@ def generate_branch_content(
     db: Session = Depends(get_db),
 ):
     """为补强分支生成个性化学习内容。学生进入副本学习时调用。"""
-    auth_service.get_current_user(cred.credentials, db)
+    user = auth_service.get_current_user(cred.credentials, db)
 
-    result = assessment_service.generate_branch_content(db, branch_id)
+    result = assessment_service.generate_branch_content(db, branch_id, user_id=user.id)
 
     if result.get("error"):
         return ApiResponse(code=-1, message=result["error"], data=result)
@@ -166,9 +166,9 @@ def get_path_adjustments(
     db: Session = Depends(get_db),
 ):
     """获取某路径的调整历史。"""
-    auth_service.get_current_user(cred.credentials, db)
+    user = auth_service.get_current_user(cred.credentials, db)
 
-    result = path_service.get_path_adjustments(db, path_id)
+    result = path_service.get_owned_path_adjustments(db, user.id, path_id)
 
     return ApiResponse(data=result)
 

@@ -3,7 +3,7 @@ import threading
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import desc, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal, get_db
@@ -65,7 +65,7 @@ def get_node(
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    auth_service.get_current_user(cred.credentials, db)
+    user = auth_service.get_current_user(cred.credentials, db)
     detail = kg_service.get_node_detail(node_id)
     if not detail:
         raise HTTPException(status_code=404, detail="Knowledge node not found")
@@ -76,17 +76,7 @@ def get_node(
         select(func.count(ResourceItem.id)).where(ResourceItem.knowledge_node_id == node_id)
     ).scalar() or 0
 
-    from app.models.learning_path import LearningPathNode
-
-    path_nodes = db.execute(
-        select(LearningPathNode)
-        .where(LearningPathNode.knowledge_node_id == node_id)
-        .order_by(desc(LearningPathNode.completed_at))
-    ).scalars().all()
-    if path_nodes:
-        latest = path_nodes[0]
-        detail["learning_status"] = latest.status
-        detail["suggested_duration"] = latest.suggested_duration_minutes
+    detail.update(kg_service.get_node_learning_snapshot(db, user.id, node_id))
 
     return ApiResponse(data=detail)
 

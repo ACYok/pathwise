@@ -4,7 +4,7 @@ import logging
 import re
 from difflib import SequenceMatcher
 
-from sqlalchemy import select
+from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.core.graph import (
@@ -166,6 +166,28 @@ def get_graph_data(
     if with_mastery:
         _merge_mastery_into_graph(data, db, user_id, course_id)
     return data
+
+
+def get_node_learning_snapshot(db: Session, user_id: int, node_id: str) -> dict:
+    from app.models.learning_path import LearningPath, LearningPathNode
+
+    path_node = db.execute(
+        select(LearningPathNode)
+        .join(LearningPath, LearningPath.id == LearningPathNode.path_id)
+        .where(
+            LearningPath.user_id == user_id,
+            LearningPathNode.knowledge_node_id == node_id,
+        )
+        .order_by(desc(LearningPathNode.completed_at), desc(LearningPathNode.id))
+        .limit(1)
+    ).scalar_one_or_none()
+    if not path_node:
+        return {}
+
+    return {
+        "learning_status": path_node.status,
+        "suggested_duration": path_node.suggested_duration_minutes,
+    }
 
 
 def _merge_mastery_into_graph(data: dict, db: Session | None, user_id: int | None, course_id: int):

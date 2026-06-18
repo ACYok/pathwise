@@ -344,7 +344,7 @@ def evaluate_branch_with_llm(
         }
 
 
-def generate_branch_content(db: Session, branch_id: int) -> dict:
+def generate_branch_content(db: Session, branch_id: int, user_id: int | None = None) -> dict:
     """为补强分支生成个性化学习内容。
 
     在学生进入副本学习节点时调用，根据分支中存储的评估数据
@@ -364,6 +364,8 @@ def generate_branch_content(db: Session, branch_id: int) -> dict:
     path = db.get(LearningPath, node.path_id)
     if not path:
         return {"error": "关联路径不存在", "status": "not_found"}
+    if user_id is not None and path.user_id != user_id:
+        return {"error": "无权操作此分支", "status": "forbidden"}
 
     # 解析评估数据
     reason = {}

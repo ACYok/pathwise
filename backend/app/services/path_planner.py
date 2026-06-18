@@ -622,9 +622,35 @@ def get_path_adjustments(db: Session, path_id: int) -> list[dict]:
     return result
 
 
+def get_owned_path_adjustments(db: Session, user_id: int, path_id: int) -> list[dict]:
+    path = db.execute(
+        select(LearningPath).where(
+            LearningPath.id == path_id,
+            LearningPath.user_id == user_id,
+        )
+    ).scalar_one_or_none()
+    if not path:
+        return []
+    return get_path_adjustments(db, path_id)
+
+
 def get_path_detail(db: Session, path_id: int) -> dict | None:
     """查询路径详情。"""
     path = db.get(LearningPath, path_id)
+    if not path:
+        return None
+
+    nodes = _get_path_nodes(db, path_id)
+    return _build_path_response(db, path, nodes, "")
+
+
+def get_owned_path_detail(db: Session, user_id: int, path_id: int) -> dict | None:
+    path = db.execute(
+        select(LearningPath).where(
+            LearningPath.id == path_id,
+            LearningPath.user_id == user_id,
+        )
+    ).scalar_one_or_none()
     if not path:
         return None
 

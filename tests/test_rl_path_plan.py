@@ -376,6 +376,73 @@ class RLPathPlanTests(unittest.TestCase):
         self.assertEqual(len(get_owned_path_adjustments(session, user_id=3, path_id=path.id)), 1)
         self.assertEqual(get_owned_path_adjustments(session, user_id=7, path_id=path.id), [])
 
+    def test_branch_content_generation_is_scoped_to_owner(self):
+        from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode
+        from app.services.assessment import generate_branch_content
+
+        session = self._sqlite_path_session()
+        self.addCleanup(session.close)
+
+        path = LearningPath(user_id=3, course_id=4, knowledge_base_id=1, status="active", path_version=1)
+        session.add(path)
+        session.flush()
+        node = LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="machine-learning",
+            order_index=0,
+            status="branching",
+            suggested_duration_minutes=30,
+        )
+        session.add(node)
+        session.flush()
+        branch = LearningPathBranch(
+            node_id=node.id,
+            reason='{"rounds":[{"round":1,"score":40,"weak_points":["bias"],"recommendation":"review"}]}',
+            status="pending",
+        )
+        session.add(branch)
+        session.commit()
+
+        result = generate_branch_content(session, branch.id, user_id=7)
+
+        self.assertEqual(result["status"], "forbidden")
+
+    def test_graph_node_learning_snapshot_is_scoped_to_user(self):
+        from datetime import datetime
+
+        from app.models.learning_path import LearningPath, LearningPathNode
+        from app.services.knowledge_graph import get_node_learning_snapshot
+
+        session = self._sqlite_path_session()
+        self.addCleanup(session.close)
+
+        owner_path = LearningPath(user_id=3, course_id=4, knowledge_base_id=1, status="active", path_version=1)
+        other_path = LearningPath(user_id=7, course_id=4, knowledge_base_id=1, status="active", path_version=1)
+        session.add_all([owner_path, other_path])
+        session.flush()
+        session.add_all([
+            LearningPathNode(
+                path_id=owner_path.id,
+                knowledge_node_id="machine-learning",
+                order_index=0,
+                status="active",
+                suggested_duration_minutes=30,
+            ),
+            LearningPathNode(
+                path_id=other_path.id,
+                knowledge_node_id="machine-learning",
+                order_index=0,
+                status="passed",
+                suggested_duration_minutes=90,
+                completed_at=datetime(2026, 1, 1),
+            ),
+        ])
+        session.commit()
+
+        snapshot = get_node_learning_snapshot(session, user_id=3, node_id="machine-learning")
+
+        self.assertEqual(snapshot, {"learning_status": "active", "suggested_duration": 30})
+
     def test_mastery_merge_failure_preserves_graph_data(self):
         from unittest.mock import patch
 
@@ -422,7 +489,7 @@ class RLPathPlanTests(unittest.TestCase):
 
         from app.core.database import Base
         from app.models.assessment import FeedbackEvent
-        from app.models.learning_path import LearningPath, LearningPathNode, PathAdjustmentLog, StudentCourseProgress
+        from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode, PathAdjustmentLog, StudentCourseProgress
         from app.models.mastery import StudentKnowledgeMastery
         from app.models.student_profile import StudentProfile
 
@@ -432,6 +499,7 @@ class RLPathPlanTests(unittest.TestCase):
             tables=[
                 LearningPath.__table__,
                 LearningPathNode.__table__,
+                LearningPathBranch.__table__,
                 PathAdjustmentLog.__table__,
                 StudentCourseProgress.__table__,
                 StudentKnowledgeMastery.__table__,
