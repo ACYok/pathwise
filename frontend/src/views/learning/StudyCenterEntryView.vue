@@ -3,10 +3,13 @@ import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { BookOutlined } from "@ant-design/icons-vue";
 import { getCurrentPath, type PathNode } from "@/api/path";
+import { useCourseStore } from "@/stores/course";
 
 const router = useRouter();
+const courseStore = useCourseStore();
 const loading = ref(true);
 const empty = ref(false);
+const activeCourseId = ref<number | null>(null);
 
 function findCurrentNode(nodes: PathNode[]) {
   return nodes.find((node) => node.status === "active" || node.status === "branching")
@@ -16,10 +19,13 @@ function findCurrentNode(nodes: PathNode[]) {
 
 onMounted(async () => {
   try {
-    const { data } = await getCurrentPath(1);
+    const courseId = await courseStore.ensureActiveCourseId();
+    activeCourseId.value = courseId;
+    if (!courseId) throw new Error("No active course");
+    const { data } = await getCurrentPath(courseId);
     const current = data.code === 0 && data.data ? findCurrentNode(data.data.nodes) : null;
     if (current) {
-      router.replace(`/learning/1/node/${current.id}`);
+      router.replace(`/learning/${courseId}/node/${current.id}`);
       return;
     }
   } catch {
@@ -37,7 +43,7 @@ onMounted(async () => {
       <BookOutlined class="entry-icon" />
       <h2>还没有进行中的学习内容</h2>
       <p>请先在课程学习中生成路径并选择一个知识点。</p>
-      <a-button type="primary" size="large" @click="router.push('/learning/1')">
+      <a-button type="primary" size="large" @click="router.push(activeCourseId ? `/learning/${activeCourseId}` : '/knowledge')">
         前往课程学习
       </a-button>
     </div>

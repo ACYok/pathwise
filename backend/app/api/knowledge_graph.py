@@ -44,7 +44,7 @@ def get_build_status(
 
 @router.get("", response_model=ApiResponse)
 def get_graph(
-    course_id: int = Query(1, ge=1),
+    course_id: int = Query(..., ge=1),
     with_mastery: bool = Query(False),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
@@ -83,13 +83,11 @@ def get_node(
 
 @router.post("/build", response_model=ApiResponse)
 def build_graph(
-    req: BuildGraphRequest = None,
+    req: BuildGraphRequest,
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
     auth_service.get_current_user(cred.credentials, db)
-    if req is None:
-        req = BuildGraphRequest()
 
     ok, msg = kg_service.check_prerequisites(db, req.course_id)
     if not ok:
@@ -108,7 +106,7 @@ def build_graph(
 
 @router.delete("", response_model=ApiResponse)
 def delete_graph(
-    course_id: int = Query(1, ge=1),
+    course_id: int = Query(..., ge=1),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):

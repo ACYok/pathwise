@@ -31,10 +31,12 @@ import {
 } from "@/api/path";
 import { getCourseAssessment, type CourseAssessmentResult } from "@/api/assessment";
 import { getGraphData, type GraphData, type GraphNode } from "@/api/knowledgeGraph";
+import { useCourseStore } from "@/stores/course";
 
 const route = useRoute();
 const router = useRouter();
-const courseId = ref(Number(route.params.courseId) || 1);
+const courseStore = useCourseStore();
+const courseId = ref(Number(route.params.courseId) || 0);
 const courses = ref<CourseItem[]>([]);
 const path = ref<LearningPath | null>(null);
 const progress = ref<CourseProgress | null>(null);
@@ -204,6 +206,13 @@ function handleGraphNode(node: DisplayGraphNode) {
 }
 
 async function fetchAll() {
+  if (!courseId.value) {
+    path.value = null;
+    progress.value = null;
+    graph.value = { nodes: [], edges: [] };
+    assessment.value = null;
+    return;
+  }
   loading.value = true;
   try {
     const [pathRes, progressRes, graphRes, assessmentRes] = await Promise.all([
@@ -224,13 +233,19 @@ async function fetchAll() {
 async function fetchCourses() {
   try {
     const { data } = await listCourses();
-    if (data.code === 0 && data.data) courses.value = data.data;
+    if (data.code === 0 && data.data) {
+      courses.value = data.data;
+      if (courses.value.length && !courses.value.some((course) => course.id === courseId.value)) {
+        courseId.value = courses.value[0].id;
+      }
+    }
   } catch {
     courses.value = [];
   }
 }
 
 async function createPath() {
+  if (!courseId.value) return;
   loading.value = true;
   try {
     const { data } = await planPath(courseId.value);
@@ -274,13 +289,20 @@ async function handleAdjust() {
 }
 
 watch(courseId, async (value) => {
+  if (!value) return;
+  courseStore.setActiveCourse(value);
   if (Number(route.params.courseId) !== value) router.replace(`/learning/${value}`);
   await fetchAll();
 });
 
 onMounted(async () => {
   await fetchCourses();
-  await fetchAll();
+  if (courseId.value) {
+    courseStore.setActiveCourse(courseId.value);
+    await fetchAll();
+  } else {
+    loading.value = false;
+  }
 });
 </script>
 

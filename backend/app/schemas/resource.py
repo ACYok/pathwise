@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 class GenerateResourceRequest(BaseModel):
     knowledge_node_id: str = Field(description="知识图谱中的节点 ID")
-    course_id: int = Field(default=1, ge=1)
+    course_id: int = Field(..., ge=1)
 
 
 class ResourceItemData(BaseModel):

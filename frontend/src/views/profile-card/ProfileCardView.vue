@@ -323,6 +323,9 @@ async function loadProfileData() {
   }
 
   await courseStore.fetchCourses();
+  if (!courseId.value) {
+    throw new Error("请先创建或选择课程");
+  }
   const response = await getProfileDashboard(courseId.value);
   if (response.data.code !== 0 || !response.data.data) {
     throw new Error(response.data.message || "学习画像加载失败");

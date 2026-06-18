@@ -30,7 +30,9 @@ function formatTime(dateStr: string): string {
 
 onMounted(async () => {
   try {
-    const res = await getFeedbackEvents(courseStore.activeCourseId, 50);
+    const courseId = await courseStore.ensureActiveCourseId();
+    if (!courseId) return;
+    const res = await getFeedbackEvents(courseId, 50);
     if (res.data.code === 0) {
       events.value = res.data.data?.events || [];
     }

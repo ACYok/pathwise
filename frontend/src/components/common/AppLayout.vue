@@ -16,10 +16,12 @@ import {
   CrownOutlined,
 } from "@ant-design/icons-vue";
 import { useAuthStore } from "@/stores/auth";
+import { useCourseStore } from "@/stores/course";
 
 const router = useRouter();
 const route = useRoute();
 const authStore = useAuthStore();
+const courseStore = useCourseStore();
 
 // 全局搜索
 const searchOpen = ref(false);
@@ -57,7 +59,7 @@ const currentKey = computed(() => {
   if (p.startsWith("/profile/card")) return "profile-card";
   if (p.startsWith("/knowledge-graph")) return "knowledge-graph";
   if (p.startsWith("/knowledge")) return "knowledge";
-  if (route.name === "learning") return "learning";
+  if (p.startsWith("/learning") || p.startsWith("/study-center")) return "learning";
   if (p.startsWith("/tutor")) return "tutor";
   if (p.startsWith("/statistics")) return "statistics";
   if (p.startsWith("/settings")) return "settings";
@@ -76,7 +78,7 @@ const menuItems: MenuItem[] = [
   { key: "profile-card", icon: IdcardOutlined, label: "学习画像", path: "/profile/card" },
   { key: "knowledge", icon: BookOutlined, label: "课程知识库", path: "/knowledge" },
   { key: "knowledge-graph", icon: ApartmentOutlined, label: "知识图谱", path: "/knowledge-graph" },
-  { key: "learning", icon: PlayCircleOutlined, label: "课程学习", path: "/learning/1" },
+  { key: "learning", icon: PlayCircleOutlined, label: "课程学习", path: "/study-center" },
   { key: "tutor", icon: CustomerServiceOutlined, label: "智能辅导", path: "/tutor" },
   { key: "statistics", icon: BarChartOutlined, label: "学习统计", path: "/statistics" },
 ];
@@ -103,9 +105,15 @@ const currentTopKey = computed(() => {
   return "";
 });
 
-function handleMenuClick(info: { key: string }) {
+async function handleMenuClick(info: { key: string }) {
   const item = menuItems.find((m) => m.key === info.key);
-  if (item) router.push(item.path);
+  if (!item) return;
+  if (item.key === "learning") {
+    const courseId = await courseStore.ensureActiveCourseId();
+    router.push(courseId ? `/learning/${courseId}` : item.path);
+    return;
+  }
+  router.push(item.path);
 }
 
 function handleTopNavClick(item: TopNavItem) {

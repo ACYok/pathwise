@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 @router.post("/upload", response_model=ApiResponse)
 def upload_material(
     file: UploadFile,
-    course_id: int = 1,
+    course_id: int = Query(..., ge=1),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
@@ -88,7 +88,7 @@ def list_materials(
 
 @router.get("/points", response_model=ApiResponse)
 def list_knowledge_points(
-    course_id: int = Query(1),
+    course_id: int = Query(..., ge=1),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
@@ -126,7 +126,7 @@ def get_knowledge_point(
 
 @router.post("/points/extract", response_model=ApiResponse)
 def extract_knowledge_points(
-    course_id: int = Query(1),
+    course_id: int = Query(..., ge=1),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):

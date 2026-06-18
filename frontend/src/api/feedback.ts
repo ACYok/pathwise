@@ -8,14 +8,14 @@ export interface FeedbackEvent {
   created_at: string;
 }
 
-export function getFeedbackEvents(courseId: number = 1, limit: number = 20) {
+export function getFeedbackEvents(courseId: number, limit: number = 20) {
   return client.get<{ code: number; message: string; data: { events: FeedbackEvent[] } }>(
     "/api/feedback/events",
     { params: { course_id: courseId, limit } }
   );
 }
 
-export function applyFeedback(courseId: number = 1) {
+export function applyFeedback(courseId: number) {
   return client.post<{ code: number; message: string; data: { knowledge_base: string; weak_points: string } | null }>(
     "/api/feedback/apply",
     null,

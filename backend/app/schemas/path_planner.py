@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 
 class PlanPathRequest(BaseModel):
-    course_id: int = Field(default=1, ge=1, description="课程 ID")
+    course_id: int = Field(..., ge=1, description="课程 ID")
 
 
 class CandidateNodeData(BaseModel):

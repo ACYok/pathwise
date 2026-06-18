@@ -355,6 +355,9 @@ async function loadDashboard() {
   try {
     if (!authStore.user) await authStore.fetchUser();
     await courseStore.fetchCourses();
+    if (!courseId.value) {
+      throw new Error("请先创建或选择课程");
+    }
     const response = await getDashboard(courseId.value);
     if (response.data.code !== 0 || !response.data.data) {
       throw new Error(response.data.message || "控制台数据加载失败");

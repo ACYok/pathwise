@@ -14,7 +14,7 @@ const authStore = useAuthStore();
 
 // 课程选择
 const courses = ref<CourseItem[]>([]);
-const selectedCourseId = ref(1);
+const selectedCourseId = ref(0);
 
 interface ChatMsg {
   role: string;
@@ -91,7 +91,8 @@ onMounted(async () => {
 
   // 加载最近对话历史
   try {
-    const convRes = await getConversations(1, null, 20);
+    if (!selectedCourseId.value) return;
+    const convRes = await getConversations(selectedCourseId.value, null, 20);
     if (convRes.data.code === 0 && convRes.data.data) {
       const convs = convRes.data.data.conversations;
       if (convs.length > 0) {
@@ -127,6 +128,10 @@ function selectNode(nodeId: number) {
 async function sendMessage() {
   const text = inputText.value.trim();
   if (!text || streaming.value) return;
+  if (!selectedCourseId.value) {
+    message.warning("请先选择课程");
+    return;
+  }
 
   chatList.value.push({ role: "user", content: text });
   inputText.value = "";
@@ -136,7 +141,7 @@ async function sendMessage() {
   chatList.value.push(assistantMsg);
   scrollToBottom();
 
-  abortController.value = streamTutorChat(text, selectedNodeId.value, history.value, {
+  abortController.value = streamTutorChat(text, selectedCourseId.value, selectedNodeId.value, history.value, {
     onToken(token: string) {
       assistantMsg.content += token;
       scrollToBottom();

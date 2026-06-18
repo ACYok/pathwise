@@ -23,7 +23,7 @@ async def tutor_chat_stream(
     message: str,
     node_id: int | None,
     history: list[dict],
-    course_id: int = 1,
+    course_id: int,
 ) -> AsyncIterator[dict]:
     """SSE 流式辅导对话。
 
@@ -72,7 +72,7 @@ async def tutor_chat_stream(
                 node_context = f"正在学习节点 #{node_id}"
 
     # 3. RAG 召回
-    chunks = search_knowledge(db, message, top_k=3)
+    chunks = search_knowledge(db, message, course_id=course_id, top_k=3)
     chunk_context = ""
     sources = []
     if chunks:
@@ -149,7 +149,7 @@ def _save_message(
 def get_conversations(
     db: Session,
     user_id: int,
-    course_id: int = 1,
+    course_id: int,
     node_id: int | None = None,
     limit: int = 50,
 ) -> list[dict]:
@@ -176,7 +176,7 @@ def get_conversations(
     ]
 
 
-def clear_conversations(db: Session, user_id: int, course_id: int = 1):
+def clear_conversations(db: Session, user_id: int, course_id: int):
     """清除对话历史。"""
     from sqlalchemy import delete
 

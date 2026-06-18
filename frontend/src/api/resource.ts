@@ -34,7 +34,7 @@ export interface GenerationStatus {
 }
 
 /** 触发知识点资源生成 */
-export function generateResources(knowledgeNodeId: string, courseId: number = 1) {
+export function generateResources(knowledgeNodeId: string, courseId: number) {
   return client.post<ApiResponse<GenerationStatus>>("/api/resource/generate", {
     knowledge_node_id: knowledgeNodeId,
     course_id: courseId,

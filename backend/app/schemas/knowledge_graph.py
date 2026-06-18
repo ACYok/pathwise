@@ -31,7 +31,7 @@ class NodeDetailResponse(BaseModel):
 
 
 class BuildGraphRequest(BaseModel):
-    course_id: int = 1
+    course_id: int = Field(..., ge=1)
     knowledge_base_id: int | None = None
 
 

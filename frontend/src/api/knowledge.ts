@@ -25,7 +25,7 @@ export interface ChunkResult {
   score: number;
 }
 
-export function uploadMaterial(file: File, courseId: number = 1) {
+export function uploadMaterial(file: File, courseId: number) {
   const form = new FormData();
   form.append("file", file);
   return client.post<ApiResponse<UploadResult>>(

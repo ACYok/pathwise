@@ -8,6 +8,16 @@ if str(BACKEND_DIR) not in sys.path:
 
 
 class RLPathPlanTests(unittest.TestCase):
+    def test_plan_path_request_requires_explicit_course_id(self):
+        from pydantic import ValidationError
+
+        from app.schemas.path_planner import PlanPathRequest
+
+        with self.assertRaises(ValidationError):
+            PlanPathRequest()
+
+        self.assertEqual(PlanPathRequest(course_id=4).course_id, 4)
+
     def test_cycle_breaker_removes_weakest_prerequisite_edge(self):
         from app.services.knowledge_graph import _detect_and_break_cycles
 

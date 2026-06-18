@@ -18,7 +18,7 @@ security = HTTPBearer()
 
 @router.get("/dashboard", response_model=ApiResponse)
 def get_profile_dashboard(
-    course_id: int = Query(1, ge=1),
+    course_id: int = Query(..., ge=1),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
@@ -36,7 +36,7 @@ def get_profile_dashboard(
 @router.post("/goals", response_model=ApiResponse)
 def create_learning_goal(
     body: LearningGoalCreate,
-    course_id: int = Query(1, ge=1),
+    course_id: int = Query(..., ge=1),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
@@ -150,7 +150,7 @@ def get_profile_versions(
 
 @router.get("/radar", response_model=ApiResponse)
 def get_profile_radar(
-    course_id: int = 1,
+    course_id: int = Query(..., ge=1),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):

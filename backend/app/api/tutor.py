@@ -28,7 +28,7 @@ async def tutor_stream(
     async def event_stream():
         try:
             async for event in tutor_service.tutor_chat_stream(
-                db, user.id, req.message, req.node_id, history
+                db, user.id, req.message, req.node_id, history, req.course_id
             ):
                 yield f"event: {event['event']}\ndata: {json.dumps(event['data'], ensure_ascii=False)}\n\n"
         except Exception as e:
@@ -39,7 +39,7 @@ async def tutor_stream(
 
 @router.get("/conversations")
 def get_conversations(
-    course_id: int = Query(1),
+    course_id: int = Query(..., ge=1),
     node_id: int | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
     cred: HTTPAuthorizationCredentials = Depends(security),
@@ -52,7 +52,7 @@ def get_conversations(
 
 @router.delete("/conversations")
 def clear_conversations(
-    course_id: int = Query(1),
+    course_id: int = Query(..., ge=1),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):

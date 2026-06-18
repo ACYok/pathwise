@@ -20,7 +20,7 @@ class DailyGoalUpdate(BaseModel):
 
 @router.get("", response_model=ApiResponse)
 def get_dashboard(
-    course_id: int = Query(1, ge=1),
+    course_id: int = Query(..., ge=1),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
@@ -31,7 +31,7 @@ def get_dashboard(
 @router.put("/daily-goal", response_model=ApiResponse)
 def update_daily_goal(
     body: DailyGoalUpdate,
-    course_id: int = Query(1, ge=1),
+    course_id: int = Query(..., ge=1),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):

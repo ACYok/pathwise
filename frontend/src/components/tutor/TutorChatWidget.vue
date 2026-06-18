@@ -82,6 +82,10 @@ function toggleSources(idx: number) {
 async function sendMessage() {
   const text = inputText.value.trim();
   if (!text || streaming.value) return;
+  if (!props.courseId) {
+    message.error("请先选择课程");
+    return;
+  }
 
   chatList.value.push({ role: "user", content: text });
   inputText.value = "";
@@ -91,7 +95,7 @@ async function sendMessage() {
   chatList.value.push(assistantMsg);
   scrollToBottom();
 
-  abortCtrl = streamTutorChat(text, props.nodeId, history.value, {
+  abortCtrl = streamTutorChat(text, props.courseId, props.nodeId, history.value, {
     onToken(token: string) {
       assistantMsg.content += token;
       scrollToBottom();

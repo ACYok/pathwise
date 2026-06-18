@@ -14,7 +14,7 @@ security = HTTPBearer()
 
 @router.get("/events")
 def get_feedback_events(
-    course_id: int = Query(1),
+    course_id: int = Query(..., ge=1),
     limit: int = Query(20, ge=1, le=100),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
@@ -26,7 +26,7 @@ def get_feedback_events(
 
 @router.post("/apply")
 def apply_feedback(
-    course_id: int = Query(1),
+    course_id: int = Query(..., ge=1),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):

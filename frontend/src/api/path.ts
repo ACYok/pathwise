@@ -95,13 +95,13 @@ export interface PathAdjustmentLog {
   created_at: string | null;
 }
 
-export function planPath(courseId: number = 1) {
+export function planPath(courseId: number) {
   return client.post<ApiResponse<LearningPath>>("/api/path/plan", {
     course_id: courseId,
   });
 }
 
-export function getCurrentPath(courseId: number = 1) {
+export function getCurrentPath(courseId: number) {
   return client.get<ApiResponse<LearningPath | null>>("/api/path/current", {
     params: { course_id: courseId },
   });
@@ -141,7 +141,7 @@ export function getAdjustmentHistory(pathId: number) {
   return client.get<ApiResponse<PathAdjustmentLog[]>>(`/api/path/adjustments/${pathId}`);
 }
 
-export function getCourseProgress(courseId: number = 1) {
+export function getCourseProgress(courseId: number) {
   return client.get<ApiResponse<CourseProgress>>("/api/path/progress/course", {
     params: { course_id: courseId },
   });

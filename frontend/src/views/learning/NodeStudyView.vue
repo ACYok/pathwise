@@ -43,7 +43,7 @@ type StudyStage = "concept" | "classroom" | "practice" | "assessment";
 
 const route = useRoute();
 const router = useRouter();
-const courseId = computed(() => Number(route.params.courseId) || 1);
+const courseId = computed(() => Number(route.params.courseId) || 0);
 const nodeId = computed(() => Number(route.params.nodeId));
 const isBranch = computed(() => route.query.branch === "1");
 
@@ -140,6 +140,7 @@ function updateCompleted(stage: StudyStage) {
 }
 
 async function startSession() {
+  if (!courseId.value) return;
   try {
     const { data } = await client.post("/api/statistics/session/start", null, {
       params: { course_id: courseId.value, node_id: nodeId.value },
@@ -168,7 +169,7 @@ async function stopSession() {
 }
 
 async function fetchResources() {
-  if (!node.value) return;
+  if (!node.value || !courseId.value) return;
   resourcesLoading.value = true;
   try {
     const { data } = await getNodeResources(node.value.knowledge_node_id);
@@ -329,7 +330,7 @@ async function submitAssessment() {
 }
 
 function goBack() {
-  router.push(`/learning/${courseId.value}`);
+  router.push(courseId.value ? `/learning/${courseId.value}` : "/study-center");
 }
 
 watch(activeStage, (stage) => {
@@ -338,6 +339,10 @@ watch(activeStage, (stage) => {
 });
 
 onMounted(async () => {
+  if (!courseId.value || !nodeId.value) {
+    router.replace("/study-center");
+    return;
+  }
   await startSession();
   try {
     const { data } = await getCurrentPath(courseId.value);

@@ -24,6 +24,7 @@ export interface ConversationListResponse {
 
 export function streamTutorChat(
   message: string,
+  courseId: number,
   nodeId: number | null,
   history: { role: string; content: string }[],
   callbacks: TutorChatCallbacks
@@ -37,7 +38,7 @@ export function streamTutorChat(
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ message, node_id: nodeId, history }),
+    body: JSON.stringify({ message, course_id: courseId, node_id: nodeId, history }),
     signal: controller.signal,
   })
     .then(async (response) => {
@@ -105,7 +106,7 @@ export function streamTutorChat(
 }
 
 export function getConversations(
-  courseId: number = 1,
+  courseId: number,
   nodeId?: number | null,
   limit: number = 50
 ) {
@@ -115,7 +116,7 @@ export function getConversations(
   );
 }
 
-export function clearConversations(courseId: number = 1) {
+export function clearConversations(courseId: number) {
   return client.delete("/api/tutor/conversations", {
     params: { course_id: courseId },
   });

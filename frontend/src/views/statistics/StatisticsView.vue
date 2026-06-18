@@ -51,7 +51,8 @@ const calendarMonths = computed(() => {
 
 onMounted(async () => {
   try {
-    const cid = courseStore.activeCourseId;
+    const cid = await courseStore.ensureActiveCourseId();
+    if (!cid) return;
     const [pRes, aRes, ovRes, calRes] = await Promise.all([
       getCourseProgress(cid).catch(() => null),
       getCourseAssessment(cid).catch(() => null),

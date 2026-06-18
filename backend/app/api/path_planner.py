@@ -20,14 +20,12 @@ logger = logging.getLogger(__name__)
 
 @router.post("/plan", response_model=ApiResponse)
 def plan_path(
-    req: PlanPathRequest = None,
+    req: PlanPathRequest,
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
     """生成个性化学习路径。"""
     user = auth_service.get_current_user(cred.credentials, db)
-    if req is None:
-        req = PlanPathRequest()
 
     result = path_service.plan_path(db, user.id, req.course_id)
 
@@ -39,7 +37,7 @@ def plan_path(
 
 @router.get("/current", response_model=ApiResponse)
 def get_current_path(
-    course_id: int = Query(1, ge=1),
+    course_id: int = Query(..., ge=1),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
@@ -175,7 +173,7 @@ def get_path_adjustments(
 
 @router.get("/progress/course", response_model=ApiResponse)
 def get_course_progress(
-    course_id: int = Query(1, ge=1),
+    course_id: int = Query(..., ge=1),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):

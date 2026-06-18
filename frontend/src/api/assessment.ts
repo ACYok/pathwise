@@ -80,7 +80,7 @@ export function runCode(code: string) {
   );
 }
 
-export function assessCourse(courseId: number = 1) {
+export function assessCourse(courseId: number) {
   return client.post<{ code: number; message: string; data: CourseAssessmentResult }>(
     "/api/assessment/course",
     null,
@@ -88,7 +88,7 @@ export function assessCourse(courseId: number = 1) {
   );
 }
 
-export function getCourseAssessment(courseId: number = 1) {
+export function getCourseAssessment(courseId: number) {
   return client.get<{ code: number; message: string; data: CourseAssessmentResult | null }>(
     "/api/assessment/course",
     { params: { course_id: courseId } }

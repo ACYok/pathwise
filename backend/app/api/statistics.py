@@ -18,7 +18,7 @@ security = HTTPBearer()
 
 @router.post("/session/start")
 def start_study_session(
-    course_id: int = Query(1),
+    course_id: int = Query(..., ge=1),
     node_id: int = Query(0),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
@@ -50,7 +50,7 @@ def stop_study_session(
 
 @router.get("/overview")
 def get_statistics_overview(
-    course_id: int = Query(1),
+    course_id: int = Query(..., ge=1),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
@@ -81,7 +81,7 @@ def get_statistics_overview(
 
 @router.get("/calendar")
 def get_study_calendar(
-    course_id: int = Query(1),
+    course_id: int = Query(..., ge=1),
     months: int = Query(3),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),

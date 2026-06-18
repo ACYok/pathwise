@@ -48,7 +48,7 @@ def evaluate_branch(
 
 @router.post("/course")
 def assess_course(
-    course_id: int = Query(1),
+    course_id: int = Query(..., ge=1),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
@@ -61,7 +61,7 @@ def assess_course(
 
 @router.get("/course")
 def get_course_assessment(
-    course_id: int = Query(1),
+    course_id: int = Query(..., ge=1),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
