@@ -156,6 +156,25 @@ const nextNode = computed(() => {
   if (!path.value || currentIndex.value < 0) return null;
   return path.value.nodes.slice(currentIndex.value + 1).find((node) => node.status !== "passed" && node.status !== "completed") || null;
 });
+const currentLearningTasks = computed(() => {
+  const status = currentNode.value?.status || "";
+  const passed = status === "passed" || status === "completed";
+  const branching = status === "branching";
+  return [
+    {
+      label: "进入当前知识点学习",
+      status: passed || status === "active" || branching ? "done" : "active",
+    },
+    {
+      label: branching ? "完成个性化补强学习" : "完成资源学习、AI 课堂与练习",
+      status: passed ? "done" : "active",
+    },
+    {
+      label: "通过学习评估并解锁下一步",
+      status: passed ? "done" : "pending",
+    },
+  ];
+});
 
 const diagnosticItems = computed(() => {
   const dimensions = assessment.value?.dimension_scores || {};
@@ -396,11 +415,19 @@ onMounted(async () => {
             <div class="section-head compact"><div><h2>当前学习</h2><p>{{ currentNode?.chapter_name || "个性化课程" }}</p></div></div>
             <template v-if="currentNode">
               <div class="current-title"><h3>{{ currentNode.knowledge_node_name }}</h3><span>学习中</span></div>
-              <div class="current-progress"><b>进度 65%</b><i><em /></i></div>
+              <div class="current-progress"><b>路径进度 {{ progressPercent }}%</b><i><em :style="{ width: `${progressPercent}%` }" /></i></div>
               <div class="task-list">
-                <div class="done"><CheckCircleFilled /><span>理解核心概念与基础方法</span><b>已完成</b></div>
-                <div class="active"><span class="task-num">2</span><span>完成 AI 互动课堂与练习</span><b>进行中</b></div>
-                <div><LockFilled /><span>通过知识点学习评估</span><b>未解锁</b></div>
+                <div
+                  v-for="(task, index) in currentLearningTasks"
+                  :key="task.label"
+                  :class="{ done: task.status === 'done', active: task.status === 'active' }"
+                >
+                  <CheckCircleFilled v-if="task.status === 'done'" />
+                  <span v-else-if="task.status === 'active'" class="task-num">{{ index + 1 }}</span>
+                  <LockFilled v-else />
+                  <span>{{ task.label }}</span>
+                  <b>{{ task.status === "done" ? "已完成" : task.status === "active" ? "进行中" : "待解锁" }}</b>
+                </div>
               </div>
               <p class="current-meta">预计 {{ currentNode.suggested_duration_minutes || 45 }} 分钟 · 动态学习资源</p>
               <a-button type="primary" size="large" block @click="goToStudy()"><PlayCircleFilled />继续学习</a-button>

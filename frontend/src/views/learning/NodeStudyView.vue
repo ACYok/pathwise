@@ -38,11 +38,13 @@ import MindMapViewer from "@/components/resource/MindMapViewer.vue";
 import QuizViewer from "@/components/resource/QuizViewer.vue";
 import CodePracticeCard from "@/components/assessment/CodePracticeCard.vue";
 import TutorChatWidget from "@/components/tutor/TutorChatWidget.vue";
+import { useCourseStore } from "@/stores/course";
 
 type StudyStage = "concept" | "classroom" | "practice" | "assessment";
 
 const route = useRoute();
 const router = useRouter();
+const courseStore = useCourseStore();
 const courseId = computed(() => Number(route.params.courseId) || 0);
 const nodeId = computed(() => Number(route.params.nodeId));
 const isBranch = computed(() => route.query.branch === "1");
@@ -109,6 +111,7 @@ const formattedTime = computed(() => {
     : `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 });
 const stageIndex = computed(() => stages.findIndex((stage) => stage.key === activeStage.value));
+const courseName = computed(() => courseStore.activeCourse?.name || "当前课程");
 const progressPercent = computed(() => evaluation.value?.passed
   ? 100
   : Math.round(((stageIndex.value + 0.35) / stages.length) * 100),
@@ -172,7 +175,7 @@ async function fetchResources() {
   if (!node.value || !courseId.value) return;
   resourcesLoading.value = true;
   try {
-    const { data } = await getNodeResources(node.value.knowledge_node_id);
+    const { data } = await getNodeResources(node.value.knowledge_node_id, courseId.value);
     if (data.code === 0 && data.data?.resources?.length) {
       resources.value = data.data.resources;
       return;
@@ -181,12 +184,13 @@ async function fetchResources() {
     resourcePoll = setInterval(async () => {
       if (!node.value) return;
       try {
-        const status = await getGenerationStatus(node.value.knowledge_node_id);
+        const status = await getGenerationStatus(node.value.knowledge_node_id, courseId.value);
+        const result = await getNodeResources(node.value.knowledge_node_id, courseId.value);
+        resources.value = result.data.data?.resources || [];
+        if (resources.value.length) resourcesLoading.value = false;
         if (status.data.data?.status === "completed" || status.data.data?.status === "error") {
           if (resourcePoll) clearInterval(resourcePoll);
           resourcePoll = null;
-          const result = await getNodeResources(node.value.knowledge_node_id);
-          resources.value = result.data.data?.resources || [];
           resourcesLoading.value = false;
         }
       } catch {
@@ -345,6 +349,8 @@ onMounted(async () => {
   }
   await startSession();
   try {
+    courseStore.setActiveCourse(courseId.value);
+    await courseStore.fetchCourses();
     const { data } = await getCurrentPath(courseId.value);
     const found = data.code === 0 && data.data
       ? data.data.nodes.find((item) => item.id === nodeId.value)
@@ -371,7 +377,7 @@ onBeforeUnmount(() => {
       <template v-if="node">
         <header class="study-header">
           <div class="breadcrumb">
-            <span>数据结构与算法</span><i>/</i><span>{{ node.chapter_name || "个性化课程" }}</span><i>/</i><b>{{ node.knowledge_node_name }}</b>
+            <span>{{ courseName }}</span><i>/</i><span>{{ node.chapter_name || "个性化课程" }}</span><i>/</i><b>{{ node.knowledge_node_name }}</b>
             <button @click="goBack"><ArrowLeftOutlined />返回课程路径</button>
           </div>
           <div class="heading-row">
@@ -389,7 +395,7 @@ onBeforeUnmount(() => {
               <div><small>本次学习</small><b>{{ formattedTime }}</b></div>
               <a-button @click="sessionPaused = !sessionPaused">
                 <PlayCircleFilled v-if="sessionPaused" /><PauseCircleOutlined v-else />
-                {{ sessionPaused ? "继续学习" : "暂存进度" }}
+                {{ sessionPaused ? "继续计时" : "暂停计时" }}
               </a-button>
             </div>
           </div>
@@ -551,7 +557,7 @@ onBeforeUnmount(() => {
         </main>
 
         <footer class="study-footer">
-          <span>☁ 已自动保存 · {{ formattedTime }}</span>
+          <span>本次学习计时 · {{ formattedTime }}</span>
           <div>
             <a-button @click="goBack">返回课程路径</a-button>
             <a-button

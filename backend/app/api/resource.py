@@ -54,13 +54,14 @@ def generate_resources(
 @router.get("/node/{knowledge_node_id}", response_model=ApiResponse)
 def get_node_resources(
     knowledge_node_id: str,
+    course_id: int = Query(..., ge=1, description="课程ID"),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
     """获取知识点已生成的资源列表。"""
     auth_service.get_current_user(cred.credentials, db)
 
-    resources = resource_service.get_node_resources(db, knowledge_node_id)
+    resources = resource_service.get_node_resources(db, knowledge_node_id, course_id)
     return ApiResponse(data={
         "knowledge_node_id": knowledge_node_id,
         "resources": resources,
@@ -98,11 +99,12 @@ def get_resource_item(
 @router.get("/status/{knowledge_node_id}", response_model=ApiResponse)
 def get_generation_status(
     knowledge_node_id: str,
+    course_id: int = Query(..., ge=1, description="课程ID"),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
     """查询知识点资源生成状态。"""
     auth_service.get_current_user(cred.credentials, db)
 
-    status = resource_service.get_generation_status(db, knowledge_node_id)
+    status = resource_service.get_generation_status(db, knowledge_node_id, course_id)
     return ApiResponse(data=status)

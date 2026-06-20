@@ -49,6 +49,7 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
             existing_task = db.execute(
                 select(ResourceTask).where(
                     ResourceTask.knowledge_node_id == knowledge_node_id,
+                    ResourceTask.course_id == course_id,
                     ResourceTask.resource_type == res_type,
                     ResourceTask.status == "pending",
                 )
@@ -59,6 +60,7 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
             else:
                 task = ResourceTask(
                     knowledge_node_id=knowledge_node_id,
+                    course_id=course_id,
                     resource_type=res_type,
                     status="running",
                 )
@@ -83,61 +85,59 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
                 },
                 context={"knowledge_node_id": knowledge_node_id, "course_id": course_id},
             )
-            result = await agent.run(agent_input)
-            return res_type, task, result
+            try:
+                result = await agent.run(agent_input)
+                return res_type, task, result, None
+            except Exception as e:
+                return res_type, task, None, e
+
+        def _save_result(res_type, task, result):
+            if result is None:
+                task.status = "error"
+                task.error_msg = "资源生成异常"
+                db.flush()
+                return
+
+            if result.status.value == "error":
+                task.status = "error"
+                task.error_msg = result.error or "未知错误"
+                db.flush()
+                return
+
+            data = result.data or {}
+            title = data.get("title", f"{node_name} {res_type}")
+            content = data.get("content", "")
+
+            item_obj = ResourceItem(
+                task_id=task.id,
+                knowledge_node_id=knowledge_node_id,
+                course_id=course_id,
+                resource_type=res_type,
+                title=title,
+                content=content,
+                status="published",
+                version=1,
+                source_model="deepseek-chat",
+            )
+            db.add(item_obj)
+
+            task.status = "completed"
+            task.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            db.flush()
+            logger.info(f"Generated {res_type} for node {knowledge_node_id}")
 
         async def _run_all():
-            return await asyncio.gather(
-                *[_generate_one(rt, t) for rt, t in tasks.items()],
-                return_exceptions=True,
-            )
+            futures = [_generate_one(rt, t) for rt, t in tasks.items()]
+            for future in asyncio.as_completed(futures):
+                res_type, task, result, error = await future
+                if error:
+                    logger.error(f"Resource generation failed for {res_type}: {error}")
+                _save_result(res_type, task, result)
+                db.commit()
 
         loop = asyncio.new_event_loop()
-        results = loop.run_until_complete(_run_all())
+        loop.run_until_complete(_run_all())
         loop.close()
-
-        for item in results:
-            if isinstance(item, Exception):
-                logger.error(f"Resource generation failed: {item}")
-                continue
-            res_type, task, result = item
-
-            try:
-                if result.status.value == "error":
-                    task.status = "error"
-                    task.error_msg = result.error or "未知错误"
-                    db.flush()
-                    continue
-
-                data = result.data or {}
-                title = data.get("title", f"{node_name} {res_type}")
-                content = data.get("content", "")
-
-                item_obj = ResourceItem(
-                    task_id=task.id,
-                    knowledge_node_id=knowledge_node_id,
-                    course_id=course_id,
-                    resource_type=res_type,
-                    title=title,
-                    content=content,
-                    status="published",
-                    version=1,
-                    source_model="deepseek-chat",
-                )
-                db.add(item_obj)
-
-                task.status = "completed"
-                task.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
-                db.flush()
-                logger.info(f"Generated {res_type} for node {knowledge_node_id}")
-
-            except Exception as e:
-                logger.error(f"Failed to save {res_type} for {knowledge_node_id}: {e}")
-                task.status = "error"
-                task.error_msg = str(e)
-                db.flush()
-
-        db.commit()
     except Exception as e:
         logger.error(f"Resource generation failed for {knowledge_node_id}: {e}")
     finally:
@@ -161,6 +161,7 @@ def trigger_resource_generation(
     existing = db.execute(
         select(ResourceTask).where(
             ResourceTask.knowledge_node_id == knowledge_node_id,
+            ResourceTask.course_id == course_id,
             ResourceTask.status == "completed",
         )
     ).scalars().all()
@@ -176,6 +177,7 @@ def trigger_resource_generation(
     running = db.execute(
         select(ResourceTask).where(
             ResourceTask.knowledge_node_id == knowledge_node_id,
+            ResourceTask.course_id == course_id,
             ResourceTask.status.in_(["pending", "running"]),
         ).limit(1)
     ).scalars().first()
@@ -191,6 +193,7 @@ def trigger_resource_generation(
     for res_type in AGENT_CLASSES:
         task = ResourceTask(
             knowledge_node_id=knowledge_node_id,
+            course_id=course_id,
             resource_type=res_type,
             status="pending",
         )
@@ -212,11 +215,12 @@ def trigger_resource_generation(
     }
 
 
-def get_node_resources(db: Session, knowledge_node_id: str) -> list[dict]:
+def get_node_resources(db: Session, knowledge_node_id: str, course_id: int) -> list[dict]:
     """获取某个知识点已生成的资源列表。"""
     items = db.execute(
         select(ResourceItem).where(
             ResourceItem.knowledge_node_id == knowledge_node_id,
+            ResourceItem.course_id == course_id,
             ResourceItem.status == "published",
         )
     ).scalars().all()
@@ -346,11 +350,12 @@ def get_resource_by_id(db: Session, resource_id: int) -> dict | None:
     }
 
 
-def get_generation_status(db: Session, knowledge_node_id: str) -> dict:
+def get_generation_status(db: Session, knowledge_node_id: str, course_id: int) -> dict:
     """查询节点资源生成状态。"""
     tasks = db.execute(
         select(ResourceTask).where(
             ResourceTask.knowledge_node_id == knowledge_node_id,
+            ResourceTask.course_id == course_id,
         )
     ).scalars().all()
 

@@ -48,6 +48,7 @@ from app.models.learning_path import (  # noqa: F401
     StudentCourseProgress,
 )
 from app.models.resource import (  # noqa: F401
+    ensure_resource_schema,
     ResourceTask,
     ResourceItem,
 )
@@ -68,6 +69,7 @@ async def lifespan(app: FastAPI):
     # 创建所有表
     Base.metadata.create_all(bind=engine)
     ensure_mastery_schema(engine)
+    ensure_resource_schema(engine)
     # 预加载 BGE-M3 向量模型 + ChromaDB collection（避免首次请求超时）
     loop = asyncio.get_event_loop()
     await loop.run_in_executor(None, _preload_models)

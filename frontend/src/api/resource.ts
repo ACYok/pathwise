@@ -42,16 +42,18 @@ export function generateResources(knowledgeNodeId: string, courseId: number) {
 }
 
 /** 获取知识点已生成的资源列表 */
-export function getNodeResources(knowledgeNodeId: string) {
+export function getNodeResources(knowledgeNodeId: string, courseId: number) {
   return client.get<ApiResponse<ResourceList>>(
     `/api/resource/node/${encodeURIComponent(knowledgeNodeId)}`,
+    { params: { course_id: courseId } },
   );
 }
 
 /** 查询资源生成状态 */
-export function getGenerationStatus(knowledgeNodeId: string) {
+export function getGenerationStatus(knowledgeNodeId: string, courseId: number) {
   return client.get<ApiResponse<GenerationStatus>>(
     `/api/resource/status/${encodeURIComponent(knowledgeNodeId)}`,
+    { params: { course_id: courseId } },
   );
 }
 

@@ -462,6 +462,7 @@ def generate_branch_content(db: Session, branch_id: int, user_id: int | None = N
 def assess_course(db: Session, user_id: int, course_id: int) -> dict:
     """课程级综合评估。"""
     from app.models.learning_path import LearningPath, LearningPathNode
+    from app.models.student_profile import Course
 
     profile = db.execute(
         select(StudentProfile).where(StudentProfile.user_id == user_id)
@@ -519,7 +520,8 @@ def assess_course(db: Session, user_id: int, course_id: int) -> dict:
         "weak_points": profile.weak_points,
     }
 
-    course_name = "机器学习"
+    course = db.get(Course, course_id)
+    course_name = course.name if course else f"课程 {course_id}"
 
     agent = CourseAssessmentAgent()
     agent_input = AgentInput(
