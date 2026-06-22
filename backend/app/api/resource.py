@@ -25,7 +25,7 @@ def generate_resources(
     db: Session = Depends(get_db),
 ):
     """触发知识点资源生成（后台线程执行）。"""
-    auth_service.get_current_user(cred.credentials, db)
+    user = auth_service.get_current_user(cred.credentials, db)
 
     # 从 Neo4j 获取节点名称和类别
     node_name = req.knowledge_node_id
@@ -42,7 +42,7 @@ def generate_resources(
         logger.warning(f"Failed to get Neo4j node detail: {e}")
 
     result = resource_service.trigger_resource_generation(
-        db, req.knowledge_node_id, req.course_id, node_name, category, description
+        db, req.knowledge_node_id, req.course_id, user.id, node_name, category, description
     )
 
     if result.get("status") == "already_generated":

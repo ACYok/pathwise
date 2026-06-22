@@ -1,6 +1,7 @@
 """学习路径相关 ORM 模型。"""
 
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, func
+from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, func, inspect, text
+from sqlalchemy.engine import Engine
 
 from app.core.database import Base
 
@@ -18,6 +19,35 @@ class LearningPath(Base):
     created_at = Column(DateTime, server_default=func.now())
 
 
+def ensure_learning_path_schema(engine: Engine) -> None:
+    """Add personalization columns for databases created before this feature."""
+    inspector = inspect(engine)
+    if "learning_path_node" not in inspector.get_table_names():
+        return
+
+    columns = {column["name"] for column in inspector.get_columns("learning_path_node")}
+    int_type = "INT" if engine.dialect.name == "mysql" else "INTEGER"
+    statements = []
+    if "personalization_strategy" not in columns:
+        statements.append("ALTER TABLE learning_path_node ADD COLUMN personalization_strategy VARCHAR(30) DEFAULT 'standard'")
+    if "resource_plan_json" not in columns:
+        statements.append("ALTER TABLE learning_path_node ADD COLUMN resource_plan_json TEXT")
+    if "task_profile_json" not in columns:
+        statements.append("ALTER TABLE learning_path_node ADD COLUMN task_profile_json TEXT")
+    if "personalization_reason" not in columns:
+        statements.append("ALTER TABLE learning_path_node ADD COLUMN personalization_reason TEXT")
+    if "success_criteria" not in columns:
+        statements.append("ALTER TABLE learning_path_node ADD COLUMN success_criteria TEXT")
+    if "remediation_strategy" not in columns:
+        statements.append("ALTER TABLE learning_path_node ADD COLUMN remediation_strategy TEXT")
+    if "priority_score" not in columns:
+        statements.append(f"ALTER TABLE learning_path_node ADD COLUMN priority_score {int_type} DEFAULT 50")
+
+    with engine.begin() as conn:
+        for statement in statements:
+            conn.execute(text(statement))
+
+
 class LearningPathNode(Base):
     __tablename__ = "learning_path_node"
 
@@ -29,6 +59,13 @@ class LearningPathNode(Base):
     suggested_duration_minutes = Column(Integer, default=30)
     node_source = Column(String(20), default="initial")  # initial / adjusted / reinforced
     depth = Column(String(20), default="standard")  # basic / standard / deep
+    personalization_strategy = Column(String(30), default="standard")
+    resource_plan_json = Column(Text, nullable=True)
+    task_profile_json = Column(Text, nullable=True)
+    personalization_reason = Column(Text, nullable=True)
+    success_criteria = Column(Text, nullable=True)
+    remediation_strategy = Column(Text, nullable=True)
+    priority_score = Column(Integer, default=50)
     adjustment_reason = Column(Text, nullable=True)  # 动态调整原因
     unlocked_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)

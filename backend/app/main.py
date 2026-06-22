@@ -42,6 +42,7 @@ from app.models.course_material import (  # noqa: F401
     CourseMaterialChunk,
 )
 from app.models.learning_path import (  # noqa: F401
+    ensure_learning_path_schema,
     LearningPath,
     LearningPathNode,
     LearningPathBranch,
@@ -70,6 +71,7 @@ async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     ensure_mastery_schema(engine)
     ensure_resource_schema(engine)
+    ensure_learning_path_schema(engine)
     # 预加载 BGE-M3 向量模型 + ChromaDB collection（避免首次请求超时）
     loop = asyncio.get_event_loop()
     await loop.run_in_executor(None, _preload_models)

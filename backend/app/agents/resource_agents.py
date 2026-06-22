@@ -23,6 +23,12 @@ from app.services.llm import chat
 logger = logging.getLogger(__name__)
 
 
+def _context_with_profile(chunk_context: str, profile_context: str) -> str:
+    if not profile_context:
+        return chunk_context
+    return f"{chunk_context}\n\n---\n学生画像与节点策略：\n{profile_context}"
+
+
 class DocGeneratorAgent(BaseAgent):
     agent_id = "doc_generator"
     name = "文档生成Agent"
@@ -86,6 +92,7 @@ class QuizGeneratorAgent(BaseAgent):
             node_name = input.task_data.get("node_name", "")
             description = input.task_data.get("description", "")
             chunk_context = input.task_data.get("chunk_context", "")
+            profile_context = input.task_data.get("profile_context", "")
 
             if not node_name:
                 return AgentOutput(status=AgentStatus.ERROR, error="缺少知识点名称")
@@ -94,7 +101,7 @@ class QuizGeneratorAgent(BaseAgent):
             user_prompt = QUIZ_GENERATOR_USER_PROMPT.format(
                 node_name=node_name,
                 description=description,
-                chunk_context=chunk_context[:8000],
+                chunk_context=_context_with_profile(chunk_context, profile_context)[:8000],
             )
 
             messages = [
@@ -145,11 +152,12 @@ class MindmapGeneratorAgent(BaseAgent):
             node_name = input.task_data.get("node_name", "")
             description = input.task_data.get("description", "")
             chunk_context = input.task_data.get("chunk_context", "")
+            profile_context = input.task_data.get("profile_context", "")
             if not node_name:
                 return AgentOutput(status=AgentStatus.ERROR, error="缺少知识点名称")
             self.report_progress("preparing", 10, "正在准备导图数据...")
             user_prompt = MINDMAP_GENERATOR_USER_PROMPT.format(
-                node_name=node_name, description=description, chunk_context=chunk_context[:8000],
+                node_name=node_name, description=description, chunk_context=_context_with_profile(chunk_context, profile_context)[:8000],
             )
             messages = [
                 {"role": "system", "content": MINDMAP_GENERATOR_SYSTEM_PROMPT},
@@ -181,11 +189,12 @@ class CodeGeneratorAgent(BaseAgent):
             node_name = input.task_data.get("node_name", "")
             description = input.task_data.get("description", "")
             chunk_context = input.task_data.get("chunk_context", "")
+            profile_context = input.task_data.get("profile_context", "")
             if not node_name:
                 return AgentOutput(status=AgentStatus.ERROR, error="缺少知识点名称")
             self.report_progress("preparing", 10, "正在准备代码数据...")
             user_prompt = CODE_GENERATOR_USER_PROMPT.format(
-                node_name=node_name, description=description, chunk_context=chunk_context[:8000],
+                node_name=node_name, description=description, chunk_context=_context_with_profile(chunk_context, profile_context)[:8000],
             )
             messages = [
                 {"role": "system", "content": CODE_GENERATOR_SYSTEM_PROMPT},
@@ -216,11 +225,12 @@ class VideoGeneratorAgent(BaseAgent):
             node_name = input.task_data.get("node_name", "")
             description = input.task_data.get("description", "")
             chunk_context = input.task_data.get("chunk_context", "")
+            profile_context = input.task_data.get("profile_context", "")
             if not node_name:
                 return AgentOutput(status=AgentStatus.ERROR, error="缺少知识点名称")
             self.report_progress("preparing", 10, "正在准备视频脚本数据...")
             user_prompt = VIDEO_GENERATOR_USER_PROMPT.format(
-                node_name=node_name, description=description, chunk_context=chunk_context[:8000],
+                node_name=node_name, description=description, chunk_context=_context_with_profile(chunk_context, profile_context)[:8000],
             )
             messages = [
                 {"role": "system", "content": VIDEO_GENERATOR_SYSTEM_PROMPT},

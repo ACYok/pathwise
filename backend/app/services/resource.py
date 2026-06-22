@@ -1,6 +1,7 @@
 """资源生成服务 — 为知识点并发生成学习资源。"""
 
 import asyncio
+import json
 import logging
 import threading
 from datetime import datetime, timezone
@@ -148,6 +149,7 @@ def trigger_resource_generation(
     db: Session,
     knowledge_node_id: str,
     course_id: int,
+    user_id: int | None = None,
     node_name: str = "",
     category: str = "",
     description: str = "",
@@ -201,9 +203,10 @@ def trigger_resource_generation(
     db.commit()
 
     # 后台线程执行
+    profile_context = build_resource_profile_context(db, user_id, course_id, knowledge_node_id) if user_id else ""
     thread = threading.Thread(
         target=generate_resources_background,
-        args=(knowledge_node_id, course_id, node_name, category, description, ""),
+        args=(knowledge_node_id, course_id, node_name, category, description, profile_context),
         daemon=True,
     )
     thread.start()
@@ -237,6 +240,89 @@ def get_node_resources(db: Session, knowledge_node_id: str, course_id: int) -> l
         }
         for item in items
     ]
+
+
+def build_resource_profile_context(
+    db: Session,
+    user_id: int | None,
+    course_id: int,
+    knowledge_node_id: str,
+) -> str:
+    """Build student and path-node context for personalized resource generation."""
+    if user_id is None:
+        return ""
+
+    from app.models.learning_path import LearningPath, LearningPathNode
+    from app.models.student_profile import StudentProfile
+
+    lines = []
+    profile = db.execute(
+        select(StudentProfile).where(StudentProfile.user_id == user_id)
+    ).scalar_one_or_none()
+    if profile:
+        for label, value in [
+            ("专业", profile.major),
+            ("年级", profile.grade),
+            ("知识基础", profile.knowledge_base),
+            ("学习目标", profile.learning_goal),
+            ("学习节奏", profile.learning_pace),
+            ("认知风格", profile.cognitive_style),
+            ("薄弱点", profile.weak_points),
+            ("资源偏好", profile.resource_preference),
+        ]:
+            if value:
+                lines.append(f"{label}: {value}")
+
+    path_node = db.execute(
+        select(LearningPathNode)
+        .join(LearningPath, LearningPath.id == LearningPathNode.path_id)
+        .where(
+            LearningPath.user_id == user_id,
+            LearningPath.course_id == course_id,
+            LearningPath.status == "active",
+            LearningPathNode.knowledge_node_id == knowledge_node_id,
+        )
+        .order_by(LearningPathNode.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if path_node:
+        resource_plan = []
+        if path_node.resource_plan_json:
+            try:
+                parsed = json.loads(path_node.resource_plan_json)
+                if isinstance(parsed, list):
+                    resource_plan = [str(item) for item in parsed]
+            except json.JSONDecodeError:
+                resource_plan = []
+        task_profile = {}
+        if path_node.task_profile_json:
+            try:
+                parsed_task = json.loads(path_node.task_profile_json)
+                if isinstance(parsed_task, dict):
+                    task_profile = parsed_task
+            except json.JSONDecodeError:
+                task_profile = {}
+        lines.extend([
+            f"节点学习策略: {path_node.personalization_strategy or 'standard'}",
+            f"推荐资源类型: {', '.join(resource_plan) if resource_plan else 'doc, quiz, mindmap'}",
+            f"个性化原因: {path_node.personalization_reason or ''}",
+            f"达标标准: {path_node.success_criteria or ''}",
+        ])
+        if task_profile:
+            completion_gate = task_profile.get("completion_gate") or {}
+            failure_policy = task_profile.get("failure_policy") or {}
+            action_steps = task_profile.get("action_steps") or []
+            lines.extend([
+                f"学习任务类型: {task_profile.get('task_type', '')}",
+                f"学习任务标题: {task_profile.get('task_title', '')}",
+                f"是否必学: {'是' if task_profile.get('required', True) else '否，可诊断跳过'}",
+                f"学习深度: {task_profile.get('learning_depth', '')}",
+                f"任务步骤: {'；'.join(str(step) for step in action_steps)}",
+                f"任务通过线: {completion_gate.get('min_score', '')}",
+                f"失败处理: {failure_policy.get('next_action', '')}",
+            ])
+
+    return "\n".join(line for line in lines if line.strip())
 
 
 def list_user_path_resources(
@@ -280,6 +366,7 @@ def list_user_path_resources(
     total = db.execute(
         select(func.count(ResourceItem.id)).where(
             ResourceItem.knowledge_node_id.in_(node_ids),
+            ResourceItem.course_id == course_id,
             ResourceItem.status == "published",
         )
     ).scalar() or 0
@@ -294,6 +381,7 @@ def list_user_path_resources(
             )
         ).where(
             ResourceItem.knowledge_node_id.in_(node_ids),
+            ResourceItem.course_id == course_id,
             ResourceItem.status == "published",
         ).order_by(ResourceItem.created_at.desc())
         .offset((page - 1) * page_size)

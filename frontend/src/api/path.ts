@@ -1,6 +1,29 @@
 import client from "./client";
 import type { ApiResponse } from "@/types/auth";
 
+export interface LearningTaskProfile {
+  task_type?: string;
+  task_title?: string;
+  required?: boolean;
+  learning_depth?: string;
+  resource_plan?: string[];
+  primary_resource?: string;
+  skip_condition?: string;
+  entry_criteria?: string;
+  action_steps?: string[];
+  completion_gate?: {
+    type?: string;
+    min_score?: number;
+    evidence?: string;
+  };
+  failure_policy?: {
+    creates_branch?: boolean;
+    next_action?: string;
+    resource_types?: string[];
+  };
+  adaptation_rule?: string;
+}
+
 export interface PathNode {
   id: number;
   knowledge_node_id: string;
@@ -14,6 +37,14 @@ export interface PathNode {
   node_source: string;  // initial / adjusted / reinforced
   depth: string;        // basic / standard / deep
   adjustment_reason: string | null;
+  personalization_strategy: string;
+  resource_plan: string[];
+  task_profile: LearningTaskProfile;
+  skip_recommended: boolean;
+  priority_score: number;
+  personalization_reason: string;
+  success_criteria: string;
+  remediation_strategy: string;
   unlocked_at: string | null;
   completed_at: string | null;
   branch_id: number | null;
@@ -34,6 +65,14 @@ export interface CandidateNode {
   order_index: number;
   suggested_duration_minutes: number;
   reason: string;
+  personalization_strategy?: string;
+  resource_plan?: string[];
+  task_profile?: LearningTaskProfile;
+  skip_recommended?: boolean;
+  priority_score?: number;
+  personalization_reason?: string;
+  success_criteria?: string;
+  remediation_strategy?: string;
 }
 
 export interface LearningPath {

@@ -118,6 +118,40 @@ const progressPercent = computed(() => evaluation.value?.passed
 );
 const nextStageLabel = computed(() => stages[stageIndex.value + 1]?.label || "完成学习");
 const currentResource = computed(() => resources.value.find((resource) => resource.resource_type === activeResource.value));
+const strategyLabels: Record<string, string> = {
+  quick_review: "快速复习",
+  reinforce: "补强学习",
+  practice_heavy: "实践优先",
+  exam_heavy: "题库巩固",
+  deep: "深入学习",
+  standard: "标准学习",
+};
+const resourceTypeLabels: Record<string, string> = {
+  doc: "文档",
+  mindmap: "导图",
+  video: "视频",
+  quiz: "题库",
+  code: "代码",
+};
+const taskTypeLabels: Record<string, string> = {
+  diagnostic_review: "诊断复习",
+  remediation: "补弱任务",
+  project_practice: "项目实践",
+  exam_drill: "刷题巩固",
+  deep_dive: "深入理解",
+  core_learning: "核心学习",
+};
+const recommendedResourceLabels = computed(() =>
+  (node.value?.resource_plan || []).map((item) => resourceTypeLabels[item] || item),
+);
+const taskProfile = computed(() => node.value?.task_profile || {});
+const taskSteps = computed(() => taskProfile.value.action_steps || []);
+const taskTypeLabel = computed(() =>
+  taskTypeLabels[taskProfile.value.task_type || ""] || "个性化任务",
+);
+const taskRequiredLabel = computed(() =>
+  taskProfile.value.required === false ? "诊断通过可跳过" : "必学任务",
+);
 const goals = computed(() => [
   { label: "理解当前知识点的核心概念", done: completedStages.value.has("concept"), active: activeStage.value === "concept" },
   { label: "能够完成代码实践与应用", done: completedStages.value.has("practice"), active: activeStage.value === "practice" },
@@ -357,6 +391,7 @@ onMounted(async () => {
       : null;
     if (found) {
       node.value = found;
+      activeResource.value = found.resource_plan?.[0] || "doc";
       await Promise.all([fetchResources(), isBranch.value ? loadBranchContent() : Promise.resolve()]);
     }
   } finally {
@@ -388,6 +423,30 @@ onBeforeUnmount(() => {
                 <span>{{ categoryLabels[node.category] || node.category || "知识点" }}</span>
                 <span><ClockCircleOutlined />预计 {{ node.suggested_duration_minutes || 45 }} 分钟</span>
                 <span><BookOutlined />个性化学习资源</span>
+              </div>
+              <div class="personal-node-plan">
+                <div>
+                  <a-tag color="green">{{ taskTypeLabel }}</a-tag>
+                  <i>{{ taskRequiredLabel }}</i>
+                  <i>{{ strategyLabels[node.personalization_strategy] || "标准学习" }}</i>
+                </div>
+                <h3>{{ taskProfile.task_title || node.knowledge_node_name }}</h3>
+                <p>{{ node.personalization_reason || "系统将根据你的画像和掌握度安排本节学习。" }}</p>
+                <small v-if="taskProfile.entry_criteria">入口：{{ taskProfile.entry_criteria }}</small>
+                <ol v-if="taskSteps.length">
+                  <li v-for="step in taskSteps" :key="step">{{ step }}</li>
+                </ol>
+                <div v-if="recommendedResourceLabels.length">
+                  <b>推荐资源</b>
+                  <i v-for="item in recommendedResourceLabels" :key="item">{{ item }}</i>
+                </div>
+                <small v-if="taskProfile.completion_gate?.evidence">
+                  达标：{{ taskProfile.completion_gate.evidence }}
+                  <template v-if="taskProfile.completion_gate.min_score">（{{ taskProfile.completion_gate.min_score }} 分）</template>
+                </small>
+                <small v-else-if="node.success_criteria">达标：{{ node.success_criteria }}</small>
+                <small v-if="taskProfile.failure_policy?.next_action">补救：{{ taskProfile.failure_policy.next_action }}</small>
+                <small v-else-if="node.remediation_strategy">补救：{{ node.remediation_strategy }}</small>
               </div>
             </div>
             <div class="session-box">
@@ -585,7 +644,7 @@ onBeforeUnmount(() => {
 .breadcrumb, .heading-row, .title-row, .meta-tags, .session-box, .stage-nav, .panel-heading, .progress-content, .study-footer, .study-footer > div { display: flex; align-items: center; }
 .breadcrumb { gap: 10px; color: #748179; font-size: 12px; }.breadcrumb i { color: #b2bbb6; font-style: normal; }.breadcrumb b { color: #526058; }.breadcrumb button { margin-left: 24px; color: #526058; background: transparent; border: 0; cursor: pointer; }
 .heading-row { justify-content: space-between; margin-top: 15px; }.title-row { gap: 12px; }.title-row h1 { margin: 0; font-size: 29px; }.title-row span { padding: 4px 11px; color: #168653; background: #eaf6ef; border: 1px solid #b9ddc8; border-radius: 20px; font-size: 12px; }
-.heading-row p { margin: 6px 0 10px; color: #5f6c65; }.meta-tags { gap: 8px; }.meta-tags span { padding: 4px 9px; color: #65726b; background: #f7f9f8; border: 1px solid #e1e7e3; border-radius: 5px; font-size: 12px; }
+.heading-row p { margin: 6px 0 10px; color: #5f6c65; }.meta-tags { gap: 8px; }.meta-tags span { padding: 4px 9px; color: #65726b; background: #f7f9f8; border: 1px solid #e1e7e3; border-radius: 5px; font-size: 12px; }.personal-node-plan { max-width: 760px; margin-top: 12px; padding: 12px; background: #f5fbf7; border: 1px solid #dbeae2; border-radius: 8px; }.personal-node-plan h3 { margin: 4px 0 6px; font-size: 16px; }.personal-node-plan p { margin: 8px 0; color: #405047; line-height: 1.65; }.personal-node-plan div { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-bottom: 6px; }.personal-node-plan ol { margin: 8px 0; padding-left: 18px; color: #405047; line-height: 1.7; }.personal-node-plan b { color: #5f6d65; font-size: 12px; }.personal-node-plan i { padding: 2px 8px; color: #17663f; background: #fff; border: 1px solid #cfe3d7; border-radius: 999px; font-style: normal; font-size: 12px; }.personal-node-plan small { display: block; color: #627167; line-height: 1.6; }
 .session-box { gap: 12px; padding: 10px 12px; border: 1px solid #dfe6e2; border-radius: 10px; }.session-box > span { font-size: 21px; }.session-box small { display: block; color: #7a8780; }.session-box b { font-size: 18px; }
 .stage-nav { height: 64px; padding: 0 34px; background: #fff; border-bottom: 1px solid #e2e9e5; }
 .stage-nav button { flex: 1; display: flex; align-items: center; gap: 10px; position: relative; color: #748179; background: transparent; border: 0; cursor: pointer; text-align: left; }

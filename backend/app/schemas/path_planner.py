@@ -16,6 +16,7 @@ class CandidateNodeData(BaseModel):
     order_index: int = 0
     suggested_duration_minutes: int = 30
     reason: str = ""
+    task_profile: dict = Field(default_factory=dict)
 
 
 class PathNodeData(BaseModel):
@@ -30,6 +31,14 @@ class PathNodeData(BaseModel):
     node_source: str = "initial"  # initial / adjusted / reinforced
     depth: str = "standard"  # basic / standard / deep
     adjustment_reason: str | None = None
+    personalization_strategy: str = "standard"
+    resource_plan: list[str] = Field(default_factory=list)
+    task_profile: dict = Field(default_factory=dict)
+    skip_recommended: bool = False
+    priority_score: int = 50
+    personalization_reason: str = ""
+    success_criteria: str = ""
+    remediation_strategy: str = ""
     unlocked_at: datetime | None = None
     completed_at: datetime | None = None
     branch_id: int | None = None

@@ -7,11 +7,8 @@ import {
   CheckCircleFilled,
   ClockCircleOutlined,
   EditOutlined,
-  ExpandOutlined,
   LockFilled,
-  MinusOutlined,
   PlayCircleFilled,
-  PlusOutlined,
   ReloadOutlined,
   RocketOutlined,
   SafetyCertificateOutlined,
@@ -30,7 +27,8 @@ import {
   type PathNode,
 } from "@/api/path";
 import { getCourseAssessment, type CourseAssessmentResult } from "@/api/assessment";
-import { getGraphData, type GraphData, type GraphNode } from "@/api/knowledgeGraph";
+import { getGraphData, type GraphData } from "@/api/knowledgeGraph";
+import { buildLearningPathRoute, type LearningPathRouteNode } from "@/lib/learningPathGraph";
 import { useCourseStore } from "@/stores/course";
 
 const route = useRoute();
@@ -44,8 +42,6 @@ const graph = ref<GraphData>({ nodes: [], edges: [] });
 const assessment = ref<CourseAssessmentResult | null>(null);
 const loading = ref(false);
 const adjusting = ref(false);
-const graphMode = ref<"path" | "mastery">("path");
-const graphScale = ref(1);
 
 const completedNodes = computed(() =>
   path.value?.nodes.filter((node) => node.status === "passed" || node.status === "completed") || [],
@@ -71,6 +67,40 @@ const estimatedHours = computed(() => {
   const minutes = path.value?.nodes.reduce((sum, node) => sum + (node.suggested_duration_minutes || 0), 0) || 0;
   return (minutes / 60).toFixed(1);
 });
+const strategyLabels: Record<string, string> = {
+  quick_review: "快速复习",
+  reinforce: "补强学习",
+  practice_heavy: "实践优先",
+  exam_heavy: "题库巩固",
+  deep: "深入学习",
+  standard: "标准学习",
+};
+const resourceTypeLabels: Record<string, string> = {
+  doc: "文档",
+  mindmap: "导图",
+  video: "视频",
+  quiz: "题库",
+  code: "代码",
+};
+const taskTypeLabels: Record<string, string> = {
+  diagnostic_review: "诊断复习",
+  remediation: "补弱任务",
+  project_practice: "项目实践",
+  exam_drill: "刷题巩固",
+  deep_dive: "深入理解",
+  core_learning: "核心学习",
+};
+const currentResourcePlan = computed(() =>
+  (currentNode.value?.resource_plan || []).map((item) => resourceTypeLabels[item] || item),
+);
+const currentTaskProfile = computed(() => currentNode.value?.task_profile || {});
+const currentTaskSteps = computed(() => currentTaskProfile.value.action_steps || []);
+const currentTaskTypeLabel = computed(() =>
+  taskTypeLabels[currentTaskProfile.value.task_type || ""] || "个性化任务",
+);
+const currentTaskRequiredLabel = computed(() =>
+  currentTaskProfile.value.required === false ? "诊断通过可跳过" : "必学任务",
+);
 
 const pathNodeMap = computed(() => {
   const map = new Map<string, PathNode>();
@@ -78,76 +108,13 @@ const pathNodeMap = computed(() => {
   return map;
 });
 
-interface DisplayGraphNode extends GraphNode {
-  x: number;
-  y: number;
-  status: "mastered" | "learning" | "locked";
-  pathNode?: PathNode;
-}
-
-const displayGraph = computed(() => {
-  const source: GraphNode[] = graph.value.nodes.length
-    ? graph.value.nodes
-    : (path.value?.nodes || []).map((node) => ({
-        id: node.knowledge_node_id,
-        name: node.knowledge_node_name,
-        category: node.category,
-        description: node.description,
-        course_id: courseId.value,
-        chapter_name: node.chapter_name,
-        mastery_status: undefined,
-      }));
-  const limited = source.slice(0, 13);
-  const activeId = currentNode.value?.knowledge_node_id;
-  const centerIndex = Math.max(0, limited.findIndex((node) => node.id === activeId));
-  const ordered = centerIndex > 0
-    ? [limited[centerIndex], ...limited.filter((_, index) => index !== centerIndex)]
-    : limited;
-  const center = { x: 390, y: 225 };
-  const nodes: DisplayGraphNode[] = ordered.map((node, index) => {
-    const linked = pathNodeMap.value.get(node.id);
-    const status = linked
-      ? linked.status === "passed" || linked.status === "completed"
-        ? "mastered"
-        : linked.status === "active" || linked.status === "branching"
-          ? "learning"
-          : "locked"
-      : node.mastery_status === "mastered"
-        ? "mastered"
-        : node.mastery_status === "learning" || node.mastery_status === "weak"
-          ? "learning"
-          : "locked";
-    if (index === 0) return { ...node, ...center, status, pathNode: linked };
-    const angle = ((index - 1) / Math.max(1, ordered.length - 1)) * Math.PI * 2 - Math.PI / 2;
-    const radiusX = index % 2 ? 270 : 210;
-    const radiusY = index % 2 ? 155 : 112;
-    return {
-      ...node,
-      x: center.x + Math.cos(angle) * radiusX,
-      y: center.y + Math.sin(angle) * radiusY,
-      status,
-      pathNode: linked,
-    };
-  });
-  const ids = new Set(nodes.map((node) => node.id));
-  let edges = graph.value.edges
-    .filter((edge) => ids.has(edge.source) && ids.has(edge.target))
-    .slice(0, 18);
-  if (!edges.length && nodes.length > 1) {
-    edges = nodes.slice(1).map((node) => ({
-      source: nodes[0].id,
-      target: node.id,
-      relation: "prerequisite_of",
-      description: null,
-    }));
-  }
-  return { nodes, edges };
-});
-
-function nodeById(id: string) {
-  return displayGraph.value.nodes.find((node) => node.id === id);
-}
-
+const learningPathRoute = computed(() => buildLearningPathRoute({
+  path: path.value,
+  graph: graph.value,
+  currentNodeId: currentNode.value?.knowledge_node_id,
+  limit: 8,
+  courseId: courseId.value,
+}));
 const currentIndex = computed(() => {
   if (!path.value || !currentNode.value) return -1;
   return path.value.nodes.findIndex((node) => node.id === currentNode.value?.id);
@@ -220,10 +187,12 @@ function goToStudy(node = currentNode.value) {
   router.push(`/learning/${courseId.value}/node/${node.id}${node.status === "branching" ? "?branch=1" : ""}`);
 }
 
-function handleGraphNode(node: DisplayGraphNode) {
-  if (node.pathNode && node.pathNode.status !== "locked") goToStudy(node.pathNode);
+function handlePathRouteNodeClick(node: LearningPathRouteNode) {
+  const pathNode = node.pathNodeId
+    ? path.value?.nodes.find((item) => item.id === node.pathNodeId)
+    : pathNodeMap.value.get(node.id);
+  if (pathNode && pathNode.status !== "locked") goToStudy(pathNode);
 }
-
 async function fetchAll() {
   if (!courseId.value) {
     path.value = null;
@@ -363,50 +332,54 @@ onMounted(async () => {
         <div class="dashboard-grid">
           <section class="graph-card surface">
             <div class="section-head">
-              <div><h2>知识图谱 · 学习路径</h2><p>节点状态随学习表现动态更新</p></div>
-              <a-radio-group v-model:value="graphMode" size="small">
-                <a-radio-button value="path">路径视图</a-radio-button>
-                <a-radio-button value="mastery">掌握度视图</a-radio-button>
-              </a-radio-group>
+              <div><h2>知识图谱 · 学习路径</h2><p>只展示当前与接下来要学习的知识节点</p></div>
+              <span class="path-window">{{ learningPathRoute.nodes.length }} 个路径节点</span>
             </div>
             <div class="graph-legend">
-              <span><i class="dot mastered" />已掌握</span><span><i class="dot learning" />学习中</span><span><i class="dot locked" />待解锁</span>
+              <span><i class="dot learning" />当前学习</span><span><i class="dot locked" />后续节点</span><span><i class="dot candidate" />候选路径</span>
             </div>
-            <div class="graph-stage">
-              <svg viewBox="0 0 780 450" :style="{ transform: `scale(${graphScale})` }">
-                <defs>
-                  <marker id="path-arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
-                    <path d="M0,0 L0,6 L7,3 z" fill="#9aa9a0" />
-                  </marker>
-                </defs>
-                <line
-                  v-for="(edge, index) in displayGraph.edges"
-                  :key="`${edge.source}-${edge.target}-${index}`"
-                  :x1="nodeById(edge.source)?.x"
-                  :y1="nodeById(edge.source)?.y"
-                  :x2="nodeById(edge.target)?.x"
-                  :y2="nodeById(edge.target)?.y"
-                  :class="['graph-edge', edge.relation !== 'prerequisite_of' && 'related']"
-                  marker-end="url(#path-arrow)"
-                />
-                <g
-                  v-for="node in displayGraph.nodes"
-                  :key="node.id"
-                  class="graph-node"
-                  :class="[node.status, { clickable: node.pathNode && node.pathNode.status !== 'locked' }]"
-                  :transform="`translate(${node.x},${node.y})`"
-                  @click="handleGraphNode(node)"
+            <div class="path-route-stage">
+              <a-empty v-if="!learningPathRoute.nodes.length" description="暂无后续学习节点" class="graph-empty" />
+              <div v-else class="path-route-scroll">
+                <svg
+                  class="path-route-svg"
+                  :viewBox="`0 0 ${learningPathRoute.width} ${learningPathRoute.height}`"
+                  :style="{ minWidth: `${learningPathRoute.width}px` }"
+                  role="img"
+                  aria-label="当前与后续学习路径"
                 >
-                  <circle class="node-halo" r="43" />
-                  <circle class="node-core" r="32" />
-                  <text class="node-icon" text-anchor="middle" y="-3">{{ node.status === 'mastered' ? '✓' : node.status === 'locked' ? '⌁' : '◆' }}</text>
-                  <text class="node-label" text-anchor="middle" y="51">{{ node.name }}</text>
-                </g>
-              </svg>
-              <div class="zoom-controls">
-                <button @click="graphScale = Math.min(1.25, graphScale + 0.1)"><PlusOutlined /></button>
-                <button @click="graphScale = Math.max(0.75, graphScale - 0.1)"><MinusOutlined /></button>
-                <button @click="graphScale = 1"><ExpandOutlined /></button>
+                  <defs>
+                    <marker id="route-arrow" markerWidth="12" markerHeight="12" refX="9" refY="6" orient="auto">
+                      <path d="M2,2 L10,6 L2,10 Z" fill="#5ba6d8" />
+                    </marker>
+                  </defs>
+                  <path
+                    v-for="edge in learningPathRoute.edges"
+                    :key="edge.id"
+                    class="route-edge"
+                    :d="edge.path"
+                    marker-end="url(#route-arrow)"
+                  />
+                  <g
+                    v-for="node in learningPathRoute.nodes"
+                    :key="node.id"
+                    :class="['route-node', node.status, { clickable: node.status === 'learning' }]"
+                    :transform="`translate(${node.x}, ${node.y})`"
+                    @click="handlePathRouteNodeClick(node)"
+                  >
+                    <title>{{ node.fullLabel }}</title>
+                    <circle class="route-ring" r="42" />
+                    <circle class="route-core" r="34" />
+                    <text class="route-seq" y="-4" text-anchor="middle">{{ node.sequence }}</text>
+                    <text class="route-status" y="16" text-anchor="middle">
+                      {{ node.status === "learning" ? "学习中" : node.status === "candidate" ? "候选" : "待解锁" }}
+                    </text>
+                    <text class="route-label" y="64" text-anchor="middle">{{ node.label }}</text>
+                    <text class="route-meta" y="86" text-anchor="middle">
+                      {{ node.durationMinutes ? `${node.durationMinutes} 分钟` : strategyLabels[node.strategy || ""] || "个性化任务" }}
+                    </text>
+                  </g>
+                </svg>
               </div>
             </div>
           </section>
@@ -430,6 +403,25 @@ onMounted(async () => {
                 </div>
               </div>
               <p class="current-meta">预计 {{ currentNode.suggested_duration_minutes || 45 }} 分钟 · 动态学习资源</p>
+              <div class="personal-plan">
+                <div class="task-identity">
+                  <a-tag color="green">{{ currentTaskTypeLabel }}</a-tag>
+                  <span>{{ currentTaskRequiredLabel }}</span>
+                  <span>{{ strategyLabels[currentNode.personalization_strategy] || "标准学习" }}</span>
+                </div>
+                <h4>{{ currentTaskProfile.task_title || currentNode.knowledge_node_name }}</h4>
+                <p>{{ currentNode.personalization_reason || "系统将根据你的画像和掌握度安排学习资源。" }}</p>
+                <ol v-if="currentTaskSteps.length">
+                  <li v-for="step in currentTaskSteps" :key="step">{{ step }}</li>
+                </ol>
+                <div v-if="currentResourcePlan.length">
+                  <b>推荐资源</b>
+                  <i v-for="item in currentResourcePlan" :key="item">{{ item }}</i>
+                </div>
+                <small v-if="currentTaskProfile.completion_gate?.min_score">
+                  通过线：{{ currentTaskProfile.completion_gate.min_score }} 分
+                </small>
+              </div>
               <a-button type="primary" size="large" block @click="goToStudy()"><PlayCircleFilled />继续学习</a-button>
               <div v-if="nextNode" class="next-node"><span>下一步</span><b>{{ nextNode.knowledge_node_name }}</b><RocketOutlined /></div>
             </template>
@@ -507,21 +499,28 @@ onMounted(async () => {
 .graph-card, .diagnosis-card { padding: 20px; }.current-card, .milestone-card { padding: 20px; }
 .section-head { justify-content: space-between; margin-bottom: 12px; }
 .section-head h2 { margin: 0; font-size: 19px; }.section-head p { margin: 4px 0 0; font-size: 12px; }.section-head.compact { align-items: flex-start; }
-.graph-legend { justify-content: flex-end; gap: 18px; margin-bottom: -4px; color: #718078; font-size: 12px; }
-.dot { width: 8px; height: 8px; display: inline-block; margin-right: 5px; border-radius: 50%; }.dot.mastered { background: #35a667; }.dot.learning { background: #ef9b24; }.dot.locked { background: #aeb8b2; }
-.graph-stage { height: 430px; position: relative; overflow: hidden; background: radial-gradient(circle at 50% 50%, #f8fcf9, #fff 58%); border-radius: 10px; }
-.graph-stage svg { width: 100%; height: 100%; transform-origin: center; transition: transform .2s ease; }
-.graph-edge { stroke: #9eaca4; stroke-width: 1.5; opacity: .72; }.graph-edge.related { stroke-dasharray: 5 5; opacity: .42; }
-.graph-node { cursor: default; }.graph-node.clickable { cursor: pointer; }.node-halo { fill: transparent; }.node-core { fill: #fff; stroke-width: 2; filter: drop-shadow(0 4px 6px rgba(31,70,49,.12)); }
-.graph-node.mastered .node-core { fill: #eef9f2; stroke: #4eae76; }.graph-node.mastered .node-icon { fill: #168653; }
-.graph-node.learning .node-halo { fill: rgba(22,134,83,.11); }.graph-node.learning .node-core { fill: #168653; stroke: #168653; }.graph-node.learning .node-icon { fill: #fff; }
-.graph-node.locked .node-core { fill: #f5f6f5; stroke: #bdc6c1; }.graph-node.locked .node-icon { fill: #89948e; }
-.node-icon { font-size: 17px; font-weight: 800; }.node-label { fill: #34433b; font-size: 12px; font-weight: 600; }
-.zoom-controls { position: absolute; left: 0; bottom: 0; display: flex; gap: 6px; }.zoom-controls button { width: 34px; height: 34px; border: 1px solid #dfe6e2; background: #fff; border-radius: 7px; cursor: pointer; }
+.path-window { padding: 4px 10px; color: #247a4f; background: #edf7f1; border: 1px solid #cfe6d8; border-radius: 999px; font-size: 12px; }
+.graph-legend { justify-content: flex-end; gap: 18px; margin-bottom: 10px; color: #718078; font-size: 12px; }
+.dot { width: 8px; height: 8px; display: inline-block; margin-right: 5px; border-radius: 50%; }.dot.mastered { background: #35a667; }.dot.learning { background: #ef9b24; }.dot.locked { background: #aeb8b2; }.dot.candidate { background: #3498db; }
+.path-route-stage { height: 430px; position: relative; overflow: hidden; background: radial-gradient(circle at 1px 1px, #dfe8e3 1px, transparent 0) 0 0 / 28px 28px, #fbfcfd; border: 1px solid #edf1ef; border-radius: 10px; }
+.path-route-scroll { width: 100%; height: 100%; overflow-x: auto; overflow-y: hidden; }
+.path-route-svg { width: 100%; height: 100%; display: block; }
+.graph-empty { height: 100%; display: grid; place-items: center; }
+.route-edge { fill: none; stroke: #8bc7ef; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 8 8; }
+.route-node { color: #6b7a72; cursor: default; }.route-node.clickable { cursor: pointer; }
+.route-ring { fill: rgba(255,255,255,.88); stroke: #dde7e2; stroke-width: 8; filter: drop-shadow(0 8px 16px rgba(22, 55, 38, .10)); }
+.route-core { fill: #fff; stroke: #b8c6d2; stroke-width: 2; }
+.route-seq { fill: #4e5c55; font-size: 20px; font-weight: 800; }
+.route-status { fill: #7b8982; font-size: 12px; }
+.route-label { fill: #18241e; font-size: 14px; font-weight: 700; }
+.route-meta { fill: #7a8880; font-size: 12px; }
+.route-node.learning .route-ring { stroke: rgba(22, 134, 83, .22); }.route-node.learning .route-core { stroke: #168653; }.route-node.learning .route-seq, .route-node.learning .route-status { fill: #168653; }
+.route-node.candidate .route-ring { stroke: rgba(52, 152, 219, .18); }.route-node.candidate .route-core { stroke: #5ba6d8; }.route-node.candidate .route-seq, .route-node.candidate .route-status { fill: #2d7fb6; }
+.route-node.locked .route-ring { stroke: rgba(174,184,178,.24); }.route-node.locked .route-core { stroke: #aeb8b2; }
 .current-card { min-height: 478px; }.current-title { justify-content: space-between; margin: 28px 0 14px; }.current-title h3 { margin: 0; font-size: 23px; }.current-title span { padding: 4px 10px; color: #168653; background: #eaf6ef; border-radius: 20px; font-size: 12px; }
 .current-progress { gap: 12px; margin-bottom: 18px; color: #168653; }.current-progress i { flex: 1; height: 6px; background: #e6ece8; border-radius: 6px; overflow: hidden; }.current-progress em { display: block; width: 65%; height: 100%; background: #168653; }
 .task-list { border: 1px solid #e1e8e4; border-radius: 9px; overflow: hidden; }.task-list div { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 8px; min-height: 48px; padding: 0 12px; border-bottom: 1px solid #edf1ef; color: #68766e; }.task-list div:last-child { border: 0; }.task-list b { font-size: 12px; font-weight: 500; }.task-list .done { color: #168653; }.task-list .active { color: #168653; background: #f2faf5; }.task-num { width: 20px; height: 20px; display: grid; place-items: center; color: #fff; background: #168653; border-radius: 50%; font-size: 11px; }
-.current-meta { color: #7c8982; font-size: 12px; }.next-node { gap: 10px; margin-top: 12px; padding: 12px; border: 1px solid #e2e9e5; border-radius: 8px; }.next-node span { color: #7c8982; }.next-node b { flex: 1; }
+.current-meta { color: #7c8982; font-size: 12px; }.personal-plan { margin: 12px 0 14px; padding: 12px; background: #f5fbf7; border: 1px solid #dbeae2; border-radius: 8px; }.personal-plan h4 { margin: 8px 0 4px; font-size: 15px; }.personal-plan > span { color: #168653; font-size: 12px; }.personal-plan p { margin: 8px 0; color: #405047; line-height: 1.65; }.personal-plan div { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }.personal-plan .task-identity span { color: #168653; font-size: 12px; }.personal-plan ol { margin: 8px 0; padding-left: 18px; color: #405047; line-height: 1.7; }.personal-plan b { color: #5f6d65; font-size: 12px; }.personal-plan i { padding: 2px 8px; color: #17663f; background: #fff; border: 1px solid #cfe3d7; border-radius: 999px; font-style: normal; font-size: 12px; }.personal-plan small { display: block; margin-top: 8px; color: #627167; }.next-node { gap: 10px; margin-top: 12px; padding: 12px; border: 1px solid #e2e9e5; border-radius: 8px; }.next-node span { color: #7c8982; }.next-node b { flex: 1; }
 .diagnosis-card { min-height: 300px; }.diagnosis-body { display: grid; grid-template-columns: 1fr 1.15fr; gap: 26px; }.diagnosis-body h3 { margin: 0 0 14px; font-size: 15px; }.weakness { padding-right: 24px; border-right: 1px solid #e8edea; }.score-row { display: grid; grid-template-columns: 90px 1fr 40px; align-items: center; gap: 10px; margin: 13px 0; color: #59675f; }.score-row i { height: 6px; background: #e8ecea; border-radius: 8px; overflow: hidden; }.score-row em { display: block; height: 100%; background: #ef9b24; border-radius: inherit; }
 .recommendations > div { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 8px; min-height: 42px; border-bottom: 1px solid #edf1ef; }.recommendations button { padding: 4px 12px; color: #168653; background: #fff; border: 1px solid #8bc4a5; border-radius: 6px; cursor: pointer; }
 .ai-tip { margin-top: 16px; padding: 11px 14px; color: #815515; background: #fff8e9; border: 1px solid #f2d8a6; border-radius: 8px; }.ai-tip b { color: #e78512; }

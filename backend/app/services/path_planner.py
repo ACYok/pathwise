@@ -13,6 +13,7 @@ from app.agents.path_adjuster import PathAdjusterAgent
 from app.models.learning_path import LearningPath, LearningPathNode, LearningPathBranch, StudentCourseProgress, PathAdjustmentLog
 from app.models.student_profile import StudentProfile
 from app.services.knowledge_graph import get_graph_data
+from app.services.path_personalization import build_personalized_node_plan
 from app.core.graph import query_node_detail, get_session as get_graph_session
 
 logger = logging.getLogger(__name__)
@@ -20,6 +21,59 @@ logger = logging.getLogger(__name__)
 # 初始规划生成的确定节点数
 INITIAL_CONFIRMED_NODES = 4
 
+def _graph_node_map(graph_data: dict) -> dict[str, dict]:
+    return {
+        node.get("id", ""): node
+        for node in graph_data.get("nodes", [])
+        if node.get("id")
+    }
+
+
+def _filter_planned_nodes_to_graph(nodes_data: list[dict], graph_data: dict) -> list[dict]:
+    """Keep only path nodes that still exist in the current course graph."""
+    graph_node_map = _graph_node_map(graph_data)
+    if not graph_node_map:
+        return []
+
+    filtered: list[dict] = []
+    seen: set[str] = set()
+    for node in nodes_data:
+        node_id = node.get("knowledge_node_id", "")
+        if not node_id or node_id not in graph_node_map or node_id in seen:
+            logger.warning("Drop planned node not found in current graph: %s", node_id)
+            continue
+        graph_node = graph_node_map[node_id]
+        item = dict(node)
+        item["order_index"] = len(filtered)
+        item.setdefault("name", graph_node.get("name", node_id))
+        item.setdefault("category", graph_node.get("category", ""))
+        filtered.append(item)
+        seen.add(node_id)
+    return filtered
+
+
+
+def _remove_stale_locked_nodes(db: Session, path: LearningPath, graph_data: dict) -> int:
+    """Delete locked path nodes that no longer exist in the current course graph."""
+    graph_node_map = _graph_node_map(graph_data)
+    if not graph_node_map:
+        return 0
+
+    removed = 0
+    for node in _get_path_nodes(db, path.id):
+        if node.status == "locked" and node.knowledge_node_id not in graph_node_map:
+            logger.warning("Remove stale locked path node not found in current graph: %s", node.knowledge_node_id)
+            db.delete(node)
+            removed += 1
+
+    candidate_nodes = _parse_candidate_nodes(path.candidate_nodes_json)
+    if candidate_nodes:
+        filtered_candidates = _filter_planned_nodes_to_graph(candidate_nodes, graph_data)
+        path.candidate_nodes_json = json.dumps(filtered_candidates, ensure_ascii=False) if filtered_candidates else None
+
+    if removed:
+        db.flush()
+    return removed
 
 def plan_path(db: Session, user_id: int, course_id: int) -> dict:
     """生成个性化学习路径（分段规划模式）。
@@ -90,6 +144,8 @@ def plan_path(db: Session, user_id: int, course_id: int) -> dict:
         return {"error": result.error or "路径规划失败", "status": "agent_error"}
 
     nodes_data = result.data.get("nodes", []) if result.data else []
+    nodes_data = build_personalized_node_plan(nodes_data, graph_data, profile_data, mastery_data) if nodes_data else nodes_data
+    nodes_data = _filter_planned_nodes_to_graph(nodes_data, graph_data) if nodes_data else nodes_data
     if not nodes_data:
         return {"error": "路径规划结果为空", "status": "empty_result"}
 
@@ -109,7 +165,7 @@ def plan_path(db: Session, user_id: int, course_id: int) -> dict:
     candidate = nodes_data[INITIAL_CONFIRMED_NODES:]
 
     # 为候选节点补充 name/category（从图谱中提取）
-    graph_node_map = {n.get("id", ""): n for n in graph_data["nodes"]}
+    graph_node_map = _graph_node_map(graph_data)
     for cn in candidate:
         gnode = graph_node_map.get(cn.get("knowledge_node_id", ""), {})
         cn["name"] = gnode.get("name", cn.get("knowledge_node_id", ""))
@@ -136,7 +192,14 @@ def plan_path(db: Session, user_id: int, course_id: int) -> dict:
             status="active" if i == 0 else "locked",
             suggested_duration_minutes=nd.get("suggested_duration_minutes", 30),
             node_source="initial",
-            depth="standard",
+            depth=nd.get("depth", "standard"),
+            personalization_strategy=nd.get("personalization_strategy", "standard"),
+            resource_plan_json=json.dumps(nd.get("resource_plan", []), ensure_ascii=False),
+            task_profile_json=json.dumps(nd.get("task_profile", {}), ensure_ascii=False),
+            personalization_reason=nd.get("personalization_reason"),
+            success_criteria=nd.get("success_criteria"),
+            remediation_strategy=nd.get("remediation_strategy"),
+            priority_score=nd.get("priority_score", 50),
         )
         db.add(node)
         db.flush()
@@ -175,7 +238,7 @@ def adjust_path_after_evaluation(
         return None
 
     # 2. 构建图谱节点映射
-    graph_node_map = {n.get("id", ""): n for n in graph_data["nodes"]}
+    graph_node_map = _graph_node_map(graph_data)
 
     # 3. 获取当前路径所有节点
     all_nodes = _get_path_nodes(db, path_id)
@@ -275,6 +338,16 @@ def adjust_path_after_evaluation(
     remaining_nodes = adjust_data.get("remaining_nodes", [])
     summary = adjust_data.get("summary", "")
     next_suggestion = adjust_data.get("next_node_suggestion", "")
+    if remaining_nodes:
+        from app.services.mastery import get_course_mastery
+
+        remaining_nodes = build_personalized_node_plan(
+            remaining_nodes,
+            graph_data,
+            profile_data,
+            get_course_mastery(db, user_id, course_id),
+        )
+        next_suggestion = remaining_nodes[0].get("name", next_suggestion)
 
     if not adjustments and not remaining_nodes:
         return None
@@ -354,11 +427,12 @@ def _try_rl_adjustment(
             "suggested_duration_minutes": 45 if graph_node.get("category") in {"algorithm", "theory"} else 30,
             "reason": "RL policy recalculated this node from mastery and prerequisite state.",
         })
+    remaining_nodes = build_personalized_node_plan(remaining_nodes, graph_data, profile_data, mastery)
 
     return {
         "adjustments": [{
             "action": "reorder",
-            "target_node_id": remaining_ids[0],
+            "target_node_id": remaining_nodes[0]["knowledge_node_id"],
             "reason": "RL policy recalculated the remaining path.",
         }],
         "remaining_nodes": remaining_nodes,
@@ -425,6 +499,12 @@ def apply_path_adjustments(
     ]
 
     # 前 PROMOTE_COUNT 个转为确定节点
+    try:
+        graph_data = get_graph_data(path.course_id)
+    except Exception:
+        graph_data = {"nodes": [], "edges": []}
+    valid_remaining = _filter_planned_nodes_to_graph(valid_remaining, graph_data) if valid_remaining else []
+
     to_promote = valid_remaining[:PROMOTE_COUNT]
     to_keep_candidate = valid_remaining[PROMOTE_COUNT:]
 
@@ -451,6 +531,13 @@ def apply_path_adjustments(
             node_source="adjusted",
             depth=depth,
             adjustment_reason=reason if reason else None,
+            personalization_strategy=rn.get("personalization_strategy", "standard"),
+            resource_plan_json=json.dumps(rn.get("resource_plan", []), ensure_ascii=False),
+            task_profile_json=json.dumps(rn.get("task_profile", {}), ensure_ascii=False),
+            personalization_reason=rn.get("personalization_reason"),
+            success_criteria=rn.get("success_criteria"),
+            remediation_strategy=rn.get("remediation_strategy"),
+            priority_score=rn.get("priority_score", 50),
         )
         db.add(node)
 
@@ -461,13 +548,7 @@ def apply_path_adjustments(
     path.path_version = new_version
 
     # 保存剩余节点为候选池（补充 Neo4j 中的 name/category）
-    from app.services.knowledge_graph import get_graph_data
-    try:
-        graph_data = get_graph_data(path.course_id)
-        graph_node_map = {n.get("id", ""): n for n in graph_data.get("nodes", [])}
-    except Exception:
-        graph_node_map = {}
-
+    graph_node_map = _graph_node_map(graph_data)
     enriched_candidates = []
     for cn in to_keep_candidate:
         nid = cn.get("knowledge_node_id", "")
@@ -479,6 +560,14 @@ def apply_path_adjustments(
             "suggested_duration_minutes": cn.get("suggested_duration_minutes", 30),
             "depth": cn.get("depth", "standard"),
             "reason": cn.get("reason", ""),
+            "personalization_strategy": cn.get("personalization_strategy", "standard"),
+            "resource_plan": cn.get("resource_plan", []),
+            "task_profile": cn.get("task_profile", {}),
+            "skip_recommended": cn.get("skip_recommended", False),
+            "priority_score": cn.get("priority_score", 50),
+            "personalization_reason": cn.get("personalization_reason", ""),
+            "success_criteria": cn.get("success_criteria", ""),
+            "remediation_strategy": cn.get("remediation_strategy", ""),
         })
 
     path.candidate_nodes_json = json.dumps(enriched_candidates, ensure_ascii=False) if enriched_candidates else None
@@ -507,6 +596,16 @@ def promote_candidate_to_node(db: Session, path_id: int, count: int = 3) -> list
         return []
 
     # 取前 count 个候选节点
+    try:
+        graph_data = get_graph_data(path.course_id)
+    except Exception:
+        graph_data = {"nodes": [], "edges": []}
+    candidate_nodes = _filter_planned_nodes_to_graph(candidate_nodes, graph_data)
+    if not candidate_nodes:
+        path.candidate_nodes_json = None
+        db.commit()
+        return []
+
     to_promote = candidate_nodes[:count]
     remaining = candidate_nodes[count:]
 
@@ -527,6 +626,13 @@ def promote_candidate_to_node(db: Session, path_id: int, count: int = 3) -> list
             suggested_duration_minutes=cn.get("suggested_duration_minutes", 30),
             node_source="adjusted",
             depth=cn.get("depth", "standard"),
+            personalization_strategy=cn.get("personalization_strategy", "standard"),
+            resource_plan_json=json.dumps(cn.get("resource_plan", []), ensure_ascii=False),
+            task_profile_json=json.dumps(cn.get("task_profile", {}), ensure_ascii=False),
+            personalization_reason=cn.get("personalization_reason"),
+            success_criteria=cn.get("success_criteria"),
+            remediation_strategy=cn.get("remediation_strategy"),
+            priority_score=cn.get("priority_score", 50),
         )
         db.add(node)
         db.flush()
@@ -671,6 +777,13 @@ def get_current_path(db: Session, user_id: int, course_id: int) -> dict | None:
     if not path:
         return None
 
+    try:
+        graph_data = get_graph_data(course_id)
+        if _remove_stale_locked_nodes(db, path, graph_data):
+            db.commit()
+    except Exception as exc:
+        logger.warning("Skip stale path cleanup because graph query failed: %s", exc)
+
     nodes = _get_path_nodes(db, path_id=path.id)
     response = _build_path_response(db, path, nodes, "")
 
@@ -783,6 +896,13 @@ def _pass_node(db: Session, user_id: int, node: LearningPathNode, path) -> dict:
     node.completed_at = now
     db.flush()
 
+    try:
+        graph_data = get_graph_data(path.course_id)
+        _remove_stale_locked_nodes(db, path, graph_data)
+    except Exception as exc:
+        logger.warning("Skip stale path cleanup before unlock because graph query failed: %s", exc)
+
+
     # 查找下一个节点
     next_node = db.execute(
         select(LearningPathNode).where(
@@ -859,6 +979,28 @@ def _parse_candidate_nodes(candidate_json: str | None) -> list[dict]:
         return []
 
 
+def _parse_resource_plan(resource_plan_json: str | None) -> list[str]:
+    if not resource_plan_json:
+        return []
+    try:
+        data = json.loads(resource_plan_json)
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, list):
+        return []
+    return [str(item) for item in data if item]
+
+
+def _parse_task_profile(task_profile_json: str | None) -> dict:
+    if not task_profile_json:
+        return {}
+    try:
+        data = json.loads(task_profile_json)
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def _node_to_dict(n: LearningPathNode, graph_node_map: dict) -> dict:
     """将 LearningPathNode 转为 API 用的字典格式。"""
     gnode = graph_node_map.get(n.knowledge_node_id, {})
@@ -872,6 +1014,14 @@ def _node_to_dict(n: LearningPathNode, graph_node_map: dict) -> dict:
         "depth": n.depth or "standard",
         "node_source": n.node_source or "initial",
         "suggested_duration_minutes": n.suggested_duration_minutes,
+        "personalization_strategy": n.personalization_strategy or "standard",
+        "resource_plan": _parse_resource_plan(n.resource_plan_json),
+        "task_profile": _parse_task_profile(n.task_profile_json),
+        "skip_recommended": (n.personalization_strategy == "quick_review"),
+        "priority_score": n.priority_score or 50,
+        "personalization_reason": n.personalization_reason or "",
+        "success_criteria": n.success_criteria or "",
+        "remediation_strategy": n.remediation_strategy or "",
     }
 
 
@@ -919,6 +1069,14 @@ def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPa
             "node_source": n.node_source or "initial",
             "depth": n.depth or "standard",
             "adjustment_reason": n.adjustment_reason,
+            "personalization_strategy": n.personalization_strategy or "standard",
+            "resource_plan": _parse_resource_plan(n.resource_plan_json),
+            "task_profile": _parse_task_profile(n.task_profile_json),
+            "skip_recommended": (n.personalization_strategy == "quick_review"),
+            "priority_score": n.priority_score or 50,
+            "personalization_reason": n.personalization_reason or "",
+            "success_criteria": n.success_criteria or "",
+            "remediation_strategy": n.remediation_strategy or "",
             "unlocked_at": n.unlocked_at.isoformat() if n.unlocked_at else None,
             "completed_at": n.completed_at.isoformat() if n.completed_at else None,
             "branch_id": branch_id,

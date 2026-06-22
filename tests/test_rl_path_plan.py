@@ -273,6 +273,129 @@ class RLPathPlanTests(unittest.TestCase):
         self.assertEqual(output.data["nodes"][0]["knowledge_node_id"], "a")
         self.assertEqual(output.data["summary"], "LLM fallback path")
 
+    def test_personalized_plan_marks_depth_strategy_and_resource_plan(self):
+        from app.services.path_personalization import build_personalized_node_plan
+
+        graph_data = {
+            "nodes": [
+                {"id": "foundation", "name": "基础概念", "category": "concept"},
+                {"id": "optimization", "name": "优化理论", "category": "theory"},
+                {"id": "project", "name": "工程案例", "category": "tool"},
+            ],
+            "edges": [
+                {"source": "foundation", "target": "optimization", "relation": "prerequisite_of"},
+                {"source": "optimization", "target": "project", "relation": "prerequisite_of"},
+            ],
+        }
+        planned_nodes = [
+            {"knowledge_node_id": "foundation", "order_index": 0, "suggested_duration_minutes": 30},
+            {"knowledge_node_id": "optimization", "order_index": 1, "suggested_duration_minutes": 30},
+            {"knowledge_node_id": "project", "order_index": 2, "suggested_duration_minutes": 30},
+        ]
+        profile = {
+            "learning_goal": "完成一个工程项目并提升代码实践能力",
+            "resource_preference": "代码实践、实操案例",
+            "weak_points": "理论推导比较薄弱",
+            "learning_pace": "每周 10 小时，节奏较快",
+        }
+        mastery = {
+            "foundation": {"mastery_score": 0.93, "status": "mastered"},
+            "optimization": {"mastery_score": 0.35, "status": "weak"},
+        }
+
+        result = build_personalized_node_plan(planned_nodes, graph_data, profile, mastery)
+
+        self.assertEqual([node["knowledge_node_id"] for node in result], ["foundation", "optimization", "project"])
+        self.assertEqual(result[0]["personalization_strategy"], "quick_review")
+        self.assertTrue(result[0]["skip_recommended"])
+        self.assertEqual(result[1]["personalization_strategy"], "reinforce")
+        self.assertIn("doc", result[1]["resource_plan"])
+        self.assertIn("quiz", result[1]["resource_plan"])
+        self.assertIn(result[2]["personalization_strategy"], {"deep", "practice_heavy"})
+        self.assertIn("code", result[2]["resource_plan"])
+        self.assertGreater(result[2]["priority_score"], result[0]["priority_score"])
+
+    def test_personalized_plan_builds_learning_task_profile(self):
+        from app.services.path_personalization import build_personalized_node_plan
+
+        graph_data = {
+            "nodes": [
+                {"id": "foundation", "name": "基础概念", "category": "concept"},
+                {"id": "project", "name": "工程案例", "category": "tool"},
+            ],
+            "edges": [
+                {"source": "foundation", "target": "project", "relation": "prerequisite_of"},
+            ],
+        }
+        planned_nodes = [
+            {"knowledge_node_id": "foundation", "order_index": 0, "suggested_duration_minutes": 30},
+            {"knowledge_node_id": "project", "order_index": 1, "suggested_duration_minutes": 40},
+        ]
+        profile = {
+            "learning_goal": "完成一个工程项目",
+            "resource_preference": "代码实践、视频讲解",
+            "learning_pace": "节奏较快",
+        }
+        mastery = {
+            "foundation": {"mastery_score": 0.92, "status": "mastered"},
+        }
+
+        result = build_personalized_node_plan(planned_nodes, graph_data, profile, mastery)
+
+        review_task = result[0]["task_profile"]
+        project_task = result[1]["task_profile"]
+        self.assertEqual(review_task["task_type"], "diagnostic_review")
+        self.assertFalse(review_task["required"])
+        self.assertIn("诊断", review_task["skip_condition"])
+        self.assertEqual(project_task["task_type"], "project_practice")
+        self.assertTrue(project_task["required"])
+        self.assertEqual(project_task["learning_depth"], "deep")
+        self.assertIn("code", project_task["resource_plan"])
+        self.assertGreaterEqual(project_task["completion_gate"]["min_score"], 80)
+        self.assertTrue(project_task["failure_policy"]["creates_branch"])
+
+    def test_path_response_exposes_personalized_node_fields(self):
+        from app.models.learning_path import LearningPath, LearningPathNode
+        from app.services.path_planner import _build_path_response
+
+        session = self._sqlite_path_session()
+        self.addCleanup(session.close)
+
+        path = LearningPath(user_id=3, course_id=4, knowledge_base_id=1, status="active", path_version=1)
+        session.add(path)
+        session.flush()
+        session.add(LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="project",
+            order_index=0,
+            status="active",
+            suggested_duration_minutes=45,
+            personalization_strategy="practice_heavy",
+            resource_plan_json='["doc", "code", "quiz"]',
+            personalization_reason="目标偏工程实践，优先安排代码案例",
+            success_criteria="代码练习通过且测验达到 80 分",
+            remediation_strategy="失败后回到前置理论并推送图解文档",
+            priority_score=92,
+            task_profile_json=(
+                '{"task_type":"project_practice","task_title":"项目实践：工程案例",'
+                '"required":true,"learning_depth":"deep","resource_plan":["doc","code","quiz"],'
+                '"completion_gate":{"type":"practice_and_quiz","min_score":80},'
+                '"failure_policy":{"creates_branch":true,"next_action":"回到前置理论"}}'
+            ),
+        ))
+        session.commit()
+
+        response = _build_path_response(session, path, session.query(LearningPathNode).all(), "")
+        node = response["nodes"][0]
+
+        self.assertEqual(node["personalization_strategy"], "practice_heavy")
+        self.assertEqual(node["resource_plan"], ["doc", "code", "quiz"])
+        self.assertEqual(node["priority_score"], 92)
+        self.assertIn("工程实践", node["personalization_reason"])
+        self.assertIn("80", node["success_criteria"])
+        self.assertEqual(node["task_profile"]["task_type"], "project_practice")
+        self.assertEqual(node["task_profile"]["completion_gate"]["min_score"], 80)
+
     def test_rl_adjustment_reorders_remaining_nodes_and_logs_change(self):
         import json
         from unittest.mock import patch
@@ -353,6 +476,138 @@ class RLPathPlanTests(unittest.TestCase):
         log = session.query(PathAdjustmentLog).filter_by(path_id=path.id).one()
         self.assertEqual(log.trigger_event, "rl_node_passed")
         self.assertEqual(log.path_version, 2)
+
+
+    def test_planned_nodes_filter_removes_nodes_missing_from_current_graph(self):
+        from app.services.path_planner import _filter_planned_nodes_to_graph
+
+        graph_data = {
+            "nodes": [
+                {"id": "overparameterized-linear-regression", "name": "过参数线性回归"},
+                {"id": "training-set", "name": "训练集"},
+                {"id": "loss-function", "name": "损失函数"},
+            ],
+            "edges": [],
+        }
+        planned_nodes = [
+            {"knowledge_node_id": "overparameterized-linear-regression", "order_index": 0},
+            {"knowledge_node_id": "linear-programming", "order_index": 1},
+            {"knowledge_node_id": "training-set", "order_index": 2},
+            {"knowledge_node_id": "mean-squared-error-loss", "order_index": 3},
+            {"knowledge_node_id": "loss-function", "order_index": 4},
+        ]
+
+        filtered = _filter_planned_nodes_to_graph(planned_nodes, graph_data)
+
+        self.assertEqual(
+            [node["knowledge_node_id"] for node in filtered],
+            ["overparameterized-linear-regression", "training-set", "loss-function"],
+        )
+        self.assertEqual([node["order_index"] for node in filtered], [0, 1, 2])
+
+    def test_promote_candidate_skips_nodes_missing_from_current_graph(self):
+        import json
+        from unittest.mock import patch
+
+        from app.models.learning_path import LearningPath
+        from app.services.path_planner import promote_candidate_to_node
+
+        session = self._sqlite_path_session()
+        self.addCleanup(session.close)
+
+        path = LearningPath(
+            user_id=3,
+            course_id=4,
+            knowledge_base_id=1,
+            status="active",
+            candidate_nodes_json=json.dumps([
+                {"knowledge_node_id": "linear-programming", "name": "linear-programming"},
+                {"knowledge_node_id": "loss-function", "name": "损失函数"},
+                {"knowledge_node_id": "mean-squared-error-loss", "name": "mean-squared-error-loss"},
+            ], ensure_ascii=False),
+        )
+        session.add(path)
+        session.commit()
+
+        graph_data = {"nodes": [{"id": "loss-function", "name": "损失函数", "category": "concept"}], "edges": []}
+        with patch("app.services.path_planner.get_graph_data", return_value=graph_data):
+            promoted = promote_candidate_to_node(session, path.id, count=3)
+
+        self.assertEqual([node.knowledge_node_id for node in promoted], ["loss-function"])
+        self.assertIsNone(path.candidate_nodes_json)
+
+
+    def test_current_path_removes_stale_locked_nodes_missing_from_graph(self):
+        from unittest.mock import patch
+
+        from app.models.learning_path import LearningPath, LearningPathNode
+        from app.services.path_planner import get_current_path
+
+        session = self._sqlite_path_session()
+        self.addCleanup(session.close)
+
+        path = LearningPath(user_id=3, course_id=4, knowledge_base_id=1, status="active")
+        session.add(path)
+        session.flush()
+        session.add_all([
+            LearningPathNode(path_id=path.id, knowledge_node_id="current", order_index=0, status="active"),
+            LearningPathNode(path_id=path.id, knowledge_node_id="linear-programming", order_index=1, status="locked"),
+            LearningPathNode(path_id=path.id, knowledge_node_id="next", order_index=2, status="locked"),
+        ])
+        session.commit()
+
+        graph_data = {
+            "nodes": [
+                {"id": "current", "name": "当前节点", "category": "concept"},
+                {"id": "next", "name": "后续节点", "category": "concept"},
+            ],
+            "edges": [],
+        }
+        with patch("app.services.path_planner.get_graph_data", return_value=graph_data):
+            get_current_path(session, user_id=3, course_id=4)
+
+        refreshed = session.query(LearningPathNode).filter_by(path_id=path.id).order_by(LearningPathNode.order_index).all()
+        self.assertEqual([node.knowledge_node_id for node in refreshed], ["current", "next"])
+
+    def test_pass_node_skips_stale_locked_nodes_before_unlocking_next(self):
+        import json
+        from unittest.mock import patch
+
+        from app.models.learning_path import LearningPath, LearningPathNode
+        from app.services.path_planner import evaluate_node
+
+        session = self._sqlite_path_session()
+        self.addCleanup(session.close)
+
+        path = LearningPath(
+            user_id=3,
+            course_id=4,
+            knowledge_base_id=1,
+            status="active",
+            candidate_nodes_json=json.dumps([
+                {"knowledge_node_id": "loss-function", "name": "损失函数"},
+            ], ensure_ascii=False),
+        )
+        session.add(path)
+        session.flush()
+        current = LearningPathNode(path_id=path.id, knowledge_node_id="training-set", order_index=0, status="active")
+        stale = LearningPathNode(path_id=path.id, knowledge_node_id="linear-programming", order_index=1, status="locked")
+        session.add_all([current, stale])
+        session.commit()
+
+        graph_data = {
+            "nodes": [
+                {"id": "training-set", "name": "训练集", "category": "concept"},
+                {"id": "loss-function", "name": "损失函数", "category": "concept"},
+            ],
+            "edges": [],
+        }
+        with patch("app.services.path_planner.get_graph_data", return_value=graph_data):
+            evaluate_node(session, user_id=3, node_id=current.id, result="passed")
+
+        refreshed = session.query(LearningPathNode).filter_by(path_id=path.id).order_by(LearningPathNode.order_index).all()
+        self.assertEqual([node.knowledge_node_id for node in refreshed], ["training-set", "loss-function"])
+        self.assertEqual(refreshed[1].status, "active")
 
     def test_path_queries_are_scoped_to_owner(self):
         from app.models.learning_path import LearningPath, LearningPathNode, PathAdjustmentLog

@@ -1,0 +1,226 @@
+import { describe, expect, it } from "vitest";
+import { buildLearningPathGraph, buildLearningPathRoute } from "./learningPathGraph";
+import type { LearningPath, PathNode } from "@/api/path";
+import type { GraphData } from "@/api/knowledgeGraph";
+
+function pathNode(overrides: Partial<PathNode>): PathNode {
+  return {
+    id: 1,
+    knowledge_node_id: "node-1",
+    knowledge_node_name: "知识节点",
+    category: "concept",
+    description: "",
+    chapter_name: "第二章",
+    order_index: 0,
+    status: "locked",
+    suggested_duration_minutes: 30,
+    node_source: "initial",
+    depth: "standard",
+    adjustment_reason: null,
+    personalization_strategy: "standard",
+    resource_plan: [],
+    task_profile: {},
+    skip_recommended: false,
+    priority_score: 50,
+    personalization_reason: "",
+    success_criteria: "",
+    remediation_strategy: "",
+    unlocked_at: null,
+    completed_at: null,
+    branch_id: null,
+    ...overrides,
+  };
+}
+
+describe("buildLearningPathGraph", () => {
+  it("keeps only current and upcoming path nodes", () => {
+    const path = {
+      id: 1,
+      user_id: 1,
+      course_id: 1,
+      status: "active",
+      nodes: [
+        pathNode({
+          id: 1,
+          knowledge_node_id: "done",
+          knowledge_node_name: "已完成",
+          chapter_name: "第一章",
+          status: "passed",
+        }),
+        pathNode({
+          id: 2,
+          knowledge_node_id: "active",
+          knowledge_node_name: "当前节点",
+          category: "algorithm",
+          status: "active",
+          personalization_strategy: "practice_heavy",
+          resource_plan: ["doc", "code"],
+          priority_score: 80,
+        }),
+        pathNode({
+          id: 3,
+          knowledge_node_id: "locked",
+          knowledge_node_name: "下一节点",
+          category: "tool",
+          order_index: 2,
+        }),
+      ],
+      chapters: [],
+      candidate_nodes: [
+        {
+          knowledge_node_id: "candidate",
+          name: "候选节点",
+          category: "theory",
+          order_index: 3,
+          suggested_duration_minutes: 40,
+          reason: "",
+        },
+      ],
+      path_version: 1,
+      summary: "",
+      created_at: null,
+    } as LearningPath;
+    const graph = {
+      nodes: [
+        { id: "done", name: "已完成", category: "concept", description: "", course_id: 1, chapter_name: "第一章" },
+        { id: "active", name: "当前节点", category: "algorithm", description: "", course_id: 1, chapter_name: "第二章" },
+        { id: "locked", name: "下一节点", category: "tool", description: "", course_id: 1, chapter_name: "第二章" },
+        { id: "candidate", name: "候选节点", category: "theory", description: "", course_id: 1, chapter_name: "第三章" },
+        { id: "outside", name: "不在路径中", category: "concept", description: "", course_id: 1, chapter_name: "第三章" },
+      ],
+      edges: [],
+    } as GraphData;
+
+    const result = buildLearningPathGraph({ path, graph, currentNodeId: "active", limit: 6, courseId: 1 });
+
+    expect(result.nodes.map((node) => node.id)).toEqual(["active", "locked", "candidate"]);
+    expect(result.edges.map((edge) => `${edge.source}->${edge.target}`)).toEqual([
+      "active->locked",
+      "locked->candidate",
+    ]);
+    expect(result.nodes[0].mastery_status).toBe("learning");
+    expect(result.nodes[1].mastery_status).toBe("not_started");
+  });
+
+  it("does not create pseudo chapter names for path-only nodes", () => {
+    const path = {
+      id: 1,
+      user_id: 1,
+      course_id: 1,
+      status: "active",
+      nodes: [pathNode({ knowledge_node_id: "active", chapter_name: "", status: "active" })],
+      chapters: [],
+      candidate_nodes: [
+        {
+          knowledge_node_id: "candidate",
+          name: "候选节点",
+          category: "concept",
+          order_index: 2,
+          suggested_duration_minutes: 20,
+          reason: "",
+        },
+      ],
+      path_version: 1,
+      summary: "",
+      created_at: null,
+    } as LearningPath;
+
+    const result = buildLearningPathGraph({ path, graph: { nodes: [], edges: [] }, currentNodeId: "active" });
+
+    expect(result.nodes.map((node) => node.chapter_name)).toEqual(["", ""]);
+  });
+});
+
+describe("buildLearningPathRoute", () => {
+  it("uses personalized Chinese titles and hides raw technical ids", () => {
+    const path = {
+      id: 1,
+      user_id: 1,
+      course_id: 1,
+      status: "active",
+      nodes: [
+        pathNode({
+          id: 2,
+          knowledge_node_id: "linear-programming",
+          knowledge_node_name: "linear-programming",
+          status: "active",
+          task_profile: { task_title: "线性规划入门任务" },
+        }),
+        pathNode({
+          id: 3,
+          knowledge_node_id: "mean-squared-error-loss",
+          knowledge_node_name: "mean-squared-error-loss",
+          order_index: 2,
+        }),
+      ],
+      chapters: [],
+      candidate_nodes: [],
+      path_version: 1,
+      summary: "",
+      created_at: null,
+    } as LearningPath;
+
+    const route = buildLearningPathRoute({ path, graph: { nodes: [], edges: [] }, currentNodeId: "linear-programming" });
+
+    expect(route.nodes.map((node) => node.fullLabel)).toEqual(["线性规划入门任务", "知识点 2"]);
+    expect(route.nodes[0].status).toBe("learning");
+    expect(route.nodes[1].status).toBe("locked");
+  });
+
+
+  it("skips technical-id nodes that are missing from the course graph", () => {
+    const path = {
+      id: 1,
+      user_id: 1,
+      course_id: 1,
+      status: "active",
+      nodes: [
+        pathNode({ id: 2, knowledge_node_id: "known", knowledge_node_name: "已知节点", status: "active" }),
+        pathNode({ id: 3, knowledge_node_id: "linear-programming", knowledge_node_name: "linear-programming", order_index: 2 }),
+        pathNode({ id: 4, knowledge_node_id: "next", knowledge_node_name: "后续节点", order_index: 3 }),
+      ],
+      chapters: [],
+      candidate_nodes: [],
+      path_version: 1,
+      summary: "",
+      created_at: null,
+    } as LearningPath;
+    const graph = {
+      nodes: [
+        { id: "known", name: "已知节点", category: "concept", description: "", course_id: 1, chapter_name: "第一章" },
+        { id: "next", name: "后续节点", category: "concept", description: "", course_id: 1, chapter_name: "第一章" },
+      ],
+      edges: [],
+    } as GraphData;
+
+    const route = buildLearningPathRoute({ path, graph, currentNodeId: "known" });
+
+    expect(route.nodes.map((node) => node.id)).toEqual(["known", "next"]);
+    expect(route.nodes.map((node) => node.fullLabel)).toEqual(["已知节点", "后续节点"]);
+  });
+
+  it("staggers nodes and creates curved route edges", () => {
+    const path = {
+      id: 1,
+      user_id: 1,
+      course_id: 1,
+      status: "active",
+      nodes: [
+        pathNode({ id: 2, knowledge_node_id: "a", knowledge_node_name: "节点一", status: "active" }),
+        pathNode({ id: 3, knowledge_node_id: "b", knowledge_node_name: "节点二", order_index: 2 }),
+        pathNode({ id: 4, knowledge_node_id: "c", knowledge_node_name: "节点三", order_index: 3 }),
+      ],
+      chapters: [],
+      candidate_nodes: [],
+      path_version: 1,
+      summary: "",
+      created_at: null,
+    } as LearningPath;
+
+    const route = buildLearningPathRoute({ path, graph: { nodes: [], edges: [] }, currentNodeId: "a" });
+
+    expect(new Set(route.nodes.map((node) => node.y)).size).toBeGreaterThan(1);
+    expect(route.edges).toHaveLength(2);
+    expect(route.edges.every((edge) => edge.path.includes(" C "))).toBe(true);
+  });
+});
