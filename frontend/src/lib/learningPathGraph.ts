@@ -9,11 +9,12 @@ interface BuildLearningPathGraphOptions {
   courseId?: number;
 }
 
-export type LearningPathRouteStatus = "learning" | "locked" | "candidate";
+export type LearningPathRouteStatus = "learning" | "reinforcement" | "locked" | "candidate";
 
 export interface LearningPathRouteNode {
   id: string;
   pathNodeId?: number;
+  branchId?: number | null;
   sequence: number;
   label: string;
   fullLabel: string;
@@ -43,7 +44,7 @@ export interface LearningPathRouteData {
 }
 
 const finishedStatuses = new Set(["passed", "completed", "branch_passed"]);
-const learningStatuses = new Set(["active", "branching"]);
+const learningStatuses = new Set(["active"]);
 const slugPattern = /^[a-z0-9]+(?:[-_][a-z0-9]+)+$/i;
 
 export function buildLearningPathGraph({
@@ -180,21 +181,26 @@ function pathNodeToRouteNode(
   index: number,
 ): Omit<LearningPathRouteNode, "x" | "y"> {
   const graphNode = graphNodeMap.get(node.knowledge_node_id);
-  const fullLabel = resolveDisplayName(
+  const baseLabel = resolveDisplayName(
     [node.task_profile?.task_title, node.knowledge_node_name, graphNode?.name],
     index,
   );
+  const isReinforcement = node.status === "branching";
+  const fullLabel = isReinforcement ? `补强练习：${baseLabel}` : baseLabel;
   return {
     id: node.knowledge_node_id,
     pathNodeId: node.id,
+    branchId: node.branch_id,
     sequence: index + 1,
     label: compactLabel(fullLabel),
     fullLabel,
-    category: node.category || graphNode?.category || "concept",
-    status: learningStatuses.has(node.status) ? "learning" : "locked",
-    strategy: node.personalization_strategy || node.task_profile?.task_type,
+    category: isReinforcement ? "reinforcement" : node.category || graphNode?.category || "concept",
+    status: isReinforcement ? "reinforcement" : learningStatuses.has(node.status) ? "learning" : "locked",
+    strategy: isReinforcement ? "reinforce" : node.personalization_strategy || node.task_profile?.task_type,
     durationMinutes: node.suggested_duration_minutes,
-    reason: node.personalization_reason || node.adjustment_reason || "",
+    reason: isReinforcement
+      ? node.remediation_strategy || node.task_profile?.failure_policy?.next_action || node.personalization_reason || node.adjustment_reason || ""
+      : node.personalization_reason || node.adjustment_reason || "",
   };
 }
 

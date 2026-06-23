@@ -336,7 +336,7 @@ onMounted(async () => {
               <span class="path-window">{{ learningPathRoute.nodes.length }} 个路径节点</span>
             </div>
             <div class="graph-legend">
-              <span><i class="dot learning" />当前学习</span><span><i class="dot locked" />后续节点</span><span><i class="dot candidate" />候选路径</span>
+              <span><i class="dot learning" />当前学习</span><span><i class="dot reinforcement" />补强练习</span><span><i class="dot locked" />后续节点</span><span><i class="dot candidate" />候选路径</span>
             </div>
             <div class="path-route-stage">
               <a-empty v-if="!learningPathRoute.nodes.length" description="暂无后续学习节点" class="graph-empty" />
@@ -363,7 +363,7 @@ onMounted(async () => {
                   <g
                     v-for="node in learningPathRoute.nodes"
                     :key="node.id"
-                    :class="['route-node', node.status, { clickable: node.status === 'learning' }]"
+                    :class="['route-node', node.status, { clickable: node.status === 'learning' || node.status === 'reinforcement' }]"
                     :transform="`translate(${node.x}, ${node.y})`"
                     @click="handlePathRouteNodeClick(node)"
                   >
@@ -372,7 +372,7 @@ onMounted(async () => {
                     <circle class="route-core" r="34" />
                     <text class="route-seq" y="-4" text-anchor="middle">{{ node.sequence }}</text>
                     <text class="route-status" y="16" text-anchor="middle">
-                      {{ node.status === "learning" ? "学习中" : node.status === "candidate" ? "候选" : "待解锁" }}
+                      {{ node.status === "reinforcement" ? "补强中" : node.status === "learning" ? "学习中" : node.status === "candidate" ? "候选" : "待解锁" }}
                     </text>
                     <text class="route-label" y="64" text-anchor="middle">{{ node.label }}</text>
                     <text class="route-meta" y="86" text-anchor="middle">
@@ -501,7 +501,7 @@ onMounted(async () => {
 .section-head h2 { margin: 0; font-size: 19px; }.section-head p { margin: 4px 0 0; font-size: 12px; }.section-head.compact { align-items: flex-start; }
 .path-window { padding: 4px 10px; color: #247a4f; background: #edf7f1; border: 1px solid #cfe6d8; border-radius: 999px; font-size: 12px; }
 .graph-legend { justify-content: flex-end; gap: 18px; margin-bottom: 10px; color: #718078; font-size: 12px; }
-.dot { width: 8px; height: 8px; display: inline-block; margin-right: 5px; border-radius: 50%; }.dot.mastered { background: #35a667; }.dot.learning { background: #ef9b24; }.dot.locked { background: #aeb8b2; }.dot.candidate { background: #3498db; }
+.dot { width: 8px; height: 8px; display: inline-block; margin-right: 5px; border-radius: 50%; }.dot.mastered { background: #35a667; }.dot.learning { background: #ef9b24; }.dot.reinforcement { background: #e07b16; }.dot.locked { background: #aeb8b2; }.dot.candidate { background: #3498db; }
 .path-route-stage { height: 430px; position: relative; overflow: hidden; background: radial-gradient(circle at 1px 1px, #dfe8e3 1px, transparent 0) 0 0 / 28px 28px, #fbfcfd; border: 1px solid #edf1ef; border-radius: 10px; }
 .path-route-scroll { width: 100%; height: 100%; overflow-x: auto; overflow-y: hidden; }
 .path-route-svg { width: 100%; height: 100%; display: block; }
@@ -515,6 +515,7 @@ onMounted(async () => {
 .route-label { fill: #18241e; font-size: 14px; font-weight: 700; }
 .route-meta { fill: #7a8880; font-size: 12px; }
 .route-node.learning .route-ring { stroke: rgba(22, 134, 83, .22); }.route-node.learning .route-core { stroke: #168653; }.route-node.learning .route-seq, .route-node.learning .route-status { fill: #168653; }
+.route-node.reinforcement .route-ring { stroke: rgba(224, 123, 22, .24); }.route-node.reinforcement .route-core { stroke: #e07b16; }.route-node.reinforcement .route-seq, .route-node.reinforcement .route-status { fill: #c8640d; }
 .route-node.candidate .route-ring { stroke: rgba(52, 152, 219, .18); }.route-node.candidate .route-core { stroke: #5ba6d8; }.route-node.candidate .route-seq, .route-node.candidate .route-status { fill: #2d7fb6; }
 .route-node.locked .route-ring { stroke: rgba(174,184,178,.24); }.route-node.locked .route-core { stroke: #aeb8b2; }
 .current-card { min-height: 478px; }.current-title { justify-content: space-between; margin: 28px 0 14px; }.current-title h3 { margin: 0; font-size: 23px; }.current-title span { padding: 4px 10px; color: #168653; background: #eaf6ef; border-radius: 20px; font-size: 12px; }

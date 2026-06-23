@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -83,6 +84,10 @@ def update_mastery_from_eval(
     mastery.attempts = (mastery.attempts or 0) + 1
     mastery.last_score = int(round(score))
     mastery.status = _status_for(score, dims, mastery.attempts)
+    mastery.mastery_level = mastery.status
+    mastery.score = mastery.mastery_score
+    mastery.source = "assessment"
+    mastery.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
     mastery.bkt_p_known = update_bkt(mastery.bkt_p_known or BKT_INITIAL, bool(eval_data.get("passed")))
     db.flush()
     return mastery

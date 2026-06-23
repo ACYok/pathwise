@@ -199,6 +199,44 @@ describe("buildLearningPathRoute", () => {
     expect(route.nodes.map((node) => node.fullLabel)).toEqual(["已知节点", "后续节点"]);
   });
 
+
+  it("marks branching nodes as reinforcement tasks", () => {
+    const path = {
+      id: 1,
+      user_id: 1,
+      course_id: 1,
+      status: "active",
+      nodes: [
+        pathNode({
+          id: 2,
+          knowledge_node_id: "linear-regression",
+          knowledge_node_name: "线性回归",
+          status: "branching",
+          branch_id: 9,
+          remediation_strategy: "先完成错题巩固",
+        }),
+        pathNode({ id: 3, knowledge_node_id: "next", knowledge_node_name: "后续节点", order_index: 2 }),
+      ],
+      chapters: [],
+      candidate_nodes: [],
+      path_version: 1,
+      summary: "",
+      created_at: null,
+    } as LearningPath;
+
+    const route = buildLearningPathRoute({ path, graph: { nodes: [], edges: [] }, currentNodeId: "linear-regression" });
+
+    expect(route.nodes[0]).toMatchObject({
+      id: "linear-regression",
+      pathNodeId: 2,
+      branchId: 9,
+      status: "reinforcement",
+      strategy: "reinforce",
+      reason: "先完成错题巩固",
+    });
+    expect(route.nodes[0].fullLabel).toBe("补强练习：线性回归");
+    expect(route.nodes[0].label).toContain("补强");
+  });
   it("staggers nodes and creates curved route edges", () => {
     const path = {
       id: 1,

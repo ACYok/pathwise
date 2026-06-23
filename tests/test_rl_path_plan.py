@@ -182,6 +182,54 @@ class RLPathPlanTests(unittest.TestCase):
         self.assertEqual(row["status"], "mastered")
         self.assertAlmostEqual(row["bkt_p_known"], 0.3)
 
+
+    def test_mastery_update_inserts_into_legacy_table_with_required_columns(self):
+        from sqlalchemy import create_engine, text
+        from sqlalchemy.orm import sessionmaker
+
+        from app.models.mastery import ensure_mastery_schema
+        from app.services.mastery import update_mastery_from_eval
+
+        engine = create_engine("sqlite:///:memory:")
+        with engine.begin() as conn:
+            conn.execute(text("""
+                CREATE TABLE student_knowledge_mastery (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    course_id INTEGER NOT NULL,
+                    knowledge_node_id VARCHAR(200) NOT NULL,
+                    mastery_level VARCHAR(20) NOT NULL,
+                    score FLOAT,
+                    source VARCHAR(30) NOT NULL,
+                    evidence TEXT,
+                    updated_at DATETIME NOT NULL,
+                    UNIQUE (user_id, knowledge_node_id)
+                )
+            """))
+        ensure_mastery_schema(engine)
+        session = sessionmaker(bind=engine)()
+        self.addCleanup(session.close)
+
+        mastery = update_mastery_from_eval(
+            session,
+            user_id=9,
+            course_id=4,
+            knowledge_node_id="overparameterized-linear-regression",
+            eval_data={"passed": False, "score": 35, "dimension_scores": {}},
+        )
+        session.commit()
+
+        self.assertEqual(mastery.status, "learning")
+        with engine.connect() as conn:
+            row = conn.execute(text("""
+                SELECT mastery_level, source, score
+                FROM student_knowledge_mastery
+                WHERE knowledge_node_id = 'overparameterized-linear-regression'
+            """)).mappings().one()
+        self.assertEqual(row["mastery_level"], "learning")
+        self.assertEqual(row["source"], "assessment")
+        self.assertAlmostEqual(row["score"], 0.35)
+
     def test_learning_path_env_masks_locked_and_mastered_actions(self):
         from app.services.rl.env import LearningPathEnv
 

@@ -662,6 +662,7 @@ def _record_mastery_after_eval(
         update_mastery_from_eval(db, user_id, course_id, knowledge_node_id, eval_data)
         db.flush()
     except Exception as exc:
+        db.rollback()
         logger.warning("Mastery update failed (non-critical): %s", exc)
 
 
