@@ -26,6 +26,7 @@ import {
 } from "@/api/knowledge";
 import { listResources, type ResourceItem } from "@/api/resource";
 import { renderMarkdown } from "@/utils/markdown";
+import { getResourceVideoUrl } from "@/utils/resourceMedia";
 import ResourceCardGrid from "@/components/resource/ResourceCardGrid.vue";
 import MindMapViewer from "@/components/resource/MindMapViewer.vue";
 import QuizViewer from "@/components/resource/QuizViewer.vue";
@@ -550,9 +551,11 @@ function handleStartStudy(resource: ResourceItem) {
                   <pre><code>{{ selectedResource.content }}</code></pre>
                 </div>
                 <div v-else-if="selectedResource.resource_type === 'video'" class="rd-video-placeholder">
-                  <PlayCircleOutlined style="font-size: 40px; color: #4a8c8c;" />
-                  <p>视频脚本已生成</p>
-                  <div class="rd-video-script">{{ selectedResource.content }}</div>
+                  <video v-if="getResourceVideoUrl(selectedResource)" :src="getResourceVideoUrl(selectedResource)" controls preload="metadata"></video>
+                  <template v-else>
+                    <PlayCircleOutlined style="font-size: 40px; color: #4a8c8c;" />
+                    <p>视频正在生成中</p>
+                  </template>
                 </div>
                 <div v-else class="rd-markdown-body" v-html="renderMarkdown(selectedResource.content || '')" />
               </div>
@@ -801,6 +804,7 @@ function handleStartStudy(resource: ResourceItem) {
 .rd-code-block pre { margin:0; white-space:pre-wrap; word-break:break-word; }
 
 .rd-video-placeholder { text-align:center; padding:20px 12px; }
+.rd-video-placeholder video { width:100%; max-height:360px; border-radius:12px; background:#0f1c16; }
 .rd-video-placeholder p { margin:10px 0 8px; color: var(--color-text-muted); font-size: var(--text-sm); }
 .rd-video-script {
   font-size: var(--text-sm); color: var(--color-text-secondary); line-height:1.8; text-align:left;

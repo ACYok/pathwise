@@ -14,6 +14,7 @@ import {
   PlayCircleFilled,
   ReadOutlined,
   SafetyCertificateOutlined,
+  SyncOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons-vue";
 import { message } from "ant-design-vue";
@@ -31,9 +32,12 @@ import {
   generateResources,
   getGenerationStatus,
   getNodeResources,
+  type GenerationStatus,
   type ResourceItem,
 } from "@/api/resource";
 import { renderMarkdown } from "@/utils/markdown";
+import { getResourceVideoUrl } from "@/utils/resourceMedia";
+import { getVideoGenerationFeedback } from "@/utils/resourceGeneration";
 import MindMapViewer from "@/components/resource/MindMapViewer.vue";
 import QuizViewer from "@/components/resource/QuizViewer.vue";
 import CodePracticeCard from "@/components/assessment/CodePracticeCard.vue";
@@ -54,6 +58,9 @@ const node = ref<PathNode | null>(null);
 const branchContent = ref("");
 const resources = ref<ResourceItem[]>([]);
 const resourcesLoading = ref(false);
+const resourceRetrying = ref(false);
+const resourceStatus = ref<GenerationStatus | null>(null);
+const resourceErrorMessage = ref("");
 const activeStage = ref<StudyStage>("concept");
 const activeResource = ref("doc");
 const completedStages = ref<Set<StudyStage>>(new Set());
@@ -118,6 +125,12 @@ const progressPercent = computed(() => evaluation.value?.passed
 );
 const nextStageLabel = computed(() => stages[stageIndex.value + 1]?.label || "完成学习");
 const currentResource = computed(() => resources.value.find((resource) => resource.resource_type === activeResource.value));
+const videoGenerationFeedback = computed(() => getVideoGenerationFeedback(resourceStatus.value));
+const showVideoGenerationFeedback = computed(() =>
+  activeResource.value === "video"
+  && videoGenerationFeedback.value.kind !== "idle"
+  && (!currentResource.value || !getResourceVideoUrl(currentResource.value)),
+);
 const strategyLabels: Record<string, string> = {
   quick_review: "快速复习",
   reinforce: "补强学习",
@@ -167,9 +180,20 @@ function renderedResource(resource?: ResourceItem) {
   return renderMarkdown(resource.content);
 }
 
-function videoSource(resource?: ResourceItem) {
-  const content = resource?.content?.trim() || "";
-  return /^https?:\/\//.test(content) ? content : "";
+function hasLegacyVideoResource(items: ResourceItem[]) {
+  return items.some((resource) => resource.resource_type === "video" && !getResourceVideoUrl(resource));
+}
+
+function hasMissingGeneratedResources(items: ResourceItem[]) {
+  const availableTypes = new Set<string>();
+  items.forEach((resource) => {
+    if (resource.resource_type === "video") {
+      if (getResourceVideoUrl(resource)) availableTypes.add("video");
+      return;
+    }
+    availableTypes.add(resource.resource_type);
+  });
+  return resourceTabs.some((tab) => !availableTypes.has(tab.key));
 }
 
 function updateCompleted(stage: StudyStage) {
@@ -205,34 +229,102 @@ async function stopSession() {
   sessionId = null;
 }
 
+function clearResourcePoll() {
+  if (resourcePoll) clearInterval(resourcePoll);
+  resourcePoll = null;
+}
+
+async function refreshGeneratedResources() {
+  if (!node.value || !courseId.value) return [];
+  const result = await getNodeResources(node.value.knowledge_node_id, courseId.value);
+  resources.value = result.data.data?.resources || [];
+  return resources.value;
+}
+
+function startResourcePoll() {
+  clearResourcePoll();
+  resourcePoll = setInterval(async () => {
+    if (!node.value) return;
+    try {
+      const status = await getGenerationStatus(node.value.knowledge_node_id, courseId.value);
+      resourceStatus.value = status.data.data || null;
+
+      if (resourceStatus.value?.status === "stale") {
+        await retryResourceGeneration(false);
+        return;
+      }
+
+      const latestResources = await refreshGeneratedResources();
+      if (latestResources.length) resourcesLoading.value = false;
+
+      if (resourceStatus.value?.status === "completed") {
+        clearResourcePoll();
+        resourcesLoading.value = false;
+        resourceErrorMessage.value = "";
+      } else if (resourceStatus.value?.status === "error") {
+        clearResourcePoll();
+        resourcesLoading.value = false;
+        resourceErrorMessage.value = videoGenerationFeedback.value.description || "视频生成失败，请重新生成视频资源。";
+      }
+    } catch {
+      clearResourcePoll();
+      resourcesLoading.value = false;
+      resourceStatus.value = {
+        knowledge_node_id: node.value?.knowledge_node_id || "",
+        status: "error",
+        tasks: { video: "error" },
+        task_errors: { video: "学习资源状态查询失败" },
+      };
+      resourceErrorMessage.value = videoGenerationFeedback.value.description;
+    }
+  }, 5000);
+}
+
+async function retryResourceGeneration(showMessage = true) {
+  if (!node.value || !courseId.value) return;
+  resourcesLoading.value = true;
+  resourceRetrying.value = true;
+  resourceErrorMessage.value = "";
+  resourceStatus.value = {
+    knowledge_node_id: node.value.knowledge_node_id,
+    status: "generating",
+    tasks: { video: "pending" },
+  };
+  try {
+    await generateResources(node.value.knowledge_node_id, courseId.value);
+    startResourcePoll();
+    if (showMessage) message.success("已重新提交视频生成任务");
+  } catch {
+    clearResourcePoll();
+    resourcesLoading.value = false;
+    resourceStatus.value = {
+      knowledge_node_id: node.value.knowledge_node_id,
+      status: "error",
+      tasks: { video: "error" },
+      task_errors: { video: "重新提交视频生成任务失败" },
+    };
+    resourceErrorMessage.value = videoGenerationFeedback.value.description;
+  } finally {
+    resourceRetrying.value = false;
+  }
+}
+
 async function fetchResources() {
   if (!node.value || !courseId.value) return;
   resourcesLoading.value = true;
+  resourceStatus.value = null;
+  resourceErrorMessage.value = "";
   try {
-    const { data } = await getNodeResources(node.value.knowledge_node_id, courseId.value);
-    if (data.code === 0 && data.data?.resources?.length) {
-      resources.value = data.data.resources;
-      return;
-    }
-    await generateResources(node.value.knowledge_node_id, courseId.value);
-    resourcePoll = setInterval(async () => {
-      if (!node.value) return;
-      try {
-        const status = await getGenerationStatus(node.value.knowledge_node_id, courseId.value);
-        const result = await getNodeResources(node.value.knowledge_node_id, courseId.value);
-        resources.value = result.data.data?.resources || [];
-        if (resources.value.length) resourcesLoading.value = false;
-        if (status.data.data?.status === "completed" || status.data.data?.status === "error") {
-          if (resourcePoll) clearInterval(resourcePoll);
-          resourcePoll = null;
-          resourcesLoading.value = false;
-        }
-      } catch {
-        if (resourcePoll) clearInterval(resourcePoll);
-        resourcePoll = null;
-        resourcesLoading.value = false;
+    const existingResources = await refreshGeneratedResources();
+    if (existingResources.length) {
+      const hasLegacyVideo = hasLegacyVideoResource(existingResources);
+      const hasMissingResources = hasMissingGeneratedResources(existingResources);
+      if (!hasLegacyVideo && !hasMissingResources) {
+        return;
       }
-    }, 5000);
+      message.info(hasLegacyVideo ? "检测到旧版视频脚本，正在重新生成可播放视频" : "检测到视频等学习资源缺失，正在补齐生成");
+    }
+    await retryResourceGeneration(false);
   } catch {
     message.warning("学习资源暂时无法加载");
   } finally {
@@ -401,7 +493,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   clearClassroomPoll();
-  if (resourcePoll) clearInterval(resourcePoll);
+  clearResourcePoll();
   stopSession();
 });
 </script>
@@ -503,14 +595,32 @@ onBeforeUnmount(() => {
                   <div v-html="renderMarkdown(branchContent)" />
                 </div>
                 <a-spin v-if="resourcesLoading" tip="正在生成个性化学习资源..." class="resource-loading" />
+                <div v-else-if="showVideoGenerationFeedback" :class="['resource-placeholder', 'video-feedback', videoGenerationFeedback.kind]">
+                  <VideoCameraOutlined />
+                  <h3>{{ videoGenerationFeedback.title }}</h3>
+                  <p>{{ resourceErrorMessage || videoGenerationFeedback.description }}</p>
+                  <a-button v-if="videoGenerationFeedback.canRetry" type="primary" :loading="resourceRetrying" @click="retryResourceGeneration()">
+                    <SyncOutlined />重新生成视频
+                  </a-button>
+                </div>
                 <template v-else-if="currentResource">
                   <MindMapViewer v-if="activeResource === 'mindmap'" :content="currentResource.content || ''" />
                   <QuizViewer v-else-if="activeResource === 'quiz'" :content="currentResource.content || ''" />
-                  <div v-else-if="activeResource === 'video' && videoSource(currentResource)" class="video-wrap">
-                    <iframe :src="videoSource(currentResource)" title="知识视频" allowfullscreen />
+                  <div v-else-if="activeResource === 'video' && getResourceVideoUrl(currentResource)" class="video-wrap">
+                    <video :src="getResourceVideoUrl(currentResource)" controls preload="metadata"></video>
+                  </div>
+                  <div v-else-if="activeResource === 'video'" class="resource-placeholder video-pending">
+                    <VideoCameraOutlined />
+                    <h3>视频正在生成中</h3>
+                    <p>系统正在使用 Remotion 重新生成可播放教学视频。</p>
                   </div>
                   <article v-else class="markdown-content" v-html="renderedResource(currentResource)" />
                 </template>
+                <div v-else-if="activeResource === 'video'" class="resource-placeholder video-pending">
+                  <VideoCameraOutlined />
+                  <h3>视频正在生成中</h3>
+                  <p>系统正在使用 Remotion 生成可播放教学视频。</p>
+                </div>
                 <div v-else class="resource-placeholder">
                   <ReadOutlined />
                   <h3>{{ resourceTabs.find((tab) => tab.key === activeResource)?.label }}正在准备中</h3>
@@ -659,7 +769,7 @@ onBeforeUnmount(() => {
 .stage-panel { height: clamp(560px, calc(100vh - 252px), 720px); min-height: 0; padding: 20px; overflow: hidden; }.panel-heading { justify-content: space-between; margin-bottom: 14px; }.panel-heading h2 { margin: 0; font-size: 20px; }.panel-heading p { margin: 4px 0 0; color: #7a8780; font-size: 12px; }
 .resource-tabs { height: 48px; display: flex; gap: 28px; border-bottom: 1px solid #e4e9e6; }.resource-tabs button { height: 48px; display: flex; align-items: center; gap: 7px; position: relative; color: #5d6b63; background: transparent; border: 0; cursor: pointer; }.resource-tabs button.active { color: #168653; font-weight: 700; }.resource-tabs button.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: #168653; border-radius: 3px; }
 .concept-content { height: calc(100% - 86px); min-height: 0; padding: 18px 4px 0; overflow: auto; scrollbar-width: thin; }.resource-loading { width: 100%; padding: 120px 0; }.markdown-content { height: 100%; max-height: none; overflow: auto; padding: 0 12px; line-height: 1.85; }.markdown-content :deep(h1), .markdown-content :deep(h2), .markdown-content :deep(h3) { color: #1d2a23; }.markdown-content :deep(pre) { padding: 16px; color: #dce9e1; background: #17261e; border-radius: 9px; overflow: auto; }.markdown-content :deep(blockquote) { margin-left: 0; padding: 10px 14px; color: #17663f; background: #edf8f1; border-left: 3px solid #168653; }
-.branch-material { margin-bottom: 16px; padding: 16px; color: #7b531c; background: #fff8e9; border: 1px solid #f0d6a8; border-radius: 8px; }.branch-material h3 { margin: 0 0 10px; }.video-wrap iframe { width: 100%; height: 430px; border: 0; border-radius: 10px; }.resource-placeholder, .classroom-empty { min-height: 390px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #859189; text-align: center; }.resource-placeholder > span, .classroom-empty > span { color: #168653; font-size: 50px; }.resource-placeholder h3, .classroom-empty h3 { margin: 18px 0 6px; color: #324138; }
+.branch-material { margin-bottom: 16px; padding: 16px; color: #7b531c; background: #fff8e9; border: 1px solid #f0d6a8; border-radius: 8px; }.branch-material h3 { margin: 0 0 10px; }.video-wrap video { width: 100%; height: 430px; border: 0; border-radius: 10px; background: #0f1c16; }.video-feedback.error > span, .video-feedback.stale > span { color: #d46b08; }.video-feedback .ant-btn { margin-top: 12px; background: #168653; border-color: #168653; }.resource-placeholder, .classroom-empty { min-height: 390px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #859189; text-align: center; }.resource-placeholder > span, .classroom-empty > span { color: #168653; font-size: 50px; }.resource-placeholder h3, .classroom-empty h3 { margin: 18px 0 6px; color: #324138; }
 .classroom-shell { height: calc(100% - 62px); overflow: hidden; background: #f8fbf9; border: 1px solid #dce5e0; border-radius: 10px; }.classroom-shell iframe { width: 100%; height: 100%; border: 0; }
 .assessment-panel { height: calc(100% - 20px); overflow: auto; padding: 8px 6px; }.assessment-intro { display: flex; align-items: center; gap: 14px; padding: 16px; background: #edf8f1; border-radius: 9px; }.assessment-intro > span { color: #168653; font-size: 28px; }.assessment-intro h3, .assessment-intro p { margin: 0; }.assessment-intro p { color: #66736c; }
 .quiz-list { margin-top: 16px; }.quiz-item { padding: 16px 4px; border-bottom: 1px solid #e7ece9; }.quiz-item h4 { margin: 0 0 12px; }.quiz-item :deep(.ant-radio-group) { display: flex; flex-direction: column; gap: 8px; }.quiz-list > .ant-btn { margin-top: 18px; }

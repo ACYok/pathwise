@@ -9,6 +9,7 @@ import {
 } from "@ant-design/icons-vue";
 import { getResourceById, type ResourceItem } from "@/api/resource";
 import { renderMarkdown } from "@/utils/markdown";
+import { getResourceVideoUrl } from "@/utils/resourceMedia";
 import MindMapViewer from "@/components/resource/MindMapViewer.vue";
 import QuizViewer from "@/components/resource/QuizViewer.vue";
 
@@ -99,9 +100,11 @@ onMounted(() => fetchResource());
             <pre><code>{{ resource.content }}</code></pre>
           </div>
           <div v-else-if="resource.resource_type === 'video'" class="rdr-video">
-            <PlayCircleOutlined style="font-size: 56px; color: #4a8c8c; margin-bottom: 16px;" />
-            <p>教学视频脚本</p>
-            <div class="rdr-video-text">{{ resource.content }}</div>
+            <video v-if="getResourceVideoUrl(resource)" :src="getResourceVideoUrl(resource)" controls preload="metadata"></video>
+            <template v-else>
+              <PlayCircleOutlined style="font-size: 56px; color: #4a8c8c; margin-bottom: 16px;" />
+              <p>视频正在生成中</p>
+            </template>
           </div>
           <div v-else class="rdr-markdown" v-html="renderMarkdown(resource.content || '')" />
         </div>
@@ -154,9 +157,9 @@ onMounted(() => fetchResource());
   font-size:14px; line-height:1.7;
 }
 .rdr-code pre { margin:0; white-space:pre-wrap; word-break:break-word; }
-.rdr-video { text-align:center; padding:48px 24px; }
+.rdr-video { text-align:center; padding:18px; }
+.rdr-video video { width:100%; max-height:520px; border-radius:12px; background:#0f1c16; }
 .rdr-video p { color:#6b5e4a; font-size:16px; margin:0 0 20px; font-weight:600; }
-.rdr-video-text { text-align:left; font-size:14px; color:#6b5e4a; line-height:1.85; white-space:pre-wrap; max-height:400px; overflow-y:auto; }
 
 .rdr-markdown { line-height:1.95; font-size:15.5px; color:#2c2416; }
 .rdr-markdown :deep(h1),.rdr-markdown :deep(h2),.rdr-markdown :deep(h3) { margin-top:28px; margin-bottom:14px; color:#2c2416; }

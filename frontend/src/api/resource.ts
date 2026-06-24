@@ -9,6 +9,8 @@ export interface ResourceItem {
   resource_type: string;
   title: string;
   content: string | null;
+  file_path?: string | null;
+  metadata_json?: Record<string, unknown> | null;
   difficulty: string;
   source_model: string;
   created_at: string | null;
@@ -30,6 +32,8 @@ export interface GenerationStatus {
   knowledge_node_id: string;
   status: string;
   tasks?: Record<string, string>;
+  task_errors?: Record<string, string | null>;
+  stale_tasks?: string[];
   message?: string;
 }
 

@@ -1,9 +1,11 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 # 配置日志级别：开发环境输出 INFO 及以上
 logging.basicConfig(
@@ -64,6 +66,10 @@ from app.models.knowledge_point import CourseKnowledgePoint  # noqa: F401
 from app.models.study_session import DailyLearningGoal, LearningGoal, StudySession  # noqa: F401
 from app.models.mastery import StudentKnowledgeMastery, ensure_mastery_schema  # noqa: F401
 
+MEDIA_ROOT = Path(__file__).resolve().parents[2] / "storage"
+MEDIA_ROOT.mkdir(parents=True, exist_ok=True)
+(MEDIA_ROOT / "videos").mkdir(parents=True, exist_ok=True)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -105,6 +111,8 @@ app.add_middleware(
 
 # Exception handlers
 app.add_exception_handler(HTTPException, http_exception_handler)
+
+app.mount("/media", StaticFiles(directory=str(MEDIA_ROOT)), name="media")
 
 # Routers
 app.include_router(auth_router)

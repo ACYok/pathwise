@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
@@ -31,22 +31,119 @@ AGENT_CLASSES = {
     "video": VideoGeneratorAgent,
 }
 
+STALE_PENDING_RESOURCE_TASK_AFTER = timedelta(minutes=1)
+STALE_RUNNING_RESOURCE_TASK_AFTER = timedelta(minutes=10)
+
+
+def _is_playable_video_content(content: str | None) -> bool:
+    value = (content or "").strip()
+    if not value:
+        return False
+    if value.startswith("{"):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            parsed = {}
+        if isinstance(parsed, dict):
+            value = str(parsed.get("video_url") or parsed.get("url") or parsed.get("src") or "").strip()
+    return (
+        value.startswith(("http://", "https://", "/media/", "/storage/", "data:video/"))
+        or value.lower().split("?", 1)[0].endswith((".mp4", ".webm", ".mov"))
+    )
+
+
+def _legacy_video_items(db: Session, knowledge_node_id: str, course_id: int) -> list[ResourceItem]:
+    items = db.execute(
+        select(ResourceItem).where(
+            ResourceItem.knowledge_node_id == knowledge_node_id,
+            ResourceItem.course_id == course_id,
+            ResourceItem.resource_type == "video",
+            ResourceItem.status == "published",
+        )
+    ).scalars().all()
+    return [item for item in items if not _is_playable_video_content(item.content)]
+
+
+def _published_resource_types(db: Session, knowledge_node_id: str, course_id: int) -> set[str]:
+    items = db.execute(
+        select(ResourceItem).where(
+            ResourceItem.knowledge_node_id == knowledge_node_id,
+            ResourceItem.course_id == course_id,
+            ResourceItem.status == "published",
+        )
+    ).scalars().all()
+    published: set[str] = set()
+    for item in items:
+        if item.resource_type == "video" and not _is_playable_video_content(item.content):
+            continue
+        published.add(item.resource_type)
+    return published
+
+
+def _missing_resource_types(db: Session, knowledge_node_id: str, course_id: int) -> list[str]:
+    published = _published_resource_types(db, knowledge_node_id, course_id)
+    return [resource_type for resource_type in AGENT_CLASSES if resource_type not in published]
+
+
+def _is_stale_resource_task(task: ResourceTask, now: datetime | None = None) -> bool:
+    if task.status not in {"pending", "running"}:
+        return False
+    if task.created_at is None:
+        return True
+    current_time = now or datetime.now()
+    stale_after = (
+        STALE_PENDING_RESOURCE_TASK_AFTER
+        if task.status == "pending"
+        else STALE_RUNNING_RESOURCE_TASK_AFTER
+    )
+    return task.created_at <= current_time - stale_after
+
+
+def _queue_resource_tasks(
+    db: Session,
+    knowledge_node_id: str,
+    course_id: int,
+    resource_types: list[str],
+) -> None:
+    now = datetime.now()
+    for res_type in resource_types:
+        task = db.execute(
+            select(ResourceTask)
+            .where(
+                ResourceTask.knowledge_node_id == knowledge_node_id,
+                ResourceTask.course_id == course_id,
+                ResourceTask.resource_type == res_type,
+            )
+            .order_by(ResourceTask.id.desc())
+            .limit(1)
+        ).scalars().first()
+        if task is None:
+            task = ResourceTask(
+                knowledge_node_id=knowledge_node_id,
+                course_id=course_id,
+                resource_type=res_type,
+                status="pending",
+                created_at=now,
+            )
+            db.add(task)
+        else:
+            task.status = "pending"
+            task.error_msg = None
+            task.completed_at = None
+            task.created_at = now
+
 
 def generate_resources_background(knowledge_node_id: str, course_id: int,
                                    node_name: str, category: str, description: str,
-                                   profile_context: str = ""):
-    """后台并发生成文档和题库资源。"""
+                                   profile_context: str = "",
+                                   resource_types: list[str] | None = None):
+    """Generate learning resources in a background thread."""
     db = SessionLocal()
+    selected_resource_types = resource_types or list(AGENT_CLASSES.keys())
+    tasks: dict[str, ResourceTask] = {}
     try:
-        # 1. 从知识库检索相关 chunks（带 course_id 过滤）
-        chunk_results = search_knowledge(db, node_name, course_id=course_id, top_k=5)
-        chunk_context = "\n\n".join(
-            [f"---\n{c.get('content', '')}" for c in chunk_results]
-        ) if chunk_results else "暂无相关教材内容"
-
-        # 2. 复用 trigger 创建的 pending task，改为 running
-        tasks = {}
-        for res_type in AGENT_CLASSES:
+        # Mark tasks running before external lookups, so early failures are persisted.
+        for res_type in selected_resource_types:
             existing_task = db.execute(
                 select(ResourceTask).where(
                     ResourceTask.knowledge_node_id == knowledge_node_id,
@@ -68,10 +165,13 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
                 db.add(task)
                 db.flush()
                 tasks[res_type] = task
-
         db.commit()
 
-        # 3. 并发生成资源（doc + quiz 优先，其余异步跟上）
+        chunk_results = search_knowledge(db, node_name, course_id=course_id, top_k=5)
+        chunk_context = "\n\n".join(
+            [f"---\n{c.get('content', '')}" for c in chunk_results]
+        ) if chunk_results else "No related material content"
+
         async def _generate_one(res_type, task):
             agent_cls = AGENT_CLASSES[res_type]
             agent = agent_cls()
@@ -95,19 +195,24 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
         def _save_result(res_type, task, result):
             if result is None:
                 task.status = "error"
-                task.error_msg = "资源生成异常"
+                task.error_msg = "Resource generation failed"
                 db.flush()
                 return
 
             if result.status.value == "error":
                 task.status = "error"
-                task.error_msg = result.error or "未知错误"
+                task.error_msg = result.error or "Unknown error"
                 db.flush()
                 return
 
             data = result.data or {}
             title = data.get("title", f"{node_name} {res_type}")
             content = data.get("content", "")
+            metadata = data.get("metadata")
+
+            if res_type == "video":
+                for stale_item in _legacy_video_items(db, knowledge_node_id, course_id):
+                    stale_item.status = "archived"
 
             item_obj = ResourceItem(
                 task_id=task.id,
@@ -116,9 +221,11 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
                 resource_type=res_type,
                 title=title,
                 content=content,
+                file_path=data.get("file_path"),
+                metadata_json=metadata if isinstance(metadata, dict) else None,
                 status="published",
                 version=1,
-                source_model="deepseek-chat",
+                source_model=data.get("source_model", "deepseek-chat"),
             )
             db.add(item_obj)
 
@@ -141,9 +248,17 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
         loop.close()
     except Exception as e:
         logger.error(f"Resource generation failed for {knowledge_node_id}: {e}")
+        for task in tasks.values():
+            if task.status in {"pending", "running"}:
+                task.status = "error"
+                task.error_msg = str(e)
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("Failed to persist resource generation error state")
     finally:
         db.close()
-
 
 def trigger_resource_generation(
     db: Session,
@@ -156,53 +271,65 @@ def trigger_resource_generation(
 ) -> dict:
     """触发资源生成任务（后台线程执行）。
 
-    如果该节点已有已完成的资源，则跳过。
-    返回当前任务状态。
+    已有任务时会补齐缺失资源；过期的 pending/running 任务会重新入队。
     """
-    # 检查是否已有完成的任务
-    existing = db.execute(
+    all_tasks = db.execute(
         select(ResourceTask).where(
             ResourceTask.knowledge_node_id == knowledge_node_id,
             ResourceTask.course_id == course_id,
-            ResourceTask.status == "completed",
         )
     ).scalars().all()
+    missing_resource_types = _missing_resource_types(db, knowledge_node_id, course_id)
+    legacy_video_items = _legacy_video_items(db, knowledge_node_id, course_id)
 
-    if existing:
-        return {
-            "knowledge_node_id": knowledge_node_id,
-            "status": "already_generated",
-            "message": "该节点资源已生成",
+    if all_tasks:
+        if not missing_resource_types and not legacy_video_items:
+            return {
+                "knowledge_node_id": knowledge_node_id,
+                "status": "already_generated",
+                "message": "该节点资源已生成",
+            }
+
+        fresh_running_types = {
+            task.resource_type
+            for task in all_tasks
+            if task.resource_type in missing_resource_types
+            and task.status in {"pending", "running"}
+            and not _is_stale_resource_task(task)
         }
+        resource_types_to_start = [
+            resource_type for resource_type in missing_resource_types if resource_type not in fresh_running_types
+        ]
 
-    # 检查是否有运行中的任务
-    running = db.execute(
-        select(ResourceTask).where(
-            ResourceTask.knowledge_node_id == knowledge_node_id,
-            ResourceTask.course_id == course_id,
-            ResourceTask.status.in_(["pending", "running"]),
-        ).limit(1)
-    ).scalars().first()
+        if not resource_types_to_start:
+            return {
+                "knowledge_node_id": knowledge_node_id,
+                "status": "generating",
+                "message": "资源正在生成中",
+            }
 
-    if running:
-        return {
-            "knowledge_node_id": knowledge_node_id,
-            "status": "generating",
-            "message": "资源正在生成中",
-        }
+        for item in legacy_video_items:
+            item.status = "archived"
+        _queue_resource_tasks(db, knowledge_node_id, course_id, resource_types_to_start)
+        db.commit()
 
-    # 创建 pending 任务标记
-    for res_type in AGENT_CLASSES:
-        task = ResourceTask(
-            knowledge_node_id=knowledge_node_id,
-            course_id=course_id,
-            resource_type=res_type,
-            status="pending",
+        profile_context = build_resource_profile_context(db, user_id, course_id, knowledge_node_id) if user_id else ""
+        thread = threading.Thread(
+            target=generate_resources_background,
+            args=(knowledge_node_id, course_id, node_name, category, description, profile_context, resource_types_to_start),
+            daemon=True,
         )
-        db.add(task)
+        thread.start()
+        return {
+            "knowledge_node_id": knowledge_node_id,
+            "status": "started",
+            "message": f"正在为 {node_name} 补齐缺失学习资源: {', '.join(resource_types_to_start)}",
+        }
+
+    resource_types_to_start = list(AGENT_CLASSES.keys())
+    _queue_resource_tasks(db, knowledge_node_id, course_id, resource_types_to_start)
     db.commit()
 
-    # 后台线程执行
     profile_context = build_resource_profile_context(db, user_id, course_id, knowledge_node_id) if user_id else ""
     thread = threading.Thread(
         target=generate_resources_background,
@@ -214,7 +341,7 @@ def trigger_resource_generation(
     return {
         "knowledge_node_id": knowledge_node_id,
         "status": "started",
-        "message": f"资源生成已启动，正在为 {node_name} 生成 doc, quiz",
+        "message": f"资源生成已启动，正在为 {node_name} 生成个性化学习资源",
     }
 
 
@@ -235,6 +362,8 @@ def get_node_resources(db: Session, knowledge_node_id: str, course_id: int) -> l
             "resource_type": item.resource_type,
             "title": item.title,
             "content": item.content,
+            "file_path": item.file_path,
+            "metadata_json": item.metadata_json,
             "difficulty": item.difficulty,
             "created_at": item.created_at.isoformat() if item.created_at else None,
         }
@@ -398,6 +527,8 @@ def list_user_path_resources(
             "resource_type": item.resource_type,
             "title": item.title,
             "content": item.content,
+            "file_path": item.file_path,
+            "metadata_json": item.metadata_json,
             "difficulty": item.difficulty,
             "source_model": item.source_model,
             "created_at": item.created_at.isoformat() if item.created_at else None,
@@ -432,6 +563,8 @@ def get_resource_by_id(db: Session, resource_id: int) -> dict | None:
         "resource_type": item.resource_type,
         "title": item.title,
         "content": item.content,
+        "file_path": item.file_path,
+        "metadata_json": item.metadata_json,
         "difficulty": item.difficulty,
         "source_model": item.source_model,
         "created_at": item.created_at.isoformat() if item.created_at else None,
@@ -451,11 +584,20 @@ def get_generation_status(db: Session, knowledge_node_id: str, course_id: int) -
         return {"knowledge_node_id": knowledge_node_id, "status": "not_started"}
 
     statuses = {t.resource_type: t.status for t in tasks}
+    task_errors = {
+        t.resource_type: t.error_msg
+        for t in tasks
+        if t.status == "error" and t.error_msg
+    }
+    stale_tasks = [t.resource_type for t in tasks if _is_stale_resource_task(t)]
     all_completed = all(s == "completed" for s in statuses.values())
     has_error = any(s == "error" for s in statuses.values())
+    has_stale_task = bool(stale_tasks)
 
     return {
         "knowledge_node_id": knowledge_node_id,
-        "status": "completed" if all_completed else ("error" if has_error else "generating"),
+        "status": "completed" if all_completed else ("error" if has_error else ("stale" if has_stale_task else "generating")),
         "tasks": statuses,
+        "task_errors": task_errors,
+        "stale_tasks": stale_tasks,
     }

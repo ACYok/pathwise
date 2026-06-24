@@ -1,5 +1,6 @@
 import sys
 from pathlib import Path
+from datetime import datetime, timedelta
 from unittest.mock import Mock, patch
 
 from sqlalchemy import create_engine
@@ -18,9 +19,15 @@ from app.models.student_profile import Course, StudentProfile
 from app.services.assessment import assess_course
 from app.services.resource import (
     build_resource_profile_context,
+    generate_resources_background,
     get_generation_status,
     get_node_resources,
     list_user_path_resources,
+    trigger_resource_generation,
+)
+from app.services.remotion_video import (
+    build_video_spec,
+    render_video_resource,
 )
 
 
@@ -219,3 +226,230 @@ def test_course_assessment_uses_real_course_name():
 
     assert result["overall_score"] == 90
     assert captured["course_name"] == "操作系统"
+
+
+def test_remotion_video_resource_renders_to_playable_media(tmp_path):
+    llm_text = """
+    ```json
+    {
+      "title": "Linear Regression Video",
+      "subtitle": "Understand prediction with a line",
+      "scenes": [
+        {
+          "heading": "Problem hook",
+          "narration": "We use housing price prediction to understand linear regression.",
+          "visual": "scatter plot and fitted line",
+          "bullets": ["input feature", "prediction target"],
+          "duration_seconds": 6
+        }
+      ]
+    }
+    ```
+    """
+    spec = build_video_spec(llm_text, node_name="Linear Regression", description="Basic machine learning model")
+
+    calls = []
+
+    def fake_run(cmd, cwd, timeout, check, capture_output, text):
+        calls.append((cmd, cwd, timeout, check, capture_output, text))
+        output_path = Path(cmd[-1])
+        output_path.write_bytes(b"fake mp4")
+
+    result = render_video_resource(
+        spec,
+        knowledge_node_id="linear-regression",
+        course_id=2,
+        storage_root=tmp_path / "storage",
+        frontend_dir=tmp_path / "frontend",
+        run_command=fake_run,
+        npm_command="npm",
+    )
+
+    assert result["video_url"].startswith("/media/videos/")
+    assert result["video_url"].endswith(".mp4")
+    assert Path(result["file_path"]).read_bytes() == b"fake mp4"
+    assert Path(result["spec_path"]).exists()
+    assert calls
+    assert calls[0][0][:3] == ["npm", "run", "render:resource-video"]
+
+
+def test_trigger_resource_generation_regenerates_legacy_video_script_resource():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        db.add(ResourceTask(
+            knowledge_node_id="legacy-video-node",
+            course_id=2,
+            resource_type="video",
+            status="completed",
+        ))
+        db.add(ResourceItem(
+            knowledge_node_id="legacy-video-node",
+            course_id=2,
+            resource_type="video",
+            title="Legacy video script",
+            content="# Video Script\nNarration only",
+            status="published",
+        ))
+        db.commit()
+
+        with patch("app.services.resource.threading.Thread") as thread_cls:
+            result = trigger_resource_generation(
+                db,
+                knowledge_node_id="legacy-video-node",
+                course_id=2,
+                user_id=9,
+                node_name="Legacy Video Node",
+            )
+
+        assert result["status"] == "started"
+        assert "video" in thread_cls.call_args.kwargs["args"][-1]
+        task = db.query(ResourceTask).filter_by(
+            knowledge_node_id="legacy-video-node",
+            course_id=2,
+            resource_type="video",
+        ).one()
+        item = db.query(ResourceItem).filter_by(
+            knowledge_node_id="legacy-video-node",
+            course_id=2,
+            resource_type="video",
+        ).one()
+        assert task.status == "pending"
+        assert item.status == "archived"
+        thread_cls.assert_called_once()
+
+
+def test_trigger_resource_generation_restarts_stale_missing_video_resource():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    stale_time = datetime.now() - timedelta(hours=2)
+    with Session(engine) as db:
+        completed_types = ["doc", "quiz", "mindmap", "code"]
+        db.add_all([
+            ResourceTask(
+                knowledge_node_id="stale-video-node",
+                course_id=2,
+                resource_type=resource_type,
+                status="completed",
+            )
+            for resource_type in completed_types
+        ])
+        db.add_all([
+            ResourceItem(
+                knowledge_node_id="stale-video-node",
+                course_id=2,
+                resource_type=resource_type,
+                title=f"{resource_type} resource",
+                content=f"{resource_type} content",
+                status="published",
+            )
+            for resource_type in completed_types
+        ])
+        db.add(ResourceTask(
+            knowledge_node_id="stale-video-node",
+            course_id=2,
+            resource_type="video",
+            status="pending",
+            created_at=stale_time,
+        ))
+        db.commit()
+
+        with patch("app.services.resource.threading.Thread") as thread_cls:
+            result = trigger_resource_generation(
+                db,
+                knowledge_node_id="stale-video-node",
+                course_id=2,
+                user_id=9,
+                node_name="Stale Video Node",
+            )
+
+        assert result["status"] == "started"
+        task = db.query(ResourceTask).filter_by(
+            knowledge_node_id="stale-video-node",
+            course_id=2,
+            resource_type="video",
+        ).one()
+        assert task.status == "pending"
+        assert task.error_msg is None
+        assert task.created_at > stale_time
+        thread_cls.assert_called_once()
+        assert thread_cls.call_args.kwargs["daemon"] is True
+        assert thread_cls.call_args.kwargs["args"][-1] == ["video"]
+
+
+def test_generation_status_marks_stale_running_task():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        db.add(ResourceTask(
+            knowledge_node_id="stale-status-node",
+            course_id=2,
+            resource_type="video",
+            status="running",
+            created_at=datetime.now() - timedelta(minutes=20),
+        ))
+        db.commit()
+
+        status = get_generation_status(db, "stale-status-node", 2)
+
+    assert status["status"] == "stale"
+    assert status["tasks"] == {"video": "running"}
+
+
+def test_generation_status_includes_failed_task_errors():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        db.add(ResourceTask(
+            knowledge_node_id="failed-video-node",
+            course_id=2,
+            resource_type="video",
+            status="error",
+            error_msg="Remotion render failed",
+        ))
+        db.commit()
+
+        status = get_generation_status(db, "failed-video-node", 2)
+
+    assert status["status"] == "error"
+    assert status["tasks"] == {"video": "error"}
+    assert status["task_errors"] == {"video": "Remotion render failed"}
+
+
+def test_background_generation_marks_pending_task_error_when_knowledge_search_fails():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        db.add(ResourceTask(
+            knowledge_node_id="search-fails-node",
+            course_id=2,
+            resource_type="video",
+            status="pending",
+        ))
+        db.commit()
+
+        with patch("app.services.resource.SessionLocal", return_value=db), patch(
+            "app.services.resource.search_knowledge",
+            side_effect=RuntimeError("knowledge backend unavailable"),
+        ):
+            generate_resources_background(
+                knowledge_node_id="search-fails-node",
+                course_id=2,
+                node_name="Search Fails Node",
+                category="",
+                description="",
+                resource_types=["video"],
+            )
+
+        task = db.query(ResourceTask).filter_by(
+            knowledge_node_id="search-fails-node",
+            course_id=2,
+            resource_type="video",
+        ).one()
+        assert task.status == "error"
+        assert "knowledge backend unavailable" in task.error_msg

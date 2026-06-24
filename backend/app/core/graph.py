@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+import time
 from typing import TypedDict
 
 from neo4j import Driver, GraphDatabase, Session
@@ -6,18 +7,46 @@ from neo4j import Driver, GraphDatabase, Session
 from app.core.config import settings
 
 _driver: Driver | None = None
+_driver_failure_until = 0.0
+_driver_failure_message: str | None = None
 
 
 def get_driver() -> Driver:
-    global _driver
-    if _driver is None:
-        _driver = GraphDatabase.driver(
+    global _driver, _driver_failure_until, _driver_failure_message
+    if _driver is not None:
+        return _driver
+
+    now = time.monotonic()
+    if _driver_failure_until > now:
+        retry_after = max(0.0, _driver_failure_until - now)
+        raise RuntimeError(
+            f"Neo4j recently failed; retry after {retry_after:.1f}s. "
+            f"Last error: {_driver_failure_message or 'unknown'}"
+        )
+
+    candidate: Driver | None = None
+    try:
+        candidate = GraphDatabase.driver(
             settings.neo4j_uri,
             auth=(settings.neo4j_user, settings.neo4j_password),
+            connection_timeout=settings.neo4j_connection_timeout_seconds,
         )
-        _driver.verify_connectivity()
+        candidate.verify_connectivity()
+        _driver = candidate
         _ensure_constraints()
-    return _driver
+        _driver_failure_until = 0.0
+        _driver_failure_message = None
+        return _driver
+    except Exception as exc:
+        if candidate is not None:
+            try:
+                candidate.close()
+            except Exception:
+                pass
+        _driver = None
+        _driver_failure_until = time.monotonic() + settings.neo4j_failure_cache_seconds
+        _driver_failure_message = str(exc)
+        raise
 
 
 def _ensure_constraints():

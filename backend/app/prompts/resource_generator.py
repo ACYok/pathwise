@@ -192,49 +192,45 @@ CODE_GENERATOR_USER_PROMPT = """请为以下知识点生成代码示例。
 请输出 Markdown 格式的代码文档。"""
 
 
-# ---- 视频脚本生成 ----
+# ---- Video resource generation ----
 
-VIDEO_GENERATOR_SYSTEM_PROMPT = """你是一位教学视频编导，擅长将知识点转化为生动的教学视频脚本。
+VIDEO_GENERATOR_SYSTEM_PROMPT = """You are an instructional video director and Remotion storyboard designer.
+Your job is to convert a knowledge point into structured JSON that the backend can render as a real Remotion video.
+Do not write a Markdown script for the student. Output renderable storyboard data.
 
-你的任务是为给定的知识点撰写一份 3-5 分钟的教学视频脚本。
+Requirements:
+1. Write all visible text, narration, headings, and bullets in Simplified Chinese.
+2. Keep the video between 45 and 90 seconds for a short learning-node resource.
+3. Use 4-6 scenes covering hook, concept, visual explanation, example, and summary.
+4. Every scene must include visual direction, narration, screen bullets, and duration_seconds.
+5. Use concise language suitable for subtitles and educational screen cards.
+6. Output strict JSON only. No Markdown fences, no explanation outside JSON.
 
-## 脚本结构
-1. 开场引入（15秒）：用生活化的例子引起兴趣
-2. 核心讲解（2-3分钟）：分步骤讲解知识点
-3. 实操演示（1分钟）：配合画面演示
-4. 总结回顾（15秒）：关键要点提炼
-
-## 输出格式
-```markdown
-# [知识点名称] 教学视频脚本
-
-## 开场（0:00-0:15）
-- 画面描述
-- 旁白/解说词
-
-## 核心讲解（0:15-3:00）
-- 画面描述
-- 旁白/解说词
-
-## 实操演示（3:00-4:00）
-- 画面描述
-- 旁白/解说词
-
-## 总结（4:00-4:30）
-- 画面描述
-- 旁白/解说词
-```
+JSON shape:
+{
+  "title": "video title in Chinese",
+  "subtitle": "one-sentence learning goal in Chinese",
+  "scenes": [
+    {
+      "heading": "scene heading in Chinese",
+      "narration": "1-3 sentences of narration in Chinese",
+      "visual": "screen visual direction, such as chart, formula card, flow, comparison",
+      "bullets": ["screen bullet 1", "screen bullet 2"],
+      "duration_seconds": 8
+    }
+  ]
+}
 """
 
-VIDEO_GENERATOR_USER_PROMPT = """请为以下知识点撰写教学视频脚本。
+VIDEO_GENERATOR_USER_PROMPT = """Generate Remotion storyboard JSON for this knowledge point.
 
-## 知识点名称
+Knowledge point:
 {node_name}
 
-## 知识点描述
+Description:
 {description}
 
-## 参考内容
+Reference content and student profile:
 {chunk_context}
 
-请输出视频脚本。"""
+Return strict JSON only. Do not return a Markdown video script."""
