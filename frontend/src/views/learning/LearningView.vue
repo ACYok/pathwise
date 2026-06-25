@@ -64,7 +64,6 @@ const latestCompletedNode = computed(() =>
   [...completedNodes.value].sort((a, b) => b.order_index - a.order_index)[0] || null,
 );
 const primaryActionNode = computed(() => currentNode.value || latestCompletedNode.value);
-const reviewNodes = computed(() => [...completedNodes.value].sort((a, b) => b.order_index - a.order_index).slice(0, 6));
 const lockedCount = computed(() =>
   (path.value?.nodes.filter((node) => node.status === "locked").length || 0)
   + (path.value?.candidate_nodes?.length || 0),
@@ -127,7 +126,7 @@ const currentIndex = computed(() => {
 });
 const nextNode = computed(() => {
   if (!path.value || currentIndex.value < 0) return null;
-  return path.value.nodes.slice(currentIndex.value + 1).find((node) => node.status !== "passed" && node.status !== "completed") || null;
+  return path.value.nodes.slice(currentIndex.value + 1).find((node) => !isCompletedLearningNode(node)) || null;
 });
 const currentLearningTasks = computed(() => {
   const status = currentNode.value?.status || "";
@@ -338,11 +337,11 @@ onMounted(async () => {
         <div class="dashboard-grid">
           <section class="graph-card surface">
             <div class="section-head">
-              <div><h2>知识图谱 · 学习路径</h2><p>只展示当前与接下来要学习的知识节点</p></div>
+              <div><h2>知识图谱 · 学习路径</h2><p>展示已学回顾、当前学习与后续知识节点</p></div>
               <span class="path-window">{{ learningPathRoute.nodes.length }} 个路径节点</span>
             </div>
             <div class="graph-legend">
-              <span><i class="dot learning" />当前学习</span><span><i class="dot reinforcement" />补强练习</span><span><i class="dot locked" />后续节点</span><span><i class="dot candidate" />候选路径</span>
+              <span><i class="dot review" />已学回顾</span><span><i class="dot learning" />当前学习</span><span><i class="dot reinforcement" />补强练习</span><span><i class="dot locked" />后续节点</span><span><i class="dot candidate" />候选路径</span>
             </div>
             <div class="path-route-stage">
               <a-empty v-if="!learningPathRoute.nodes.length" description="暂无后续学习节点" class="graph-empty" />
@@ -352,7 +351,7 @@ onMounted(async () => {
                   :viewBox="`0 0 ${learningPathRoute.width} ${learningPathRoute.height}`"
                   :style="{ minWidth: `${learningPathRoute.width}px` }"
                   role="img"
-                  aria-label="当前与后续学习路径"
+                  aria-label="已学、当前与后续学习路径"
                 >
                   <defs>
                     <marker id="route-arrow" markerWidth="12" markerHeight="12" refX="9" refY="6" orient="auto">
@@ -369,7 +368,7 @@ onMounted(async () => {
                   <g
                     v-for="node in learningPathRoute.nodes"
                     :key="node.id"
-                    :class="['route-node', node.status, { clickable: node.status === 'learning' || node.status === 'reinforcement' }]"
+                    :class="['route-node', node.status, { clickable: node.status === 'review' || node.status === 'learning' || node.status === 'reinforcement' }]"
                     :transform="`translate(${node.x}, ${node.y})`"
                     @click="handlePathRouteNodeClick(node)"
                   >
@@ -378,7 +377,7 @@ onMounted(async () => {
                     <circle class="route-core" r="34" />
                     <text class="route-seq" y="-4" text-anchor="middle">{{ node.sequence }}</text>
                     <text class="route-status" y="16" text-anchor="middle">
-                      {{ node.status === "reinforcement" ? "补强中" : node.status === "learning" ? "学习中" : node.status === "candidate" ? "候选" : "待解锁" }}
+                      {{ node.status === "review" ? "回顾" : node.status === "reinforcement" ? "补强中" : node.status === "learning" ? "学习中" : node.status === "candidate" ? "候选" : "待解锁" }}
                     </text>
                     <text class="route-label" y="64" text-anchor="middle">{{ node.label }}</text>
                     <text class="route-meta" y="86" text-anchor="middle">
@@ -432,14 +431,6 @@ onMounted(async () => {
               <div v-if="nextNode" class="next-node"><span>下一步</span><b>{{ nextNode.knowledge_node_name }}</b><RocketOutlined /></div>
             </template>
             <a-empty v-else description="当前课程已完成" />
-            <div v-if="reviewNodes.length" class="review-list">
-              <div class="review-list-head"><h3>已学回顾</h3><span>不改变学习进度</span></div>
-              <button v-for="item in reviewNodes" :key="item.id" @click="goToStudy(item)">
-                <CheckCircleFilled />
-                <span>{{ item.knowledge_node_name }}</span>
-                <b>回顾</b>
-              </button>
-            </div>
           </aside>
 
           <section class="diagnosis-card surface">
@@ -515,7 +506,7 @@ onMounted(async () => {
 .section-head h2 { margin: 0; font-size: 19px; }.section-head p { margin: 4px 0 0; font-size: 12px; }.section-head.compact { align-items: flex-start; }
 .path-window { padding: 4px 10px; color: #247a4f; background: #edf7f1; border: 1px solid #cfe6d8; border-radius: 999px; font-size: 12px; }
 .graph-legend { justify-content: flex-end; gap: 18px; margin-bottom: 10px; color: #718078; font-size: 12px; }
-.dot { width: 8px; height: 8px; display: inline-block; margin-right: 5px; border-radius: 50%; }.dot.mastered { background: #35a667; }.dot.learning { background: #ef9b24; }.dot.reinforcement { background: #e07b16; }.dot.locked { background: #aeb8b2; }.dot.candidate { background: #3498db; }
+.dot { width: 8px; height: 8px; display: inline-block; margin-right: 5px; border-radius: 50%; }.dot.mastered { background: #35a667; }.dot.review { background: #4b9b6d; }.dot.learning { background: #ef9b24; }.dot.reinforcement { background: #e07b16; }.dot.locked { background: #aeb8b2; }.dot.candidate { background: #3498db; }
 .path-route-stage { height: 430px; position: relative; overflow: hidden; background: radial-gradient(circle at 1px 1px, #dfe8e3 1px, transparent 0) 0 0 / 28px 28px, #fbfcfd; border: 1px solid #edf1ef; border-radius: 10px; }
 .path-route-scroll { width: 100%; height: 100%; overflow-x: auto; overflow-y: hidden; }
 .path-route-svg { width: 100%; height: 100%; display: block; }
@@ -528,6 +519,7 @@ onMounted(async () => {
 .route-status { fill: #7b8982; font-size: 12px; }
 .route-label { fill: #18241e; font-size: 14px; font-weight: 700; }
 .route-meta { fill: #7a8880; font-size: 12px; }
+.route-node.review .route-ring { stroke: rgba(75, 155, 109, .20); }.route-node.review .route-core { stroke: #4b9b6d; }.route-node.review .route-seq, .route-node.review .route-status { fill: #28764e; }
 .route-node.learning .route-ring { stroke: rgba(22, 134, 83, .22); }.route-node.learning .route-core { stroke: #168653; }.route-node.learning .route-seq, .route-node.learning .route-status { fill: #168653; }
 .route-node.reinforcement .route-ring { stroke: rgba(224, 123, 22, .24); }.route-node.reinforcement .route-core { stroke: #e07b16; }.route-node.reinforcement .route-seq, .route-node.reinforcement .route-status { fill: #c8640d; }
 .route-node.candidate .route-ring { stroke: rgba(52, 152, 219, .18); }.route-node.candidate .route-core { stroke: #5ba6d8; }.route-node.candidate .route-seq, .route-node.candidate .route-status { fill: #2d7fb6; }
@@ -536,7 +528,6 @@ onMounted(async () => {
 .current-progress { gap: 12px; margin-bottom: 18px; color: #168653; }.current-progress i { flex: 1; height: 6px; background: #e6ece8; border-radius: 6px; overflow: hidden; }.current-progress em { display: block; width: 65%; height: 100%; background: #168653; }
 .task-list { border: 1px solid #e1e8e4; border-radius: 9px; overflow: hidden; }.task-list div { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 8px; min-height: 48px; padding: 0 12px; border-bottom: 1px solid #edf1ef; color: #68766e; }.task-list div:last-child { border: 0; }.task-list b { font-size: 12px; font-weight: 500; }.task-list .done { color: #168653; }.task-list .active { color: #168653; background: #f2faf5; }.task-num { width: 20px; height: 20px; display: grid; place-items: center; color: #fff; background: #168653; border-radius: 50%; font-size: 11px; }
 .current-meta { color: #7c8982; font-size: 12px; }.personal-plan { margin: 12px 0 14px; padding: 12px; background: #f5fbf7; border: 1px solid #dbeae2; border-radius: 8px; }.personal-plan h4 { margin: 8px 0 4px; font-size: 15px; }.personal-plan > span { color: #168653; font-size: 12px; }.personal-plan p { margin: 8px 0; color: #405047; line-height: 1.65; }.personal-plan div { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }.personal-plan .task-identity span { color: #168653; font-size: 12px; }.personal-plan ol { margin: 8px 0; padding-left: 18px; color: #405047; line-height: 1.7; }.personal-plan b { color: #5f6d65; font-size: 12px; }.personal-plan i { padding: 2px 8px; color: #17663f; background: #fff; border: 1px solid #cfe3d7; border-radius: 999px; font-style: normal; font-size: 12px; }.personal-plan small { display: block; margin-top: 8px; color: #627167; }.next-node { gap: 10px; margin-top: 12px; padding: 12px; border: 1px solid #e2e9e5; border-radius: 8px; }.next-node span { color: #7c8982; }.next-node b { flex: 1; }
-.review-list { margin-top: 16px; padding-top: 14px; border-top: 1px solid #e8edea; } .review-list-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; } .review-list-head h3 { margin: 0; font-size: 15px; } .review-list-head span { color: #7a8880; font-size: 12px; } .review-list button { width: 100%; min-height: 38px; display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 0 10px; color: #506057; background: #f7faf8; border: 1px solid #e1e8e4; border-radius: 7px; cursor: pointer; } .review-list button + button { margin-top: 7px; } .review-list button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; } .review-list button b { color: #168653; font-size: 12px; }
 .diagnosis-card { min-height: 300px; }.diagnosis-body { display: grid; grid-template-columns: 1fr 1.15fr; gap: 26px; }.diagnosis-body h3 { margin: 0 0 14px; font-size: 15px; }.weakness { padding-right: 24px; border-right: 1px solid #e8edea; }.score-row { display: grid; grid-template-columns: 90px 1fr 40px; align-items: center; gap: 10px; margin: 13px 0; color: #59675f; }.score-row i { height: 6px; background: #e8ecea; border-radius: 8px; overflow: hidden; }.score-row em { display: block; height: 100%; background: #ef9b24; border-radius: inherit; }
 .recommendations > div { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 8px; min-height: 42px; border-bottom: 1px solid #edf1ef; }.recommendations button { padding: 4px 12px; color: #168653; background: #fff; border: 1px solid #8bc4a5; border-radius: 6px; cursor: pointer; }
 .ai-tip { margin-top: 16px; padding: 11px 14px; color: #815515; background: #fff8e9; border: 1px solid #f2d8a6; border-radius: 8px; }.ai-tip b { color: #e78512; }

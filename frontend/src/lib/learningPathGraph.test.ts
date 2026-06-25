@@ -33,7 +33,7 @@ function pathNode(overrides: Partial<PathNode>): PathNode {
 }
 
 describe("buildLearningPathGraph", () => {
-  it("keeps only current and upcoming path nodes", () => {
+  it("keeps completed nodes in the path as reviewable history", () => {
     const path = {
       id: 1,
       user_id: 1,
@@ -93,13 +93,15 @@ describe("buildLearningPathGraph", () => {
 
     const result = buildLearningPathGraph({ path, graph, currentNodeId: "active", limit: 6, courseId: 1 });
 
-    expect(result.nodes.map((node) => node.id)).toEqual(["active", "locked", "candidate"]);
+    expect(result.nodes.map((node) => node.id)).toEqual(["done", "active", "locked", "candidate"]);
     expect(result.edges.map((edge) => `${edge.source}->${edge.target}`)).toEqual([
+      "done->active",
       "active->locked",
       "locked->candidate",
     ]);
-    expect(result.nodes[0].mastery_status).toBe("learning");
-    expect(result.nodes[1].mastery_status).toBe("not_started");
+    expect(result.nodes[0].mastery_status).toBe("mastered");
+    expect(result.nodes[1].mastery_status).toBe("learning");
+    expect(result.nodes[2].mastery_status).toBe("not_started");
   });
 
   it("does not create pseudo chapter names for path-only nodes", () => {
@@ -132,6 +134,36 @@ describe("buildLearningPathGraph", () => {
 });
 
 describe("buildLearningPathRoute", () => {
+  it("renders completed path nodes as review nodes before the current node", () => {
+    const path = {
+      id: 1,
+      user_id: 1,
+      course_id: 1,
+      status: "active",
+      nodes: [
+        pathNode({ id: 1, knowledge_node_id: "linear-regression", knowledge_node_name: "过参数线性回归", status: "passed" }),
+        pathNode({ id: 2, knowledge_node_id: "training-set", knowledge_node_name: "训练集", status: "completed", order_index: 1 }),
+        pathNode({ id: 3, knowledge_node_id: "loss-function", knowledge_node_name: "损失函数", status: "branch_passed", order_index: 2 }),
+        pathNode({ id: 4, knowledge_node_id: "mcdiarmid", knowledge_node_name: "McDiarmid 不等式", status: "active", order_index: 3 }),
+      ],
+      chapters: [],
+      candidate_nodes: [],
+      path_version: 1,
+      summary: "",
+      created_at: null,
+    } as LearningPath;
+
+    const route = buildLearningPathRoute({ path, graph: { nodes: [], edges: [] }, currentNodeId: "mcdiarmid", limit: 8 });
+
+    expect(route.nodes.map((node) => node.fullLabel)).toEqual(["过参数线性回归", "训练集", "损失函数", "McDiarmid 不等式"]);
+    expect(route.nodes.map((node) => node.sequence)).toEqual([1, 2, 3, 4]);
+    expect(route.nodes.map((node) => node.status)).toEqual(["review", "review", "review", "learning"]);
+    expect(route.edges.map((edge) => `${edge.source}->${edge.target}`)).toEqual([
+      "linear-regression->training-set",
+      "training-set->loss-function",
+      "loss-function->mcdiarmid",
+    ]);
+  });
   it("uses personalized Chinese titles and hides raw technical ids", () => {
     const path = {
       id: 1,

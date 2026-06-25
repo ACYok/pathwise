@@ -9,7 +9,7 @@ interface BuildLearningPathGraphOptions {
   courseId?: number;
 }
 
-export type LearningPathRouteStatus = "learning" | "reinforcement" | "locked" | "candidate";
+export type LearningPathRouteStatus = "review" | "learning" | "reinforcement" | "locked" | "candidate";
 
 export interface LearningPathRouteNode {
   id: string;
@@ -119,12 +119,22 @@ function isKnownToGraph(nodeId: string, graphNodeMap: Map<string, GraphNode>): b
   return graphNodeMap.size === 0 || graphNodeMap.has(nodeId);
 }
 function getVisiblePathNodes(path: LearningPath, currentNodeId?: string | null, limit = 8) {
-  const pendingNodes = path.nodes.filter((node) => !finishedStatuses.has(node.status));
+  const orderedNodes = [...path.nodes].sort((a, b) => a.order_index - b.order_index || a.id - b.id);
   const foundIndex = currentNodeId
-    ? pendingNodes.findIndex((node) => node.knowledge_node_id === currentNodeId)
+    ? orderedNodes.findIndex((node) => node.knowledge_node_id === currentNodeId)
     : 0;
-  const startIndex = foundIndex >= 0 ? foundIndex : 0;
-  return pendingNodes.slice(startIndex, startIndex + limit);
+  if (foundIndex < 0) return orderedNodes.slice(0, limit);
+
+  const contextBeforeCurrent = Math.max(0, Math.floor(limit / 2) - 1);
+  const maxStartIndex = Math.max(0, orderedNodes.length - limit);
+  const startIndex = Math.min(Math.max(0, foundIndex - contextBeforeCurrent), maxStartIndex);
+  return orderedNodes.slice(startIndex, startIndex + limit);
+}
+
+function getPathNodeMastery(node: PathNode) {
+  if (finishedStatuses.has(node.status)) return { score: 100, status: "mastered" };
+  if (learningStatuses.has(node.status)) return { score: 50, status: "learning" };
+  return { score: 0, status: "not_started" };
 }
 
 function pathNodeToGraphNode(
@@ -138,6 +148,7 @@ function pathNodeToGraphNode(
     [node.task_profile?.task_title, node.knowledge_node_name, graphNode?.name],
     index,
   );
+  const mastery = getPathNodeMastery(node);
   return {
     id: node.knowledge_node_id,
     name,
@@ -146,8 +157,8 @@ function pathNodeToGraphNode(
     course_id: graphNode?.course_id ?? courseId,
     chapter_name: node.chapter_name || graphNode?.chapter_name || "",
     chapter_order: graphNode?.chapter_order ?? node.order_index,
-    mastery_score: learningStatuses.has(node.status) ? 50 : 0,
-    mastery_status: learningStatuses.has(node.status) ? "learning" : "not_started",
+    mastery_score: mastery.score,
+    mastery_status: mastery.status,
   };
 }
 
@@ -185,17 +196,18 @@ function pathNodeToRouteNode(
     [node.task_profile?.task_title, node.knowledge_node_name, graphNode?.name],
     index,
   );
+  const isReview = finishedStatuses.has(node.status);
   const isReinforcement = node.status === "branching";
   const fullLabel = isReinforcement ? `补强练习：${baseLabel}` : baseLabel;
   return {
     id: node.knowledge_node_id,
     pathNodeId: node.id,
     branchId: node.branch_id,
-    sequence: index + 1,
+    sequence: node.order_index + 1,
     label: compactLabel(fullLabel),
     fullLabel,
     category: isReinforcement ? "reinforcement" : node.category || graphNode?.category || "concept",
-    status: isReinforcement ? "reinforcement" : learningStatuses.has(node.status) ? "learning" : "locked",
+    status: isReview ? "review" : isReinforcement ? "reinforcement" : learningStatuses.has(node.status) ? "learning" : "locked",
     strategy: isReinforcement ? "reinforce" : node.personalization_strategy || node.task_profile?.task_type,
     durationMinutes: node.suggested_duration_minutes,
     reason: isReinforcement
@@ -216,7 +228,7 @@ function candidateToRouteNode(
   );
   return {
     id: node.knowledge_node_id,
-    sequence: index + 1,
+    sequence: node.order_index + 1,
     label: compactLabel(fullLabel),
     fullLabel,
     category: node.category || graphNode?.category || "concept",
