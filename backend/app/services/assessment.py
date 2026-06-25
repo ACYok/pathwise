@@ -193,7 +193,7 @@ def evaluate_branch_with_llm(
     通过 → 原始节点 passed，解锁下一个节点。
     不通过 → 复用当前分支，根据薄弱点重新生成个性化补强内容。
     """
-    from app.services.path_planner import _pass_node
+    from app.services.path_planner import _mark_node_branching_for_pending_branch, _pass_node
 
     branch = db.get(LearningPathBranch, branch_id)
     if not branch:
@@ -209,9 +209,11 @@ def evaluate_branch_with_llm(
     if not path or path.user_id != user_id:
         return {"error": "无权操作此分支", "status": "forbidden"}
 
-    if node.status != "branching":
-        return {"error": f"节点状态为 {node.status}，不在补强中", "status": "invalid_status"}
+    if branch.status != "pending":
+        return {"error": f"分支状态为 {branch.status}，无法继续评估", "status": "invalid_status"}
 
+    _mark_node_branching_for_pending_branch(node)
+    db.flush()
     # 查画像
     profile = db.execute(
         select(StudentProfile).where(StudentProfile.user_id == user_id)
@@ -245,6 +247,8 @@ def evaluate_branch_with_llm(
 
     eval_data = result.data if result.data else {}
     _record_mastery_after_eval(db, user_id, path.course_id, node.knowledge_node_id, eval_data)
+    _mark_node_branching_for_pending_branch(node)
+    db.flush()
 
     if eval_data.get("passed"):
         # 通过 → 标记分支完成，原始节点 passed，解锁下一个 + 动态调整路径

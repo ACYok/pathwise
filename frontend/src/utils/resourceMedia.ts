@@ -1,12 +1,18 @@
 export interface VideoLikeResource {
   content?: string | null;
+  metadata_json?: Record<string, unknown> | null;
+}
+
+function readVideoUrlFromRecord(record?: Record<string, unknown> | null): string {
+  if (!record) return "";
+  const value = record.video_url || record.url || record.src;
+  return typeof value === "string" ? value.trim() : "";
 }
 
 function readVideoUrlFromJson(content: string): string {
   try {
     const parsed = JSON.parse(content) as Record<string, unknown>;
-    const value = parsed.video_url || parsed.url || parsed.src;
-    return typeof value === "string" ? value.trim() : "";
+    return readVideoUrlFromRecord(parsed);
   } catch {
     return "";
   }
@@ -18,8 +24,8 @@ function isPlayableVideoUrl(value: string): boolean {
 
 export function getResourceVideoUrl(resource?: VideoLikeResource | null): string {
   const content = resource?.content?.trim() || "";
-  if (!content) return "";
+  const fromMetadata = readVideoUrlFromRecord(resource?.metadata_json);
   const fromJson = content.startsWith("{") ? readVideoUrlFromJson(content) : "";
-  const url = fromJson || content;
+  const url = fromMetadata || fromJson || content;
   return isPlayableVideoUrl(url) ? url : "";
 }

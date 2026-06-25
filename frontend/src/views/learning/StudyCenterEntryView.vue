@@ -25,7 +25,10 @@ onMounted(async () => {
     const { data } = await getCurrentPath(courseId);
     const current = data.code === 0 && data.data ? findCurrentNode(data.data.nodes) : null;
     if (current) {
-      router.replace(`/learning/${courseId}/node/${current.id}`);
+      router.replace({
+        path: `/learning/${courseId}/node/${current.id}`,
+        query: current.status === "branching" ? { branch: "1" } : undefined,
+      });
       return;
     }
   } catch {

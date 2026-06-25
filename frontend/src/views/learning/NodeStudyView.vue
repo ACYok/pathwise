@@ -51,7 +51,7 @@ const router = useRouter();
 const courseStore = useCourseStore();
 const courseId = computed(() => Number(route.params.courseId) || 0);
 const nodeId = computed(() => Number(route.params.nodeId));
-const isBranch = computed(() => route.query.branch === "1");
+const isBranch = computed(() => route.query.branch === "1" || node.value?.status === "branching");
 
 const loading = ref(true);
 const node = ref<PathNode | null>(null);

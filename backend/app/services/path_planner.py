@@ -841,8 +841,11 @@ def evaluate_branch(db: Session, user_id: int, branch_id: int, result: str) -> d
     if not path or path.user_id != user_id:
         return {"error": "无权操作此分支", "status": "forbidden"}
 
-    if node.status != "branching":
-        return {"error": f"节点状态为 {node.status}，不在补强中", "status": "invalid_status"}
+    if branch.status != "pending":
+        return {"error": f"分支状态为 {branch.status}，无法继续评估", "status": "invalid_status"}
+
+    _mark_node_branching_for_pending_branch(node)
+    db.flush()
 
     if result not in ("passed", "need_reinforce"):
         return {"error": f"无效的评价结果: {result}", "status": "invalid_result"}
@@ -852,6 +855,7 @@ def evaluate_branch(db: Session, user_id: int, branch_id: int, result: str) -> d
         db.flush()
         return _pass_node(db, user_id, node, path)
     else:
+        db.commit()
         return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
 
 
@@ -887,6 +891,15 @@ def get_course_progress(db: Session, user_id: int, course_id: int) -> dict:
 
 
 # ---- 内部函数 ----
+
+
+def _mark_node_branching_for_pending_branch(node: LearningPathNode) -> bool:
+    """将存在待完成补强分支的原节点恢复到补强中状态。"""
+    if node.status == "branching":
+        return False
+    node.status = "branching"
+    node.completed_at = None
+    return True
 
 
 def _pass_node(db: Session, user_id: int, node: LearningPathNode, path) -> dict:
@@ -1046,15 +1059,18 @@ def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPa
             pass
 
         # 检查是否有活跃的补强分支
-        if n.status == "branching":
-            branch = db.execute(
-                select(LearningPathBranch).where(
-                    LearningPathBranch.node_id == n.id,
-                    LearningPathBranch.status == "pending",
-                )
-            ).scalar_one_or_none()
-            if branch:
-                branch_id = branch.id
+        branch = db.execute(
+            select(LearningPathBranch)
+            .where(
+                LearningPathBranch.node_id == n.id,
+                LearningPathBranch.status == "pending",
+            )
+            .order_by(LearningPathBranch.id.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+        if branch:
+            branch_id = branch.id
+        response_status = "branching" if branch else n.status
 
         node_list.append({
             "id": n.id,
@@ -1064,7 +1080,7 @@ def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPa
             "description": description,
             "chapter_name": chapter_name,
             "order_index": n.order_index,
-            "status": n.status,
+            "status": response_status,
             "suggested_duration_minutes": n.suggested_duration_minutes,
             "node_source": n.node_source or "initial",
             "depth": n.depth or "standard",

@@ -55,7 +55,7 @@ class LearningPathNode(Base):
     path_id = Column(Integer, ForeignKey("learning_path.id"), nullable=False, index=True)
     knowledge_node_id = Column(String(200), nullable=False)  # Neo4j KnowledgeNode.node_id
     order_index = Column(Integer, nullable=False)
-    status = Column(String(20), default="locked")  # locked/active/evaluating/passed/branch_passed/completed
+    status = Column(String(20), default="locked")  # locked/active/evaluating/branching/passed/completed
     suggested_duration_minutes = Column(Integer, default=30)
     node_source = Column(String(20), default="initial")  # initial / adjusted / reinforced
     depth = Column(String(20), default="standard")  # basic / standard / deep

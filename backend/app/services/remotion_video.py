@@ -16,6 +16,18 @@ DEFAULT_FRONTEND_DIR = PROJECT_ROOT / "frontend"
 
 RunCommand = Callable[..., Any]
 
+_PLACEHOLDER_TEXTS = {
+    "?",
+    "??",
+    "???",
+    "todo",
+    "tbd",
+    "placeholder",
+    "core concept",
+    "concept visual",
+    "title card with key points",
+}
+
 
 def _extract_json(text: str) -> dict[str, Any] | None:
     content = (text or "").strip()
@@ -29,11 +41,18 @@ def _extract_json(text: str) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+def _is_placeholder_text(value: str) -> bool:
+    text = value.strip()
+    if not text:
+        return True
+    return text.lower() in _PLACEHOLDER_TEXTS or set(text) <= {"?", "？"}
+
+
 def _coerce_text(value: Any, fallback: str = "") -> str:
     if value is None:
         return fallback
     text = str(value).strip()
-    return text or fallback
+    return fallback if _is_placeholder_text(text) else text
 
 
 def _coerce_duration(value: Any, fallback: int = 8) -> int:
@@ -44,39 +63,71 @@ def _coerce_duration(value: Any, fallback: int = 8) -> int:
     return max(4, min(duration, 18))
 
 
+def _default_scenes(node_name: str, description: str) -> list[dict[str, Any]]:
+    return [
+        {
+            "heading": f"{node_name}：先看学习目标",
+            "narration": description or f"在智学学习中心，我们先抓住 {node_name} 的核心问题，再用例子把关键步骤串起来。",
+            "visual": "智学学习中心知识卡片，突出本节目标与关键路径",
+            "bullets": [node_name, "核心概念", "应用场景"],
+            "duration_seconds": 10,
+        },
+        {
+            "heading": "关键概念拆解",
+            "narration": f"把 {node_name} 拆成定义、条件和常见误区三部分，先建立稳定的理解框架。",
+            "visual": "三栏结构图，依次展示定义、条件、误区",
+            "bullets": ["定义", "条件", "误区"],
+            "duration_seconds": 10,
+        },
+        {
+            "heading": "跟着例子走一遍",
+            "narration": "通过一个小例题把抽象概念落到具体步骤，帮助你判断自己是否真正会用。",
+            "visual": "例题演算卡片，步骤从左到右推进",
+            "bullets": ["读题", "建模", "验证"],
+            "duration_seconds": 10,
+        },
+        {
+            "heading": "本节收束",
+            "narration": "最后回到学习目标，确认你需要带走的结论和下一步练习方向。",
+            "visual": "学习中心总结面板，勾选本节要点",
+            "bullets": ["记住结论", "完成练习", "更新掌握度"],
+            "duration_seconds": 10,
+        },
+    ]
+
+
 def build_video_spec(llm_text: str, node_name: str, description: str = "") -> dict[str, Any]:
     """Build a safe Remotion storyboard spec from LLM output."""
     parsed = _extract_json(llm_text) or {}
     scenes = parsed.get("scenes") if isinstance(parsed.get("scenes"), list) else []
     normalized_scenes: list[dict[str, Any]] = []
 
-    for index, raw_scene in enumerate(scenes[:6], start=1):
+    for raw_scene in scenes[:6]:
         if not isinstance(raw_scene, dict):
             continue
         bullets = raw_scene.get("bullets")
         if not isinstance(bullets, list):
             bullets = []
+        clean_bullets = [_coerce_text(item) for item in bullets[:4]]
+        clean_bullets = [item for item in clean_bullets if item]
         normalized_scenes.append({
-            "heading": _coerce_text(raw_scene.get("heading"), f"?? {index}"),
-            "narration": _coerce_text(raw_scene.get("narration"), description or node_name),
-            "visual": _coerce_text(raw_scene.get("visual"), "concept visual"),
-            "bullets": [_coerce_text(item) for item in bullets[:4] if _coerce_text(item)],
+            "heading": _coerce_text(raw_scene.get("heading"), f"{node_name}：先看学习目标"),
+            "narration": _coerce_text(
+                raw_scene.get("narration"),
+                description or f"在智学学习中心，我们先抓住 {node_name} 的核心问题，再用例子把关键步骤串起来。",
+            ),
+            "visual": _coerce_text(raw_scene.get("visual"), "智学学习中心知识卡片，突出本节目标与关键路径"),
+            "bullets": clean_bullets,
             "duration_seconds": _coerce_duration(raw_scene.get("duration_seconds"), 8),
         })
 
     if not normalized_scenes:
-        normalized_scenes = [{
-            "heading": "Core concept",
-            "narration": description or f"This video explains the key ideas of {node_name}.",
-            "visual": "title card with key points",
-            "bullets": [node_name, "concept", "example"],
-            "duration_seconds": 10,
-        }]
+        normalized_scenes = _default_scenes(node_name, description)
 
     duration_seconds = sum(scene["duration_seconds"] for scene in normalized_scenes)
     return {
-        "title": _coerce_text(parsed.get("title"), f"{node_name} teaching video"),
-        "subtitle": _coerce_text(parsed.get("subtitle"), description or "personalized learning resource"),
+        "title": _coerce_text(parsed.get("title"), f"智学学习中心：{node_name} 教学视频"),
+        "subtitle": _coerce_text(parsed.get("subtitle"), f"智学学习中心 · {description or f'用一段短视频梳理 {node_name} 的核心脉络'}"),
         "node_name": node_name,
         "description": description,
         "fps": 30,
@@ -151,5 +202,8 @@ def render_video_resource(
         "spec_path": str(spec_path),
         "duration_seconds": spec.get("duration_seconds", 0),
         "renderer": "remotion",
+        "title": spec.get("title"),
+        "subtitle": spec.get("subtitle"),
+        "node_name": spec.get("node_name"),
         "spec": spec,
     }

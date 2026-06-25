@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -12,11 +13,11 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.core.database import Base
 from app.models.assessment import CourseLearningAssessment, FeedbackEvent
-from app.models.learning_path import LearningPath, LearningPathNode
+from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode
 from app.models.knowledge_point import CourseKnowledgePoint  # noqa: F401
 from app.models.resource import ResourceItem, ResourceTask
 from app.models.student_profile import Course, StudentProfile
-from app.services.assessment import assess_course
+from app.services.assessment import assess_course, evaluate_branch_with_llm
 from app.services.resource import (
     build_resource_profile_context,
     generate_resources_background,
@@ -29,6 +30,7 @@ from app.services.remotion_video import (
     build_video_spec,
     render_video_resource,
 )
+from app.services.path_planner import _build_path_response
 
 
 def test_node_resources_are_scoped_by_course():
@@ -271,6 +273,170 @@ def test_remotion_video_resource_renders_to_playable_media(tmp_path):
     assert Path(result["spec_path"]).exists()
     assert calls
     assert calls[0][0][:3] == ["npm", "run", "render:resource-video"]
+
+
+def test_build_video_spec_uses_zhixue_chinese_defaults_without_placeholders():
+    spec = build_video_spec(
+        '{"scenes":[{"bullets":["??","  ","观察变化"],"duration_seconds":6}]}',
+        node_name="梯度下降",
+        description="理解机器学习中的参数更新过程",
+    )
+
+    serialized = json.dumps(spec, ensure_ascii=False)
+    assert "智学" in spec["title"]
+    assert "学习中心" in spec["subtitle"]
+    assert "??" not in serialized
+    assert "Core concept" not in serialized
+    assert "concept visual" not in serialized
+    assert "teaching video" not in serialized
+    assert spec["scenes"][0]["heading"] == "梯度下降：先看学习目标"
+    assert spec["scenes"][0]["visual"] == "智学学习中心知识卡片，突出本节目标与关键路径"
+    assert spec["scenes"][0]["bullets"] == ["观察变化"]
+
+
+def test_branch_evaluation_allows_pending_branch_when_source_node_already_passed():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        path = LearningPath(user_id=9, course_id=2, status="active")
+        db.add(path)
+        db.flush()
+        node = LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="linear-regression",
+            order_index=0,
+            status="passed",
+        )
+        db.add(node)
+        db.flush()
+        branch = LearningPathBranch(node_id=node.id, status="pending", reason='{"weak_points":["review"]}')
+        db.add(branch)
+        db.commit()
+
+        async def fake_run(self, agent_input):
+            class Result:
+                class Status:
+                    value = "done"
+
+                status = Status()
+                data = {
+                    "passed": True,
+                    "score": 86,
+                    "dimension_scores": {"overall_mastery": 86},
+                    "understanding_summary": "Branch review passed",
+                    "weak_points": [],
+                    "recommendation": "Continue",
+                }
+
+            return Result()
+
+        with (
+            patch("app.services.assessment.NodeEvaluationAgent.run", new=fake_run),
+            patch("app.services.assessment._get_node_name", return_value="Linear Regression"),
+            patch("app.services.assessment.search_knowledge", return_value=[]),
+            patch("app.services.path_planner.get_graph_data", return_value={"nodes": [], "edges": []}),
+            patch("app.services.path_planner.adjust_path_after_evaluation", return_value=None),
+        ):
+            result = evaluate_branch_with_llm(
+                db,
+                user_id=9,
+                branch_id=branch.id,
+                quiz_results=[{"question": "q", "student_answer": "a", "correct_answer": "a", "is_correct": True}],
+            )
+
+        assert "error" not in result
+        assert result["passed"] is True
+        assert result["branch_id"] == branch.id
+        db.refresh(branch)
+        db.refresh(node)
+        assert branch.status == "completed"
+        assert node.status == "passed"
+
+
+def test_failed_branch_evaluation_keeps_pending_branch_node_branching():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        path = LearningPath(user_id=9, course_id=2, status="active")
+        db.add(path)
+        db.flush()
+        node = LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="linear-regression",
+            order_index=0,
+            status="passed",
+        )
+        db.add(node)
+        db.flush()
+        branch = LearningPathBranch(node_id=node.id, status="pending", reason='{"weak_points":["review"]}')
+        db.add(branch)
+        db.commit()
+
+        async def fake_run(self, agent_input):
+            class Result:
+                class Status:
+                    value = "done"
+
+                status = Status()
+                data = {
+                    "passed": False,
+                    "score": 58,
+                    "dimension_scores": {"overall_mastery": 58},
+                    "understanding_summary": "Needs more reinforcement",
+                    "weak_points": ["normal equation"],
+                    "recommendation": "Review the derivation",
+                }
+
+            return Result()
+
+        with (
+            patch("app.services.assessment.NodeEvaluationAgent.run", new=fake_run),
+            patch("app.services.assessment._get_node_name", return_value="Linear Regression"),
+            patch("app.services.assessment.search_knowledge", return_value=[]),
+        ):
+            result = evaluate_branch_with_llm(
+                db,
+                user_id=9,
+                branch_id=branch.id,
+                quiz_results=[{"question": "q", "student_answer": "a", "correct_answer": "b", "is_correct": False}],
+            )
+
+        assert "error" not in result
+        assert result["passed"] is False
+        db.refresh(branch)
+        db.refresh(node)
+        assert branch.status == "pending"
+        assert node.status == "branching"
+
+def test_pending_branch_is_exposed_as_branching_without_mutating_path_response():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        path = LearningPath(user_id=9, course_id=2, status="active")
+        db.add(path)
+        db.flush()
+        node = LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="linear-regression",
+            order_index=0,
+            status="passed",
+        )
+        db.add(node)
+        db.flush()
+        branch = LearningPathBranch(node_id=node.id, status="pending", reason='{"source":"makeup"}')
+        db.add(branch)
+        db.commit()
+
+        with patch("app.services.path_planner.get_graph_session", side_effect=RuntimeError("graph unavailable")):
+            response = _build_path_response(db, path, [node], "")
+
+        assert response["nodes"][0]["status"] == "branching"
+        assert response["nodes"][0]["branch_id"] == branch.id
+        db.refresh(node)
+        assert node.status == "passed"
 
 
 def test_trigger_resource_generation_regenerates_legacy_video_script_resource():

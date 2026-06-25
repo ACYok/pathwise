@@ -257,7 +257,7 @@ class VideoGeneratorAgent(BaseAgent):
             return AgentOutput(
                 status=AgentStatus.DONE,
                 data={
-                    "title": f"{node_name} \u6559\u5b66\u89c6\u9891",
+                    "title": render_result.get("title") or f"{node_name} \u6559\u5b66\u89c6\u9891",
                     "content": render_result["video_url"],
                     "resource_type": "video",
                     "file_path": render_result["file_path"],
@@ -265,6 +265,9 @@ class VideoGeneratorAgent(BaseAgent):
                         "renderer": "remotion",
                         "video_url": render_result["video_url"],
                         "duration_seconds": render_result["duration_seconds"],
+                        "title": render_result.get("title"),
+                        "subtitle": render_result.get("subtitle"),
+                        "node_name": render_result.get("node_name"),
                         "spec_path": render_result["spec_path"],
                         "spec": video_spec,
                     },

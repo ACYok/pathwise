@@ -35,7 +35,7 @@ def evaluate_branch(
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    """LLM 多维评估补强分支（副本学习节点）。通过则解锁下一个节点。"""
+    """LLM 多维评估补强分支。通过则将原学习节点标记为通过并解锁下一个节点。"""
     user = auth_service.get_current_user(cred.credentials, db)
     code_practice = req.code_practice.model_dump() if req.code_practice else None
     result = assessment_service.evaluate_branch_with_llm(
