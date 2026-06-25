@@ -42,6 +42,7 @@ import MindMapViewer from "@/components/resource/MindMapViewer.vue";
 import QuizViewer from "@/components/resource/QuizViewer.vue";
 import CodePracticeCard from "@/components/assessment/CodePracticeCard.vue";
 import TutorChatWidget from "@/components/tutor/TutorChatWidget.vue";
+import { isReviewModeRequested } from "@/lib/learningNodeMode";
 import { useCourseStore } from "@/stores/course";
 
 type StudyStage = "concept" | "classroom" | "practice" | "assessment";
@@ -51,7 +52,8 @@ const router = useRouter();
 const courseStore = useCourseStore();
 const courseId = computed(() => Number(route.params.courseId) || 0);
 const nodeId = computed(() => Number(route.params.nodeId));
-const isBranch = computed(() => route.query.branch === "1" || node.value?.status === "branching");
+const isReviewMode = computed(() => isReviewModeRequested(route.query, node.value));
+const isBranch = computed(() => !isReviewMode.value && (route.query.branch === "1" || node.value?.status === "branching"));
 
 const loading = ref(true);
 const node = ref<PathNode | null>(null);
@@ -119,11 +121,25 @@ const formattedTime = computed(() => {
 });
 const stageIndex = computed(() => stages.findIndex((stage) => stage.key === activeStage.value));
 const courseName = computed(() => courseStore.activeCourse?.name || "当前课程");
-const progressPercent = computed(() => evaluation.value?.passed
+const progressPercent = computed(() => isReviewMode.value
   ? 100
-  : Math.round(((stageIndex.value + 0.35) / stages.length) * 100),
+  : evaluation.value?.passed
+    ? 100
+    : Math.round(((stageIndex.value + 0.35) / stages.length) * 100),
 );
 const nextStageLabel = computed(() => stages[stageIndex.value + 1]?.label || "完成学习");
+const visibleStages = computed(() => isReviewMode.value ? stages.filter((stage) => stage.key === "concept") : stages);
+const nodeStateLabel = computed(() => isReviewMode.value ? "\u56de\u987e\u4e2d" : "\u5b66\u4e60\u4e2d");
+const panelTitle = computed(() => isReviewMode.value ? "\u77e5\u8bc6\u5185\u5bb9\u56de\u987e" : stages[stageIndex.value]?.label || "\u6982\u5ff5\u5b66\u4e60");
+const panelDescription = computed(() => {
+  if (isReviewMode.value) {
+    return "\u6d4f\u89c8\u5df2\u5b8c\u6210\u8282\u70b9\u7684\u77e5\u8bc6\u70b9\u4ecb\u7ecd\u548c\u5b66\u4e60\u8d44\u6e90\uff0c\u672c\u6b21\u56de\u987e\u4e0d\u4f1a\u89e6\u53d1\u8bc4\u4f30\u6216\u6539\u53d8\u5b66\u4e60\u8fdb\u5ea6\u3002";
+  }
+  if (activeStage.value === "concept") return "\u5b8c\u6210\u6838\u5fc3\u8d44\u6e90\u5b66\u4e60\u540e\u8fdb\u5165 AI \u4e92\u52a8\u8bfe\u5802";
+  if (activeStage.value === "classroom") return "\u8ddf\u968f AI \u8bb2\u5e08\u5b8c\u6210\u53ef\u89c6\u5316\u7406\u89e3\u4e0e\u4e92\u52a8\u6f14\u793a";
+  if (activeStage.value === "practice") return "\u901a\u8fc7\u4ee3\u7801\u64cd\u4f5c\u9a8c\u8bc1\u7406\u89e3\u5e76\u8bad\u7ec3\u5b9e\u8df5\u80fd\u529b";
+  return "\u63d0\u4ea4\u8bc4\u4f30\u540e\uff0c\u7cfb\u7edf\u5c06\u66f4\u65b0\u638c\u63e1\u5ea6\u4e0e\u540e\u7eed\u5b66\u4e60\u8def\u5f84";
+});
 const currentResource = computed(() => resources.value.find((resource) => resource.resource_type === activeResource.value));
 const videoGenerationFeedback = computed(() => getVideoGenerationFeedback(resourceStatus.value));
 const showVideoGenerationFeedback = computed(() =>
@@ -165,11 +181,20 @@ const taskTypeLabel = computed(() =>
 const taskRequiredLabel = computed(() =>
   taskProfile.value.required === false ? "诊断通过可跳过" : "必学任务",
 );
-const goals = computed(() => [
-  { label: "理解当前知识点的核心概念", done: completedStages.value.has("concept"), active: activeStage.value === "concept" },
-  { label: "能够完成代码实践与应用", done: completedStages.value.has("practice"), active: activeStage.value === "practice" },
-  { label: "通过学习评估并更新路径", done: Boolean(evaluation.value?.passed), active: activeStage.value === "assessment" },
-]);
+const goals = computed(() => {
+  if (isReviewMode.value) {
+    return [
+      { label: "\u67e5\u770b\u77e5\u8bc6\u70b9\u4ecb\u7ecd", done: true, active: false },
+      { label: "\u6d4f\u89c8\u5df2\u6709\u5b66\u4e60\u8d44\u6e90", done: true, active: false },
+      { label: "\u4fdd\u6301\u5b66\u4e60\u8282\u70b9\u72b6\u6001\u4e0d\u53d8", done: true, active: false },
+    ];
+  }
+  return [
+    { label: "\u7406\u89e3\u5f53\u524d\u77e5\u8bc6\u70b9\u7684\u6838\u5fc3\u6982\u5ff5", done: completedStages.value.has("concept"), active: activeStage.value === "concept" },
+    { label: "\u80fd\u591f\u5b8c\u6210\u4ee3\u7801\u5b9e\u8df5\u4e0e\u5e94\u7528", done: completedStages.value.has("practice"), active: activeStage.value === "practice" },
+    { label: "\u901a\u8fc7\u5b66\u4e60\u8bc4\u4f30\u5e76\u66f4\u65b0\u8def\u5f84", done: Boolean(evaluation.value?.passed), active: activeStage.value === "assessment" },
+  ];
+});
 
 function getResource(type: string) {
   return resources.value.find((resource) => resource.resource_type === type);
@@ -332,6 +357,20 @@ async function fetchResources() {
   }
 }
 
+async function fetchReviewResources() {
+  if (!node.value || !courseId.value) return;
+  resourcesLoading.value = true;
+  resourceStatus.value = null;
+  resourceErrorMessage.value = "";
+  try {
+    await refreshGeneratedResources();
+  } catch {
+    resources.value = [];
+  } finally {
+    resourcesLoading.value = false;
+  }
+}
+
 async function loadBranchContent() {
   if (!node.value?.branch_id) return;
   try {
@@ -348,6 +387,7 @@ function clearClassroomPoll() {
 }
 
 async function ensureClassroom() {
+  if (isReviewMode.value) return;
   if (!node.value || classroomUrl.value || classroomLoading.value || isBranch.value) return;
   classroomLoading.value = true;
   classroomError.value = false;
@@ -390,6 +430,7 @@ function extractQuiz() {
 }
 
 function enterStage(stage: StudyStage) {
+  if (isReviewMode.value && stage !== "concept") return;
   const requestedIndex = stages.findIndex((item) => item.key === stage);
   const maxReachable = completedStages.value.size + 1;
   if (requestedIndex > maxReachable) {
@@ -400,6 +441,7 @@ function enterStage(stage: StudyStage) {
 }
 
 function advanceStage() {
+  if (isReviewMode.value) return;
   updateCompleted(activeStage.value);
   if (activeStage.value === "concept") activeStage.value = "classroom";
   else if (activeStage.value === "classroom") activeStage.value = "practice";
@@ -426,6 +468,7 @@ function handleCodeSkip() {
 }
 
 async function submitAssessment() {
+  if (isReviewMode.value) return;
   if (!quizQuestions.value.length) {
     message.warning("评估题正在生成，请稍后重试");
     return;
@@ -473,7 +516,6 @@ onMounted(async () => {
     router.replace("/study-center");
     return;
   }
-  await startSession();
   try {
     courseStore.setActiveCourse(courseId.value);
     await courseStore.fetchCourses();
@@ -484,7 +526,12 @@ onMounted(async () => {
     if (found) {
       node.value = found;
       activeResource.value = found.resource_plan?.[0] || "doc";
-      await Promise.all([fetchResources(), isBranch.value ? loadBranchContent() : Promise.resolve()]);
+      await Promise.all([
+        isReviewMode.value ? fetchReviewResources() : fetchResources(),
+        !isReviewMode.value && isBranch.value ? loadBranchContent() : Promise.resolve(),
+      ]);
+      if (isReviewMode.value) completedStages.value = new Set(["concept"]);
+      else await startSession();
     }
   } finally {
     loading.value = false;
@@ -509,7 +556,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="heading-row">
             <div class="heading-main">
-              <div class="title-row"><h1>{{ node.knowledge_node_name }}</h1><span>学习中</span></div>
+              <div class="title-row"><h1>{{ node.knowledge_node_name }}</h1><span>{{ nodeStateLabel }}</span></div>
               <p>{{ node.description || "完成概念理解、互动课堂、实践练习与学习评估。" }}</p>
               <div class="meta-tags">
                 <span>{{ categoryLabels[node.category] || node.category || "知识点" }}</span>
@@ -541,7 +588,7 @@ onBeforeUnmount(() => {
                 <small v-else-if="node.remediation_strategy">补救：{{ node.remediation_strategy }}</small>
               </div>
             </div>
-            <div class="session-box">
+            <div v-if="!isReviewMode" class="session-box">
               <ClockCircleOutlined />
               <div><small>本次学习</small><b>{{ formattedTime }}</b></div>
               <a-button @click="sessionPaused = !sessionPaused">
@@ -554,7 +601,7 @@ onBeforeUnmount(() => {
 
         <nav class="stage-nav">
           <button
-            v-for="(stage, index) in stages"
+            v-for="(stage, index) in visibleStages"
             :key="stage.key"
             :class="{ active: activeStage === stage.key, done: completedStages.has(stage.key) }"
             @click="enterStage(stage.key)"
@@ -569,13 +616,10 @@ onBeforeUnmount(() => {
           <section class="stage-panel">
             <div class="panel-heading">
               <div>
-                <h2>{{ stages[stageIndex]?.label }}</h2>
-                <p v-if="activeStage === 'concept'">完成核心资源学习后进入 AI 互动课堂</p>
-                <p v-else-if="activeStage === 'classroom'">跟随 AI 讲师完成可视化理解与互动演示</p>
-                <p v-else-if="activeStage === 'practice'">通过代码操作验证理解并训练实践能力</p>
-                <p v-else>提交评估后，系统将更新掌握度与后续学习路径</p>
+                <h2>{{ panelTitle }}</h2>
+                <p>{{ panelDescription }}</p>
               </div>
-              <a-tag v-if="isBranch" color="orange">个性化巩固</a-tag>
+              <a-tag v-if="isReviewMode" color="green">{{ nodeStateLabel }}</a-tag><a-tag v-else-if="isBranch" color="orange">个性化巩固</a-tag>
             </div>
 
             <template v-if="activeStage === 'concept'">
@@ -704,14 +748,14 @@ onBeforeUnmount(() => {
               <div class="progress-content">
                 <a-progress type="circle" :percent="progressPercent" :width="112" stroke-color="#168653" />
                 <div class="stage-list">
-                  <div v-for="stage in stages" :key="stage.key" :class="{ done: completedStages.has(stage.key), active: activeStage === stage.key }">
+                  <div v-for="stage in visibleStages" :key="stage.key" :class="{ done: completedStages.has(stage.key), active: activeStage === stage.key }">
                     <i>{{ completedStages.has(stage.key) ? "✓" : activeStage === stage.key ? "●" : "○" }}</i>
                     <span>{{ stage.label }}</span>
                     <b>{{ completedStages.has(stage.key) ? "已完成" : activeStage === stage.key ? "进行中" : "待完成" }}</b>
                   </div>
                 </div>
               </div>
-              <a-button v-if="activeStage !== 'practice' && activeStage !== 'assessment'" type="primary" size="large" block @click="advanceStage">
+              <a-button v-if="!isReviewMode && activeStage !== 'practice' && activeStage !== 'assessment'" type="primary" size="large" block @click="advanceStage">
                 {{ activeStage === "concept" ? "进入 AI 互动课堂" : "进入实践练习" }}
               </a-button>
             </section>
@@ -725,7 +769,7 @@ onBeforeUnmount(() => {
           </aside>
         </main>
 
-        <footer class="study-footer">
+        <footer v-if="!isReviewMode" class="study-footer">
           <span>本次学习计时 · {{ formattedTime }}</span>
           <div>
             <a-button @click="goBack">返回课程路径</a-button>
@@ -744,7 +788,7 @@ onBeforeUnmount(() => {
       </a-empty>
     </a-spin>
 
-    <TutorChatWidget :node-id="nodeId" :node-name="node?.knowledge_node_name || ''" :course-id="courseId" />
+    <TutorChatWidget v-if="!isReviewMode" :node-id="nodeId" :node-name="node?.knowledge_node_name || ''" :course-id="courseId" />
   </div>
 </template>
 

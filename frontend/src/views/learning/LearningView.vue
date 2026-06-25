@@ -29,6 +29,7 @@ import {
 import { getCourseAssessment, type CourseAssessmentResult } from "@/api/assessment";
 import { getGraphData, type GraphData } from "@/api/knowledgeGraph";
 import { buildLearningPathRoute, type LearningPathRouteNode } from "@/lib/learningPathGraph";
+import { buildNodeStudyLocation, isCompletedLearningNode } from "@/lib/learningNodeMode";
 import { useCourseStore } from "@/stores/course";
 
 const route = useRoute();
@@ -44,11 +45,11 @@ const loading = ref(false);
 const adjusting = ref(false);
 
 const completedNodes = computed(() =>
-  path.value?.nodes.filter((node) => node.status === "passed" || node.status === "completed") || [],
+  path.value?.nodes.filter((node) => isCompletedLearningNode(node)) || [],
 );
 const currentNode = computed(() =>
   path.value?.nodes.find((node) => node.status === "active" || node.status === "branching")
-  || path.value?.nodes.find((node) => node.status !== "locked" && node.status !== "passed" && node.status !== "completed")
+  || path.value?.nodes.find((node) => node.status !== "locked" && !isCompletedLearningNode(node))
   || null,
 );
 const totalNodes = computed(() => (path.value?.nodes.length || 0) + (path.value?.candidate_nodes?.length || 0));
@@ -59,6 +60,11 @@ const progressPercent = computed(() => totalNodes.value
 const learningCount = computed(() =>
   path.value?.nodes.filter((node) => node.status === "active" || node.status === "branching").length || 0,
 );
+const latestCompletedNode = computed(() =>
+  [...completedNodes.value].sort((a, b) => b.order_index - a.order_index)[0] || null,
+);
+const primaryActionNode = computed(() => currentNode.value || latestCompletedNode.value);
+const reviewNodes = computed(() => [...completedNodes.value].sort((a, b) => b.order_index - a.order_index).slice(0, 6));
 const lockedCount = computed(() =>
   (path.value?.nodes.filter((node) => node.status === "locked").length || 0)
   + (path.value?.candidate_nodes?.length || 0),
@@ -182,9 +188,9 @@ const chapterMilestones = computed(() => {
   ];
 });
 
-function goToStudy(node = currentNode.value) {
+function goToStudy(node = primaryActionNode.value) {
   if (!node || node.status === "locked") return;
-  router.push(`/learning/${courseId.value}/node/${node.id}${node.status === "branching" ? "?branch=1" : ""}`);
+  router.push(buildNodeStudyLocation(courseId.value, node));
 }
 
 function handlePathRouteNodeClick(node: LearningPathRouteNode) {
@@ -311,7 +317,7 @@ onMounted(async () => {
         </div>
         <div class="heading-actions">
           <a-button v-if="path" :loading="adjusting" @click="handleAdjust"><ReloadOutlined />调整路径</a-button>
-          <a-button v-if="path" type="primary" @click="goToStudy()"><PlayCircleFilled />继续学习</a-button>
+          <a-button v-if="path && primaryActionNode" type="primary" @click="goToStudy()"><PlayCircleFilled />{{ currentNode ? "继续学习" : "回顾已学" }}</a-button>
           <a-button v-else type="primary" size="large" @click="createPath">生成学习路径</a-button>
         </div>
       </header>
@@ -426,6 +432,14 @@ onMounted(async () => {
               <div v-if="nextNode" class="next-node"><span>下一步</span><b>{{ nextNode.knowledge_node_name }}</b><RocketOutlined /></div>
             </template>
             <a-empty v-else description="当前课程已完成" />
+            <div v-if="reviewNodes.length" class="review-list">
+              <div class="review-list-head"><h3>已学回顾</h3><span>不改变学习进度</span></div>
+              <button v-for="item in reviewNodes" :key="item.id" @click="goToStudy(item)">
+                <CheckCircleFilled />
+                <span>{{ item.knowledge_node_name }}</span>
+                <b>回顾</b>
+              </button>
+            </div>
           </aside>
 
           <section class="diagnosis-card surface">
@@ -522,6 +536,7 @@ onMounted(async () => {
 .current-progress { gap: 12px; margin-bottom: 18px; color: #168653; }.current-progress i { flex: 1; height: 6px; background: #e6ece8; border-radius: 6px; overflow: hidden; }.current-progress em { display: block; width: 65%; height: 100%; background: #168653; }
 .task-list { border: 1px solid #e1e8e4; border-radius: 9px; overflow: hidden; }.task-list div { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 8px; min-height: 48px; padding: 0 12px; border-bottom: 1px solid #edf1ef; color: #68766e; }.task-list div:last-child { border: 0; }.task-list b { font-size: 12px; font-weight: 500; }.task-list .done { color: #168653; }.task-list .active { color: #168653; background: #f2faf5; }.task-num { width: 20px; height: 20px; display: grid; place-items: center; color: #fff; background: #168653; border-radius: 50%; font-size: 11px; }
 .current-meta { color: #7c8982; font-size: 12px; }.personal-plan { margin: 12px 0 14px; padding: 12px; background: #f5fbf7; border: 1px solid #dbeae2; border-radius: 8px; }.personal-plan h4 { margin: 8px 0 4px; font-size: 15px; }.personal-plan > span { color: #168653; font-size: 12px; }.personal-plan p { margin: 8px 0; color: #405047; line-height: 1.65; }.personal-plan div { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }.personal-plan .task-identity span { color: #168653; font-size: 12px; }.personal-plan ol { margin: 8px 0; padding-left: 18px; color: #405047; line-height: 1.7; }.personal-plan b { color: #5f6d65; font-size: 12px; }.personal-plan i { padding: 2px 8px; color: #17663f; background: #fff; border: 1px solid #cfe3d7; border-radius: 999px; font-style: normal; font-size: 12px; }.personal-plan small { display: block; margin-top: 8px; color: #627167; }.next-node { gap: 10px; margin-top: 12px; padding: 12px; border: 1px solid #e2e9e5; border-radius: 8px; }.next-node span { color: #7c8982; }.next-node b { flex: 1; }
+.review-list { margin-top: 16px; padding-top: 14px; border-top: 1px solid #e8edea; } .review-list-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; } .review-list-head h3 { margin: 0; font-size: 15px; } .review-list-head span { color: #7a8880; font-size: 12px; } .review-list button { width: 100%; min-height: 38px; display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 0 10px; color: #506057; background: #f7faf8; border: 1px solid #e1e8e4; border-radius: 7px; cursor: pointer; } .review-list button + button { margin-top: 7px; } .review-list button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; } .review-list button b { color: #168653; font-size: 12px; }
 .diagnosis-card { min-height: 300px; }.diagnosis-body { display: grid; grid-template-columns: 1fr 1.15fr; gap: 26px; }.diagnosis-body h3 { margin: 0 0 14px; font-size: 15px; }.weakness { padding-right: 24px; border-right: 1px solid #e8edea; }.score-row { display: grid; grid-template-columns: 90px 1fr 40px; align-items: center; gap: 10px; margin: 13px 0; color: #59675f; }.score-row i { height: 6px; background: #e8ecea; border-radius: 8px; overflow: hidden; }.score-row em { display: block; height: 100%; background: #ef9b24; border-radius: inherit; }
 .recommendations > div { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 8px; min-height: 42px; border-bottom: 1px solid #edf1ef; }.recommendations button { padding: 4px 12px; color: #168653; background: #fff; border: 1px solid #8bc4a5; border-radius: 6px; cursor: pointer; }
 .ai-tip { margin-top: 16px; padding: 11px 14px; color: #815515; background: #fff8e9; border: 1px solid #f2d8a6; border-radius: 8px; }.ai-tip b { color: #e78512; }

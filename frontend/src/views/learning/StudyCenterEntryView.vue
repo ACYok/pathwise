@@ -3,6 +3,7 @@ import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { BookOutlined } from "@ant-design/icons-vue";
 import { getCurrentPath, type PathNode } from "@/api/path";
+import { buildNodeStudyLocation } from "@/lib/learningNodeMode";
 import { useCourseStore } from "@/stores/course";
 
 const router = useRouter();
@@ -25,10 +26,7 @@ onMounted(async () => {
     const { data } = await getCurrentPath(courseId);
     const current = data.code === 0 && data.data ? findCurrentNode(data.data.nodes) : null;
     if (current) {
-      router.replace({
-        path: `/learning/${courseId}/node/${current.id}`,
-        query: current.status === "branching" ? { branch: "1" } : undefined,
-      });
+      router.replace(buildNodeStudyLocation(courseId, current));
       return;
     }
   } catch {
