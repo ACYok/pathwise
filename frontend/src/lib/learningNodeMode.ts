@@ -8,6 +8,14 @@ export interface NodeStudyLocation {
   query?: LocationQueryRaw;
 }
 
+export type NodeStudyStage = "concept" | "classroom" | "practice" | "assessment";
+
+export interface NodeStudyLocationOptions {
+  stage?: NodeStudyStage;
+  focus?: string;
+  weakness?: string;
+}
+
 export function isCompletedLearningNode(node: Pick<PathNode, "status"> | null | undefined): boolean {
   return Boolean(node && completedStatuses.has(node.status));
 }
@@ -24,15 +32,31 @@ export function isReviewModeRequested(
 export function buildNodeStudyLocation(
   courseId: number,
   node: Pick<PathNode, "id" | "status">,
+  options: NodeStudyLocationOptions = {},
 ): NodeStudyLocation {
   const location: NodeStudyLocation = {
     path: `/learning/${courseId}/node/${node.id}`,
   };
+  const query: LocationQueryRaw = {};
 
   if (isCompletedLearningNode(node)) {
-    location.query = { mode: "review" };
+    query.mode = "review";
   } else if (node.status === "branching") {
-    location.query = { branch: "1" };
+    query.branch = "1";
+  }
+
+  if (!isCompletedLearningNode(node) && options.stage) {
+    query.stage = options.stage;
+  }
+  if (options.focus) {
+    query.focus = options.focus;
+  }
+  if (options.weakness) {
+    query.weakness = options.weakness;
+  }
+
+  if (Object.keys(query).length) {
+    location.query = query;
   }
 
   return location;

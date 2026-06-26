@@ -29,6 +29,7 @@ import {
 import { getCourseAssessment, type CourseAssessmentResult } from "@/api/assessment";
 import { getGraphData, type GraphData } from "@/api/knowledgeGraph";
 import { getLearningGoalProgress } from "@/lib/learningGoalProgress";
+import { buildRecommendedLearningActions, type RecommendedLearningAction } from "@/lib/recommendedLearningActions";
 import { buildLearningPathRoute, type LearningPathRouteNode } from "@/lib/learningPathGraph";
 import { buildNodeStudyLocation, isCompletedLearningNode } from "@/lib/learningNodeMode";
 import { useCourseStore } from "@/stores/course";
@@ -48,23 +49,43 @@ const adjusting = ref(false);
 const completedNodes = computed(() =>
   path.value?.nodes.filter((node) => isCompletedLearningNode(node)) || [],
 );
-const currentNode = computed(() =>
-  path.value?.nodes.find((node) => node.status === "active" || node.status === "branching")
-  || path.value?.nodes.find((node) => node.status !== "locked" && !isCompletedLearningNode(node))
-  || null,
-);
+const currentNode = computed(() => {
+  if (path.value?.goal_coverage?.goal_achieved) return null;
+  return path.value?.nodes.find((node) => node.status === "active" || node.status === "branching")
+    || path.value?.nodes.find((node) => node.status !== "locked" && !isCompletedLearningNode(node))
+    || null;
+});
 const goalProgress = computed(() => getLearningGoalProgress(path.value));
 const progressPercent = computed(() => goalProgress.value.progressPercent);
 const requiredCompletedCount = computed(() => goalProgress.value.requiredCompleted);
 const goalPendingCount = computed(() => goalProgress.value.pendingRequired);
 const optionalSupplementCount = computed(() => goalProgress.value.optionalCount);
-const learningCount = computed(() =>
-  path.value?.nodes.filter((node) => node.status === "active" || node.status === "branching").length || 0,
+const goalAchieved = computed(() => goalProgress.value.goalAchieved);
+const optionalNodeNames = computed(() => goalProgress.value.optionalNodeNames);
+const optionalNodesNotice = computed(() => {
+  if (!optionalNodeNames.value.length) return "本次目标内没有剩余必学节点，后续内容可按兴趣自主拓展。";
+  return `以下可选节点不再是本次目标的必学内容：${optionalNodeNames.value.join("、")}`;
+});
+const goalAchievedDescription = computed(() => {
+  const goal = goalProgress.value.goalText ? `「${goalProgress.value.goalText}」` : "本次学习目标";
+  return `你已满足${goal}，目标内必学节点已经完成。${optionalNodesNotice.value}`;
+});
+const primaryActionText = computed(() => goalAchieved.value ? "回顾达成节点" : currentNode.value ? "继续学习" : "回顾已学");
+const currentPanelTitle = computed(() => goalAchieved.value ? "目标达成" : "当前学习");
+const currentPanelSubtitle = computed(() => goalAchieved.value ? "已满足学习目标" : currentNode.value?.chapter_name || "个性化课程");
+const learningCount = computed(() => goalAchieved.value
+  ? 0
+  : path.value?.nodes.filter((node) => node.status === "active" || node.status === "branching").length || 0,
 );
 const latestCompletedNode = computed(() =>
   [...completedNodes.value].sort((a, b) => b.order_index - a.order_index)[0] || null,
 );
 const primaryActionNode = computed(() => currentNode.value || latestCompletedNode.value);
+const recommendedLearningActions = computed(() => buildRecommendedLearningActions({
+  courseId: courseId.value,
+  nodes: path.value?.nodes || [],
+  assessment: assessment.value,
+}));
 
 const strategyLabels: Record<string, string> = {
   quick_review: "快速复习",
@@ -184,6 +205,11 @@ const chapterMilestones = computed(() => {
 function goToStudy(node = primaryActionNode.value) {
   if (!node || node.status === "locked") return;
   router.push(buildNodeStudyLocation(courseId.value, node));
+}
+
+function goToRecommendedAction(action: RecommendedLearningAction) {
+  if (!action.location) return;
+  router.push(action.location);
 }
 
 function handlePathRouteNodeClick(node: LearningPathRouteNode) {
@@ -310,7 +336,8 @@ onMounted(async () => {
         </div>
         <div class="heading-actions">
           <a-button v-if="path" :loading="adjusting" @click="handleAdjust"><ReloadOutlined />调整路径</a-button>
-          <a-button v-if="path && primaryActionNode" type="primary" @click="goToStudy()"><PlayCircleFilled />{{ currentNode ? "继续学习" : "回顾已学" }}</a-button>
+          <a-button v-if="path && primaryActionNode" type="primary" @click="goToStudy()"><PlayCircleFilled />{{ primaryActionText }}</a-button>
+          <a-button v-else-if="path && goalAchieved" type="primary" disabled><CheckCircleFilled />目标已达成</a-button>
           <a-button v-else type="primary" size="large" @click="createPath">生成学习路径</a-button>
         </div>
       </header>
@@ -337,7 +364,7 @@ onMounted(async () => {
               <span><i class="dot review" />已学回顾</span><span><i class="dot learning" />当前学习</span><span><i class="dot reinforcement" />补强练习</span><span><i class="dot locked" />后续节点</span><span><i class="dot candidate" />可选补充</span>
             </div>
             <div class="path-route-stage">
-              <a-empty v-if="!learningPathRoute.nodes.length" description="暂无后续学习节点" class="graph-empty" />
+              <a-empty v-if="!learningPathRoute.nodes.length" :description="goalAchieved ? '目标已达成，可选补充不再必学' : '暂无后续学习节点'" class="graph-empty" />
               <div v-else class="path-route-scroll">
                 <svg
                   class="path-route-svg"
@@ -383,7 +410,7 @@ onMounted(async () => {
           </section>
 
           <aside class="current-card surface">
-            <div class="section-head compact"><div><h2>当前学习</h2><p>{{ currentNode?.chapter_name || "个性化课程" }}</p></div></div>
+            <div class="section-head compact"><div><h2>{{ currentPanelTitle }}</h2><p>{{ currentPanelSubtitle }}</p></div></div>
             <template v-if="currentNode">
               <div class="current-title"><h3>{{ currentNode.knowledge_node_name }}</h3><span>学习中</span></div>
               <div class="current-progress"><b>目标达成度 {{ progressPercent }}%</b><i><em :style="{ width: `${progressPercent}%` }" /></i></div>
@@ -423,6 +450,18 @@ onMounted(async () => {
               <a-button type="primary" size="large" block @click="goToStudy()"><PlayCircleFilled />继续学习</a-button>
               <div v-if="nextNode" class="next-node"><span>下一步</span><b>{{ nextNode.knowledge_node_name }}</b><RocketOutlined /></div>
             </template>
+            <template v-else-if="goalAchieved">
+              <div class="goal-achieved-card">
+                <CheckCircleFilled />
+                <h3>学习目标已达成</h3>
+                <p>{{ goalAchievedDescription }}</p>
+                <div v-if="optionalNodeNames.length" class="optional-node-list">
+                  <b>不再必学的可选节点</b>
+                  <i v-for="item in optionalNodeNames" :key="item">{{ item }}</i>
+                </div>
+                <a-button v-if="latestCompletedNode" type="primary" size="large" block @click="goToStudy(latestCompletedNode)"><PlayCircleFilled />回顾达成节点</a-button>
+              </div>
+            </template>
             <a-empty v-else description="当前课程已完成" />
           </aside>
 
@@ -436,13 +475,18 @@ onMounted(async () => {
                 </div>
               </div>
               <div class="recommendations">
-                <h3>推荐学习动作</h3>
-                <div><BookOutlined /><span>复习当前知识点的核心概念</span><button @click="goToStudy()">去复习</button></div>
-                <div><ThunderboltOutlined /><span>完成 2 道针对性练习</span><button @click="goToStudy()">开始练习</button></div>
-                <div><SafetyCertificateOutlined /><span>查看测验薄弱项解析</span><button @click="goToStudy()">查看</button></div>
+                <h3>{{ goalAchieved ? "可选巩固动作" : "推荐学习动作" }}</h3>
+                <div v-for="action in recommendedLearningActions" :key="action.kind">
+                  <BookOutlined v-if="action.kind === 'review'" />
+                  <ThunderboltOutlined v-else-if="action.kind === 'practice'" />
+                  <SafetyCertificateOutlined v-else />
+                  <span>{{ action.description }}</span>
+                  <button :disabled="!action.location" @click="goToRecommendedAction(action)">{{ action.cta }}</button>
+                </div>
               </div>
             </div>
-            <div class="ai-tip"><ThunderboltOutlined />先补强 {{ diagnosticItems[0]?.label }}，再继续后续节点，预计可提升 <b>18%</b> 学习效率</div>
+            <div v-if="goalAchieved" class="ai-tip goal-achieved-tip"><CheckCircleFilled />已满足本次目标。{{ optionalNodesNotice }}</div>
+            <div v-else class="ai-tip"><ThunderboltOutlined />先补强 {{ diagnosticItems[0]?.label }}，再继续后续节点，预计可提升 <b>18%</b> 学习效率</div>
           </section>
 
           <aside class="milestone-card surface">
@@ -521,9 +565,9 @@ onMounted(async () => {
 .current-progress { gap: 12px; margin-bottom: 18px; color: #168653; }.current-progress i { flex: 1; height: 6px; background: #e6ece8; border-radius: 6px; overflow: hidden; }.current-progress em { display: block; width: 65%; height: 100%; background: #168653; }
 .task-list { border: 1px solid #e1e8e4; border-radius: 9px; overflow: hidden; }.task-list div { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 8px; min-height: 48px; padding: 0 12px; border-bottom: 1px solid #edf1ef; color: #68766e; }.task-list div:last-child { border: 0; }.task-list b { font-size: 12px; font-weight: 500; }.task-list .done { color: #168653; }.task-list .active { color: #168653; background: #f2faf5; }.task-num { width: 20px; height: 20px; display: grid; place-items: center; color: #fff; background: #168653; border-radius: 50%; font-size: 11px; }
 .current-meta { color: #7c8982; font-size: 12px; }.personal-plan { margin: 12px 0 14px; padding: 12px; background: #f5fbf7; border: 1px solid #dbeae2; border-radius: 8px; }.personal-plan h4 { margin: 8px 0 4px; font-size: 15px; }.personal-plan > span { color: #168653; font-size: 12px; }.personal-plan p { margin: 8px 0; color: #405047; line-height: 1.65; }.personal-plan div { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }.personal-plan .task-identity span { color: #168653; font-size: 12px; }.personal-plan ol { margin: 8px 0; padding-left: 18px; color: #405047; line-height: 1.7; }.personal-plan b { color: #5f6d65; font-size: 12px; }.personal-plan i { padding: 2px 8px; color: #17663f; background: #fff; border: 1px solid #cfe3d7; border-radius: 999px; font-style: normal; font-size: 12px; }.personal-plan small { display: block; margin-top: 8px; color: #627167; }.next-node { gap: 10px; margin-top: 12px; padding: 12px; border: 1px solid #e2e9e5; border-radius: 8px; }.next-node span { color: #7c8982; }.next-node b { flex: 1; }
-.diagnosis-card { min-height: 300px; }.diagnosis-body { display: grid; grid-template-columns: 1fr 1.15fr; gap: 26px; }.diagnosis-body h3 { margin: 0 0 14px; font-size: 15px; }.weakness { padding-right: 24px; border-right: 1px solid #e8edea; }.score-row { display: grid; grid-template-columns: 90px 1fr 40px; align-items: center; gap: 10px; margin: 13px 0; color: #59675f; }.score-row i { height: 6px; background: #e8ecea; border-radius: 8px; overflow: hidden; }.score-row em { display: block; height: 100%; background: #ef9b24; border-radius: inherit; }
-.recommendations > div { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 8px; min-height: 42px; border-bottom: 1px solid #edf1ef; }.recommendations button { padding: 4px 12px; color: #168653; background: #fff; border: 1px solid #8bc4a5; border-radius: 6px; cursor: pointer; }
-.ai-tip { margin-top: 16px; padding: 11px 14px; color: #815515; background: #fff8e9; border: 1px solid #f2d8a6; border-radius: 8px; }.ai-tip b { color: #e78512; }
+.goal-achieved-card { margin-top: 26px; display: flex; flex-direction: column; gap: 12px; color: #405047; }.goal-achieved-card > span { color: #168653; font-size: 42px; }.goal-achieved-card h3 { margin: 0; font-size: 24px; }.goal-achieved-card p { margin: 0; line-height: 1.7; color: #526058; }.optional-node-list { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; background: #f5fbf7; border: 1px solid #dbeae2; border-radius: 8px; }.optional-node-list b { flex: 0 0 100%; color: #5f6d65; font-size: 12px; }.optional-node-list i { padding: 3px 9px; color: #17663f; background: #fff; border: 1px solid #cfe3d7; border-radius: 999px; font-style: normal; font-size: 12px; }.diagnosis-card { min-height: 300px; }.diagnosis-body { display: grid; grid-template-columns: 1fr 1.15fr; gap: 26px; }.diagnosis-body h3 { margin: 0 0 14px; font-size: 15px; }.weakness { padding-right: 24px; border-right: 1px solid #e8edea; }.score-row { display: grid; grid-template-columns: 90px 1fr 40px; align-items: center; gap: 10px; margin: 13px 0; color: #59675f; }.score-row i { height: 6px; background: #e8ecea; border-radius: 8px; overflow: hidden; }.score-row em { display: block; height: 100%; background: #ef9b24; border-radius: inherit; }
+.recommendations > div { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 8px; min-height: 42px; border-bottom: 1px solid #edf1ef; }.recommendations button { padding: 4px 12px; color: #168653; background: #fff; border: 1px solid #8bc4a5; border-radius: 6px; cursor: pointer; }.recommendations button:disabled { color: #9aa7a0; border-color: #d7dfdb; cursor: not-allowed; }
+.ai-tip { margin-top: 16px; padding: 11px 14px; color: #815515; background: #fff8e9; border: 1px solid #f2d8a6; border-radius: 8px; }.goal-achieved-tip { color: #17663f; background: #edf8f1; border-color: #cfe6d8; }.ai-tip b { color: #e78512; }
 .milestone-card { min-height: 300px; }.milestone-body { gap: 24px; }.progress-ring { --progress: 0deg; width: 120px; height: 120px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 50%; background: conic-gradient(#168653 var(--progress), #e6ebe8 0); position: relative; }.progress-ring::after { content: ""; position: absolute; inset: 10px; background: #fff; border-radius: 50%; }.progress-ring span { position: relative; z-index: 1; font-size: 24px; font-weight: 800; }
 .milestones { flex: 1; }.milestones div { display: grid; grid-template-columns: 20px 1fr auto; gap: 8px; padding: 8px 0; color: #7a8780; }.milestones .done { color: #168653; }.milestones .active { color: #ef9518; }.milestones b { font-size: 11px; font-weight: 500; }.reward { margin-top: 18px; padding: 12px; color: #835719; border: 1px solid #f0dcc0; border-radius: 8px; }.reward b { color: #e88a13; }
 .regenerate { margin-top: 14px; color: #7b8781; background: transparent; border: 0; cursor: pointer; }

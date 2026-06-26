@@ -1,4 +1,4 @@
-﻿import type { LearningPath } from "@/api/path";
+import type { CandidateNode, LearningPath, PathNode } from "@/api/path";
 import { isCompletedLearningNode } from "./learningNodeMode";
 
 export interface LearningGoalProgressSummary {
@@ -7,6 +7,9 @@ export interface LearningGoalProgressSummary {
   requiredTotal: number;
   pendingRequired: number;
   optionalCount: number;
+  goalAchieved: boolean;
+  goalText?: string;
+  optionalNodeNames: string[];
 }
 
 const emptyProgress: LearningGoalProgressSummary = {
@@ -15,7 +18,30 @@ const emptyProgress: LearningGoalProgressSummary = {
   requiredTotal: 0,
   pendingRequired: 0,
   optionalCount: 0,
+  goalAchieved: false,
+  optionalNodeNames: [],
 };
+
+function candidateName(candidate: CandidateNode): string {
+  return candidate.name || candidate.knowledge_node_id;
+}
+
+function pathNodeName(node: PathNode): string {
+  return node.task_profile?.task_title || node.knowledge_node_name || node.knowledge_node_id;
+}
+
+function getOptionalNodeNames(path: LearningPath): string[] {
+  const optionalIds = path.goal_contract?.optional_node_ids?.length
+    ? path.goal_contract.optional_node_ids
+    : (path.candidate_nodes || []).map((node) => node.knowledge_node_id);
+  if (!optionalIds.length) return [];
+
+  const nameById = new Map<string, string>();
+  path.nodes.forEach((node) => nameById.set(node.knowledge_node_id, pathNodeName(node)));
+  (path.candidate_nodes || []).forEach((node) => nameById.set(node.knowledge_node_id, candidateName(node)));
+
+  return optionalIds.map((id) => nameById.get(id) || id);
+}
 
 export function getLearningGoalProgress(path: LearningPath | null | undefined): LearningGoalProgressSummary {
   if (!path) return emptyProgress;
@@ -33,6 +59,7 @@ export function getLearningGoalProgress(path: LearningPath | null | undefined): 
     : requiredTotal > 0
       ? Math.round((requiredCompleted / requiredTotal) * 100)
       : 0;
+  const optionalNodeNames = getOptionalNodeNames(path);
   const optionalCount = path.goal_contract?.optional_node_ids?.length ?? path.candidate_nodes?.length ?? 0;
 
   return {
@@ -41,5 +68,8 @@ export function getLearningGoalProgress(path: LearningPath | null | undefined): 
     requiredTotal,
     pendingRequired: Math.max(0, requiredTotal - requiredCompleted),
     optionalCount,
+    goalAchieved: Boolean(path.goal_coverage?.goal_achieved),
+    goalText: path.goal_contract?.goal_text || undefined,
+    optionalNodeNames,
   };
 }

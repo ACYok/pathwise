@@ -1,4 +1,5 @@
 import client from "./client";
+import type { LearningPath } from "./path";
 
 export interface QuizResult {
   question: string;
@@ -32,7 +33,7 @@ export interface NodeEvaluationResult {
   recommendation: string;
   reinforcement_content: string | null;
   branch_id: number | null;
-  path?: Record<string, unknown>;
+  path?: LearningPath | null;
   path_adjusted?: boolean;
   path_adjustment?: {
     adjusted: boolean;

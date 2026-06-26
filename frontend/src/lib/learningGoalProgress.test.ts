@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { LearningPath, PathNode } from "@/api/path";
 import { getLearningGoalProgress } from "./learningGoalProgress";
 
@@ -30,19 +30,31 @@ function node(status: string): PathNode {
   };
 }
 
+function path(overrides: Partial<LearningPath>): LearningPath {
+  return {
+    id: 1,
+    user_id: 1,
+    course_id: 4,
+    status: "active",
+    nodes: [],
+    chapters: [],
+    candidate_nodes: [],
+    path_version: 1,
+    summary: "",
+    created_at: null,
+    goal_id: null,
+    goal_contract: null,
+    goal_coverage: null,
+    ...overrides,
+  };
+}
+
 describe("getLearningGoalProgress", () => {
   it("uses goal coverage and keeps optional candidates out of required progress", () => {
-    const path = {
-      id: 1,
-      user_id: 1,
-      course_id: 4,
+    const learningPath = path({
       status: "active",
       nodes: [node("passed"), node("active")],
-      chapters: [],
-      candidate_nodes: [{ knowledge_node_id: "exam", name: "exam", category: "practice", order_index: 3, suggested_duration_minutes: 45, reason: "optional" }],
-      path_version: 1,
-      summary: "",
-      created_at: null,
+      candidate_nodes: [{ knowledge_node_id: "exam", name: "期末冲刺", category: "practice", order_index: 3, suggested_duration_minutes: 45, reason: "optional" }],
       goal_id: 7,
       goal_contract: {
         goal_id: 7,
@@ -61,40 +73,74 @@ describe("getLearningGoalProgress", () => {
         coverage_percent: 50,
         goal_achieved: false,
       },
-    } satisfies LearningPath;
+    });
 
-    expect(getLearningGoalProgress(path)).toEqual({
+    expect(getLearningGoalProgress(learningPath)).toEqual({
       progressPercent: 50,
       requiredCompleted: 1,
       requiredTotal: 2,
       pendingRequired: 1,
       optionalCount: 1,
+      goalAchieved: false,
+      goalText: "finish project",
+      optionalNodeNames: ["期末冲刺"],
     });
   });
 
   it("falls back to path nodes when a legacy path has no goal coverage", () => {
-    const path = {
-      id: 2,
-      user_id: 1,
-      course_id: 4,
+    const learningPath = path({
       status: "active",
       nodes: [node("completed"), node("locked")],
-      chapters: [],
-      candidate_nodes: [],
-      path_version: 1,
-      summary: "",
-      created_at: null,
-      goal_id: null,
-      goal_contract: null,
-      goal_coverage: null,
-    } satisfies LearningPath;
+    });
 
-    expect(getLearningGoalProgress(path)).toMatchObject({
+    expect(getLearningGoalProgress(learningPath)).toMatchObject({
       progressPercent: 50,
       requiredCompleted: 1,
       requiredTotal: 2,
       pendingRequired: 1,
       optionalCount: 0,
+      goalAchieved: false,
+      optionalNodeNames: [],
+    });
+  });
+
+  it("names optional nodes that are no longer required after the goal is achieved", () => {
+    const optionalNode = node("locked");
+    optionalNode.knowledge_node_id = "deep-dive";
+    optionalNode.knowledge_node_name = "拓展项目";
+
+    const learningPath = path({
+      status: "completed",
+      nodes: [node("passed"), optionalNode],
+      candidate_nodes: [{ knowledge_node_id: "exam", name: "期末刷题", category: "practice", order_index: 3, suggested_duration_minutes: 45, reason: "optional" }],
+      goal_contract: {
+        goal_id: 7,
+        goal_text: "完成项目入门目标",
+        target_node_ids: ["passed"],
+        required_node_ids: ["passed"],
+        optional_node_ids: ["exam", "deep-dive"],
+        evidence: "核心节点达标",
+        completion_threshold: 1,
+      },
+      goal_coverage: {
+        required_completed_count: 1,
+        required_total_count: 1,
+        target_completed_count: 1,
+        target_total_count: 1,
+        coverage_percent: 100,
+        goal_achieved: true,
+      },
+    });
+
+    expect(getLearningGoalProgress(learningPath)).toEqual({
+      progressPercent: 100,
+      requiredCompleted: 1,
+      requiredTotal: 1,
+      pendingRequired: 0,
+      optionalCount: 2,
+      goalAchieved: true,
+      goalText: "完成项目入门目标",
+      optionalNodeNames: ["期末刷题", "拓展项目"],
     });
   });
 });
