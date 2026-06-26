@@ -28,6 +28,7 @@ import {
 } from "@/api/path";
 import { getCourseAssessment, type CourseAssessmentResult } from "@/api/assessment";
 import { getGraphData, type GraphData } from "@/api/knowledgeGraph";
+import { getLearningGoalProgress } from "@/lib/learningGoalProgress";
 import { buildLearningPathRoute, type LearningPathRouteNode } from "@/lib/learningPathGraph";
 import { buildNodeStudyLocation, isCompletedLearningNode } from "@/lib/learningNodeMode";
 import { useCourseStore } from "@/stores/course";
@@ -52,11 +53,11 @@ const currentNode = computed(() =>
   || path.value?.nodes.find((node) => node.status !== "locked" && !isCompletedLearningNode(node))
   || null,
 );
-const totalNodes = computed(() => (path.value?.nodes.length || 0) + (path.value?.candidate_nodes?.length || 0));
-const progressPercent = computed(() => totalNodes.value
-  ? Math.round((completedNodes.value.length / totalNodes.value) * 100)
-  : 0,
-);
+const goalProgress = computed(() => getLearningGoalProgress(path.value));
+const progressPercent = computed(() => goalProgress.value.progressPercent);
+const requiredCompletedCount = computed(() => goalProgress.value.requiredCompleted);
+const goalPendingCount = computed(() => goalProgress.value.pendingRequired);
+const optionalSupplementCount = computed(() => goalProgress.value.optionalCount);
 const learningCount = computed(() =>
   path.value?.nodes.filter((node) => node.status === "active" || node.status === "branching").length || 0,
 );
@@ -64,14 +65,7 @@ const latestCompletedNode = computed(() =>
   [...completedNodes.value].sort((a, b) => b.order_index - a.order_index)[0] || null,
 );
 const primaryActionNode = computed(() => currentNode.value || latestCompletedNode.value);
-const lockedCount = computed(() =>
-  (path.value?.nodes.filter((node) => node.status === "locked").length || 0)
-  + (path.value?.candidate_nodes?.length || 0),
-);
-const estimatedHours = computed(() => {
-  const minutes = path.value?.nodes.reduce((sum, node) => sum + (node.suggested_duration_minutes || 0), 0) || 0;
-  return (minutes / 60).toFixed(1);
-});
+
 const strategyLabels: Record<string, string> = {
   quick_review: "快速复习",
   reinforce: "补强学习",
@@ -325,15 +319,14 @@ onMounted(async () => {
         <section class="stats-card surface">
           <div class="stat progress-stat">
             <div class="stat-icon green"><ApartmentOutlined /></div>
-            <div><span>路径进度</span><strong>{{ progressPercent }}%</strong></div>
+            <div><span>目标达成度</span><strong>{{ progressPercent }}%</strong></div>
             <div class="mini-progress"><i :style="{ width: `${progressPercent}%` }" /></div>
           </div>
-          <div class="stat"><div class="stat-icon green"><CheckCircleFilled /></div><div><span>已掌握</span><strong>{{ completedNodes.length }}</strong></div></div>
+          <div class="stat"><div class="stat-icon green"><CheckCircleFilled /></div><div><span>已达成</span><strong>{{ requiredCompletedCount }}</strong></div></div>
           <div class="stat"><div class="stat-icon amber"><ClockCircleOutlined /></div><div><span>学习中</span><strong>{{ learningCount }}</strong></div></div>
-          <div class="stat"><div class="stat-icon gray"><LockFilled /></div><div><span>待解锁</span><strong>{{ lockedCount }}</strong></div></div>
-          <div class="stat"><div class="stat-icon green"><ClockCircleOutlined /></div><div><span>预计时长</span><strong>{{ estimatedHours }}h</strong></div></div>
+          <div class="stat"><div class="stat-icon gray"><LockFilled /></div><div><span>目标内待学</span><strong>{{ goalPendingCount }}</strong></div></div>
+          <div class="stat"><div class="stat-icon green"><ClockCircleOutlined /></div><div><span>可选补充</span><strong>{{ optionalSupplementCount }}</strong></div></div>
         </section>
-
         <div class="dashboard-grid">
           <section class="graph-card surface">
             <div class="section-head">
@@ -341,7 +334,7 @@ onMounted(async () => {
               <span class="path-window">{{ learningPathRoute.nodes.length }} 个路径节点</span>
             </div>
             <div class="graph-legend">
-              <span><i class="dot review" />已学回顾</span><span><i class="dot learning" />当前学习</span><span><i class="dot reinforcement" />补强练习</span><span><i class="dot locked" />后续节点</span><span><i class="dot candidate" />候选路径</span>
+              <span><i class="dot review" />已学回顾</span><span><i class="dot learning" />当前学习</span><span><i class="dot reinforcement" />补强练习</span><span><i class="dot locked" />后续节点</span><span><i class="dot candidate" />可选补充</span>
             </div>
             <div class="path-route-stage">
               <a-empty v-if="!learningPathRoute.nodes.length" description="暂无后续学习节点" class="graph-empty" />
@@ -377,7 +370,7 @@ onMounted(async () => {
                     <circle class="route-core" r="34" />
                     <text class="route-seq" y="-4" text-anchor="middle">{{ node.sequence }}</text>
                     <text class="route-status" y="16" text-anchor="middle">
-                      {{ node.status === "review" ? "回顾" : node.status === "reinforcement" ? "补强中" : node.status === "learning" ? "学习中" : node.status === "candidate" ? "候选" : "待解锁" }}
+                      {{ node.status === "review" ? "回顾" : node.status === "reinforcement" ? "补强中" : node.status === "learning" ? "学习中" : node.status === "candidate" ? "可选" : "待解锁" }}
                     </text>
                     <text class="route-label" y="64" text-anchor="middle">{{ node.label }}</text>
                     <text class="route-meta" y="86" text-anchor="middle">
@@ -393,7 +386,7 @@ onMounted(async () => {
             <div class="section-head compact"><div><h2>当前学习</h2><p>{{ currentNode?.chapter_name || "个性化课程" }}</p></div></div>
             <template v-if="currentNode">
               <div class="current-title"><h3>{{ currentNode.knowledge_node_name }}</h3><span>学习中</span></div>
-              <div class="current-progress"><b>路径进度 {{ progressPercent }}%</b><i><em :style="{ width: `${progressPercent}%` }" /></i></div>
+              <div class="current-progress"><b>目标达成度 {{ progressPercent }}%</b><i><em :style="{ width: `${progressPercent}%` }" /></i></div>
               <div class="task-list">
                 <div
                   v-for="(task, index) in currentLearningTasks"

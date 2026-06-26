@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 class PlanPathRequest(BaseModel):
     course_id: int = Field(..., ge=1, description="课程 ID")
+    goal_id: int | None = Field(default=None, ge=1, description="Learning goal ID")
 
 
 class CandidateNodeData(BaseModel):
@@ -80,6 +81,24 @@ class PathAdjustmentLogData(BaseModel):
     created_at: str | None = None
 
 
+class GoalContractData(BaseModel):
+    goal_id: int | None = None
+    goal_text: str = ""
+    target_node_ids: list[str] = Field(default_factory=list)
+    required_node_ids: list[str] = Field(default_factory=list)
+    optional_node_ids: list[str] = Field(default_factory=list)
+    evidence: str = ""
+    completion_threshold: float = 0.8
+
+
+class GoalCoverageData(BaseModel):
+    required_completed_count: int = 0
+    required_total_count: int = 0
+    target_completed_count: int = 0
+    target_total_count: int = 0
+    coverage_percent: int = 0
+    goal_achieved: bool = False
+
 class PathData(BaseModel):
     id: int
     user_id: int
@@ -88,6 +107,9 @@ class PathData(BaseModel):
     nodes: list[PathNodeData]
     candidate_nodes: list[CandidateNodeData] = []
     path_version: int = 1
+    goal_id: int | None = None
+    goal_contract: GoalContractData | None = None
+    goal_coverage: GoalCoverageData | None = None
     summary: str = ""
     created_at: datetime | None = None
 

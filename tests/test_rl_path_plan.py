@@ -17,6 +17,7 @@ class RLPathPlanTests(unittest.TestCase):
             PlanPathRequest()
 
         self.assertEqual(PlanPathRequest(course_id=4).course_id, 4)
+        self.assertIsNone(PlanPathRequest(course_id=4).goal_id)
 
     def test_cycle_breaker_removes_weakest_prerequisite_edge(self):
         from app.services.knowledge_graph import _detect_and_break_cycles
@@ -402,6 +403,99 @@ class RLPathPlanTests(unittest.TestCase):
         self.assertGreaterEqual(project_task["completion_gate"]["min_score"], 80)
         self.assertTrue(project_task["failure_policy"]["creates_branch"])
 
+    def test_goal_contract_keeps_only_goal_nodes_and_prerequisites_required(self):
+        from app.services.path_planner import build_goal_contract, apply_goal_contract_to_plan
+
+        graph_data = {
+            "nodes": [
+                {"id": "foundation", "name": "foundation concept", "category": "concept"},
+                {"id": "project", "name": "project practice", "category": "case"},
+                {"id": "exam", "name": "exam tips", "category": "concept"},
+            ],
+            "edges": [
+                {"source": "foundation", "target": "project", "relation": "prerequisite_of"},
+                {"source": "exam", "target": "project", "relation": "related_to"},
+            ],
+        }
+        planned_nodes = [
+            {"knowledge_node_id": "foundation", "order_index": 0},
+            {"knowledge_node_id": "project", "order_index": 1},
+            {"knowledge_node_id": "exam", "order_index": 2},
+        ]
+
+        contract = build_goal_contract(graph_data, "complete project practice")
+        contracted = apply_goal_contract_to_plan(planned_nodes, contract)
+
+        self.assertEqual(contract["target_node_ids"], ["project"])
+        self.assertEqual(contract["required_node_ids"], ["foundation", "project"])
+        self.assertEqual([node["knowledge_node_id"] for node in contracted["required_nodes"]], ["foundation", "project"])
+        self.assertEqual([node["knowledge_node_id"] for node in contracted["optional_nodes"]], ["exam"])
+
+    def test_goal_path_completion_does_not_promote_optional_candidates(self):
+        import json
+        from unittest.mock import patch
+
+        from app.models.learning_path import LearningPath, LearningPathNode, StudentCourseProgress
+        from app.services.path_planner import evaluate_node
+
+        session = self._sqlite_path_session()
+        self.addCleanup(session.close)
+
+        path = LearningPath(
+            user_id=3,
+            course_id=4,
+            knowledge_base_id=1,
+            status="active",
+            goal_contract_json=json.dumps({
+                "target_node_ids": ["project"],
+                "required_node_ids": ["foundation", "project"],
+                "optional_node_ids": ["exam"],
+                "completion_threshold": 0.8,
+            }),
+            candidate_nodes_json=json.dumps([
+                {"knowledge_node_id": "exam", "name": "exam tips"},
+            ]),
+        )
+        session.add(path)
+        session.flush()
+        session.add_all([
+            LearningPathNode(path_id=path.id, knowledge_node_id="foundation", order_index=0, status="passed"),
+            LearningPathNode(path_id=path.id, knowledge_node_id="project", order_index=1, status="active"),
+            StudentCourseProgress(
+                user_id=3,
+                course_id=4,
+                current_node_id=None,
+                completed_nodes_count=1,
+                total_nodes_count=2,
+                status="in_progress",
+            ),
+        ])
+        session.commit()
+
+        graph_data = {
+            "nodes": [
+                {"id": "foundation", "name": "foundation concept", "category": "concept"},
+                {"id": "project", "name": "project practice", "category": "case"},
+                {"id": "exam", "name": "exam tips", "category": "concept"},
+            ],
+            "edges": [
+                {"source": "foundation", "target": "project", "relation": "prerequisite_of"},
+            ],
+        }
+
+        active = session.query(LearningPathNode).filter_by(knowledge_node_id="project").one()
+        with patch("app.services.path_planner.get_graph_data", return_value=graph_data):
+            response = evaluate_node(session, user_id=3, node_id=active.id, result="passed")
+
+        refreshed_nodes = session.query(LearningPathNode).filter_by(path_id=path.id).order_by(LearningPathNode.order_index).all()
+        progress = session.query(StudentCourseProgress).filter_by(user_id=3, course_id=4).one()
+
+        self.assertEqual(path.status, "completed")
+        self.assertEqual(response["goal_coverage"]["coverage_percent"], 100)
+        self.assertEqual([node.knowledge_node_id for node in refreshed_nodes], ["foundation", "project"])
+        self.assertEqual(progress.completed_nodes_count, 2)
+        self.assertEqual(progress.total_nodes_count, 2)
+        self.assertEqual(progress.status, "completed")
     def test_path_response_exposes_personalized_node_fields(self):
         from app.models.learning_path import LearningPath, LearningPathNode
         from app.services.path_planner import _build_path_response
@@ -805,6 +899,7 @@ class RLPathPlanTests(unittest.TestCase):
         from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode, PathAdjustmentLog, StudentCourseProgress
         from app.models.mastery import StudentKnowledgeMastery
         from app.models.student_profile import StudentProfile
+        from app.models.study_session import LearningGoal
 
         engine = create_engine("sqlite:///:memory:")
         Base.metadata.create_all(
@@ -818,6 +913,7 @@ class RLPathPlanTests(unittest.TestCase):
                 StudentKnowledgeMastery.__table__,
                 StudentProfile.__table__,
                 FeedbackEvent.__table__,
+                LearningGoal.__table__,
             ],
         )
         session_local = sessionmaker(bind=engine)

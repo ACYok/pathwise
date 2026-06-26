@@ -128,3 +128,48 @@ def test_dashboard_aggregates_real_learning_data_and_persists_goal():
 
         assert saved["target_nodes"] == 5
         assert refreshed["daily_goal"]["target_nodes"] == 5
+
+
+def test_dashboard_mastery_counts_are_scoped_to_current_path_nodes():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    now = datetime(2026, 6, 25, 20, 0, 0)
+
+    with Session(engine) as db:
+        db.add(Course(id=1, name="Machine Learning", status="active"))
+        path = LearningPath(user_id=7, course_id=1, status="active")
+        db.add(path)
+        db.flush()
+        db.add_all([
+            LearningPathNode(path_id=path.id, knowledge_node_id="node-1", order_index=1, status="passed", completed_at=now),
+            LearningPathNode(path_id=path.id, knowledge_node_id="node-2", order_index=2, status="passed", completed_at=now),
+            LearningPathNode(path_id=path.id, knowledge_node_id="node-3", order_index=3, status="passed", completed_at=now),
+            LearningPathNode(path_id=path.id, knowledge_node_id="node-4", order_index=4, status="active"),
+            LearningPathNode(path_id=path.id, knowledge_node_id="node-5", order_index=5, status="locked"),
+            StudentCourseProgress(
+                user_id=7,
+                course_id=1,
+                current_node_id=4,
+                completed_nodes_count=3,
+                total_nodes_count=5,
+                status="in_progress",
+            ),
+        ])
+        db.add_all([
+            StudentKnowledgeMastery(user_id=7, course_id=1, knowledge_node_id="node-4", status="weak", mastery_score=0.2),
+            StudentKnowledgeMastery(user_id=7, course_id=1, knowledge_node_id="extra-1", status="mastered", mastery_score=0.9),
+            StudentKnowledgeMastery(user_id=7, course_id=1, knowledge_node_id="extra-2", status="mastered", mastery_score=0.9),
+            StudentKnowledgeMastery(user_id=7, course_id=1, knowledge_node_id="extra-3", status="mastered", mastery_score=0.9),
+            StudentKnowledgeMastery(user_id=7, course_id=1, knowledge_node_id="extra-4", status="mastered", mastery_score=0.9),
+            StudentKnowledgeMastery(user_id=7, course_id=1, knowledge_node_id="extra-5", status="mastered", mastery_score=0.9),
+            StudentKnowledgeMastery(user_id=7, course_id=1, knowledge_node_id="extra-6", status="mastered", mastery_score=0.9),
+        ])
+        db.commit()
+
+        data = get_dashboard(db, user_id=7, course_id=1, now=now)
+
+        assert data["progress"]["completed_nodes_count"] == 3
+        assert data["progress"]["total_nodes_count"] == 5
+        assert data["mastery"]["mastered"] == 3
+        assert data["mastery"]["weak"] == 1
+        assert data["mastery"]["learning"] == 1

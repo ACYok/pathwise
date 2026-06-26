@@ -27,7 +27,7 @@ def plan_path(
     """生成个性化学习路径。"""
     user = auth_service.get_current_user(cred.credentials, db)
 
-    result = path_service.plan_path(db, user.id, req.course_id)
+    result = path_service.plan_path(db, user.id, req.course_id, req.goal_id)
 
     if result.get("error"):
         return ApiResponse(code=-1, message=result["error"], data=result)

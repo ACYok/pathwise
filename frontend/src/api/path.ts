@@ -75,6 +75,24 @@ export interface CandidateNode {
   remediation_strategy?: string;
 }
 
+export interface GoalContract {
+  goal_id: number | null;
+  goal_text: string;
+  target_node_ids: string[];
+  required_node_ids: string[];
+  optional_node_ids: string[];
+  evidence: string;
+  completion_threshold: number;
+}
+
+export interface GoalCoverage {
+  required_completed_count: number;
+  required_total_count: number;
+  target_completed_count: number;
+  target_total_count: number;
+  coverage_percent: number;
+  goal_achieved: boolean;
+}
 export interface LearningPath {
   id: number;
   user_id: number;
@@ -83,6 +101,9 @@ export interface LearningPath {
   nodes: PathNode[];
   chapters: ChapterGroup[];        // 章节分组
   candidate_nodes: CandidateNode[];
+  goal_id?: number | null;
+  goal_contract?: GoalContract | null;
+  goal_coverage?: GoalCoverage | null;
   path_version: number;
   summary: string;
   created_at: string | null;
@@ -134,9 +155,10 @@ export interface PathAdjustmentLog {
   created_at: string | null;
 }
 
-export function planPath(courseId: number) {
+export function planPath(courseId: number, goalId?: number | null) {
   return client.post<ApiResponse<LearningPath>>("/api/path/plan", {
     course_id: courseId,
+    ...(goalId ? { goal_id: goalId } : {}),
   });
 }
 

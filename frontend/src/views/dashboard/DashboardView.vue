@@ -205,6 +205,7 @@ const studyAreaPath = computed(() => {
 const masteredCount = computed(() => dashboardData.value?.mastery.mastered ?? 0);
 const unmasteredCount = computed(() => dashboardData.value?.mastery.weak ?? 0);
 const learningCount = computed(() => dashboardData.value?.mastery.learning ?? 0);
+const masteryScorePercent = computed(() => assessment.value?.overall_score ?? dashboardData.value?.mastery.overall_score ?? progressPercent.value);
 
 /* ─── 每日目标 ─── */
 const editingGoal = ref(false);
@@ -555,11 +556,11 @@ onMounted(loadDashboard);
                   <circle cx="60" cy="60" :r="RING_RADIUS" fill="none" stroke="#2d8c5e" :stroke-width="RING_STROKE"
                     stroke-linecap="round"
                     :stroke-dasharray="RING_CIRCUMFERENCE"
-                    :stroke-dashoffset="RING_CIRCUMFERENCE * (1 - progressPercent / 100)"
+                    :stroke-dashoffset="RING_CIRCUMFERENCE * (1 - masteryScorePercent / 100)"
                     class="mastery-fill" />
                 </svg>
                 <div class="mastery-center">
-                  <span class="mastery-pct">{{ assessment?.overall_score ?? progressPercent }}<small>%</small></span>
+                  <span class="mastery-pct">{{ masteryScorePercent }}<small>%</small></span>
                   <span class="mastery-caption">综合掌握度</span>
                 </div>
               </div>

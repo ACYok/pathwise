@@ -18,6 +18,7 @@ from app.models.student_profile import Course, StudentProfile
 from app.models.study_session import DailyLearningGoal, StudySession
 
 DEFAULT_DAILY_GOAL = 3
+COMPLETED_NODE_STATUSES = {"passed", "completed", "branch_passed"}
 
 
 def _date_key(value: datetime) -> str:
@@ -123,12 +124,30 @@ def get_dashboard(db: Session, user_id: int, course_id: int, now: datetime | Non
             )
         ).scalars().all()
     )
-    mastered = max(
-        completed_count,
-        sum(1 for row in mastery_rows if row.status == "mastered"),
-    )
-    weak = sum(1 for row in mastery_rows if row.status == "weak")
-    learning = max(0, total_nodes - mastered - weak)
+    path_node_ids = {node.knowledge_node_id for node in nodes}
+    completed_node_ids = {
+        node.knowledge_node_id
+        for node in nodes
+        if node.status in COMPLETED_NODE_STATUSES or node.completed_at
+    }
+    if path_node_ids:
+        mastered_ids = completed_node_ids | {
+            row.knowledge_node_id
+            for row in mastery_rows
+            if row.knowledge_node_id in path_node_ids and row.status == "mastered"
+        }
+        weak_ids = {
+            row.knowledge_node_id
+            for row in mastery_rows
+            if row.knowledge_node_id in path_node_ids and row.status == "weak"
+        } - mastered_ids
+        mastered = min(total_nodes, len(mastered_ids))
+        weak = min(max(0, total_nodes - mastered), len(weak_ids))
+        learning = max(0, total_nodes - mastered - weak)
+    else:
+        mastered = sum(1 for row in mastery_rows if row.status == "mastered")
+        weak = sum(1 for row in mastery_rows if row.status == "weak")
+        learning = 0
     average_mastery = 0
     if mastery_rows:
         average_mastery = round(

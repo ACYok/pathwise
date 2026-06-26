@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 from datetime import datetime, timezone
 
 from sqlalchemy import select
@@ -12,6 +13,7 @@ from app.agents.path_planner import AgentInput, PathPlannerAgent
 from app.agents.path_adjuster import PathAdjusterAgent
 from app.models.learning_path import LearningPath, LearningPathNode, LearningPathBranch, StudentCourseProgress, PathAdjustmentLog
 from app.models.student_profile import StudentProfile
+from app.models.study_session import LearningGoal
 from app.services.knowledge_graph import get_graph_data
 from app.services.path_personalization import build_personalized_node_plan
 from app.core.graph import query_node_detail, get_session as get_graph_session
@@ -53,6 +55,178 @@ def _filter_planned_nodes_to_graph(nodes_data: list[dict], graph_data: dict) -> 
 
 
 
+
+def _parse_json_object(value: str | None) -> dict:
+    if not value:
+        return {}
+    try:
+        data = json.loads(value)
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _ordered_unique(items: list[str]) -> list[str]:
+    result: list[str] = []
+    for item in items:
+        if item and item not in result:
+            result.append(item)
+    return result
+
+
+def _node_text(node: dict) -> str:
+    return " ".join(str(node.get(key) or "") for key in ("id", "name", "category", "description", "chapter_name")).lower()
+
+
+def _goal_match_score(node: dict, goal_text: str) -> float:
+    goal = (goal_text or "").strip().lower()
+    if not goal:
+        return 0.0
+    node_text = _node_text(node)
+    name = str(node.get("name") or "").strip().lower()
+    node_id = str(node.get("id") or "").strip().lower()
+    if name and name in goal:
+        return 1.0
+    if node_id and node_id.replace("-", " ") in goal:
+        return 0.95
+
+    tokens = [token for token in re.split(r"[^\w]+", goal) if len(token) >= 3]
+    token_score = 0.0
+    if tokens:
+        hits = sum(1 for token in tokens if token in node_text)
+        token_score = hits / max(1, min(3, len(tokens)))
+
+    goal_chars = {ch for ch in goal if "\u4e00" <= ch <= "\u9fff"}
+    char_score = 0.0
+    if goal_chars:
+        node_chars = {ch for ch in node_text if "\u4e00" <= ch <= "\u9fff"}
+        char_score = len(goal_chars & node_chars) / max(1, min(8, len(goal_chars)))
+
+    return max(token_score, min(1.0, char_score))
+
+
+def build_goal_contract(graph_data: dict, goal_text: str, goal_id: int | None = None) -> dict:
+    graph_nodes = graph_data.get("nodes", [])
+    graph_node_ids = [node.get("id", "") for node in graph_nodes if node.get("id")]
+    if not graph_node_ids:
+        return {
+            "goal_id": goal_id,
+            "goal_text": goal_text or "",
+            "target_node_ids": [],
+            "required_node_ids": [],
+            "optional_node_ids": [],
+            "evidence": "No graph nodes available.",
+            "completion_threshold": 0.8,
+        }
+
+    scored = [(node.get("id", ""), _goal_match_score(node, goal_text)) for node in graph_nodes if node.get("id")]
+    target_node_ids = [node_id for node_id, score in scored if score >= 0.45]
+    if not target_node_ids and goal_text:
+        best_node_id, best_score = max(scored, key=lambda item: item[1])
+        if best_score > 0:
+            target_node_ids = [best_node_id]
+    if not target_node_ids:
+        target_node_ids = graph_node_ids[:]
+
+    prerequisites: dict[str, set[str]] = {node_id: set() for node_id in graph_node_ids}
+    for edge in graph_data.get("edges", []):
+        if edge.get("relation") != "prerequisite_of":
+            continue
+        source = edge.get("source")
+        target = edge.get("target")
+        if source in prerequisites and target in prerequisites:
+            prerequisites[target].add(source)
+
+    required: set[str] = set()
+
+    def collect(node_id: str) -> None:
+        if node_id in required:
+            return
+        for prereq_id in prerequisites.get(node_id, set()):
+            collect(prereq_id)
+        required.add(node_id)
+
+    for node_id in target_node_ids:
+        collect(node_id)
+
+    required_node_ids = [node_id for node_id in graph_node_ids if node_id in required]
+    optional_node_ids = [node_id for node_id in graph_node_ids if node_id not in required]
+    return {
+        "goal_id": goal_id,
+        "goal_text": goal_text or "",
+        "target_node_ids": _ordered_unique(target_node_ids),
+        "required_node_ids": required_node_ids,
+        "optional_node_ids": optional_node_ids,
+        "evidence": "Matched goal text to graph nodes and prerequisite chains.",
+        "completion_threshold": 0.8,
+    }
+
+
+def apply_goal_contract_to_plan(planned_nodes: list[dict], contract: dict) -> dict:
+    required_ids = set(contract.get("required_node_ids") or [])
+    if not required_ids:
+        return {"required_nodes": planned_nodes, "optional_nodes": []}
+
+    planned_by_id = {node.get("knowledge_node_id", ""): node for node in planned_nodes}
+    required_nodes = [dict(planned_by_id[node_id]) for node_id in contract.get("required_node_ids", []) if node_id in planned_by_id]
+    missing_required = [
+        {"knowledge_node_id": node_id, "order_index": len(required_nodes), "reason": "Required by learning goal."}
+        for node_id in contract.get("required_node_ids", [])
+        if node_id not in planned_by_id
+    ]
+    required_nodes.extend(missing_required)
+    optional_nodes = [dict(node) for node in planned_nodes if node.get("knowledge_node_id", "") not in required_ids]
+
+    for index, node in enumerate(required_nodes):
+        node["order_index"] = index
+    for index, node in enumerate(optional_nodes):
+        node["order_index"] = index
+    return {"required_nodes": required_nodes, "optional_nodes": optional_nodes}
+
+
+def _goal_contract(path: LearningPath) -> dict:
+    return _parse_json_object(path.goal_contract_json)
+
+
+def _required_node_ids_for_path(path: LearningPath, nodes: list[LearningPathNode]) -> set[str]:
+    contract = _goal_contract(path)
+    required = set(contract.get("required_node_ids") or [])
+    if required:
+        return required
+    return {node.knowledge_node_id for node in nodes}
+
+
+def _goal_coverage_for_nodes(path: LearningPath, nodes: list[LearningPathNode]) -> dict:
+    contract = _goal_contract(path)
+    required_ids = set(contract.get("required_node_ids") or [node.knowledge_node_id for node in nodes])
+    target_ids = set(contract.get("target_node_ids") or required_ids)
+    completed_ids = {node.knowledge_node_id for node in nodes if node.status in ("passed", "completed", "branch_passed")}
+    required_completed = len(required_ids & completed_ids)
+    required_total = len(required_ids)
+    target_completed = len(target_ids & completed_ids)
+    target_total = len(target_ids)
+    coverage_percent = round((required_completed / required_total) * 100) if required_total else 0
+    goal_achieved = bool(required_total and required_completed == required_total and target_completed == target_total)
+    return {
+        "required_completed_count": required_completed,
+        "required_total_count": required_total,
+        "target_completed_count": target_completed,
+        "target_total_count": target_total,
+        "coverage_percent": coverage_percent,
+        "goal_achieved": goal_achieved,
+    }
+
+
+def _refresh_goal_coverage(db: Session, path: LearningPath, nodes: list[LearningPathNode] | None = None) -> dict:
+    nodes = nodes or _get_path_nodes(db, path.id)
+    coverage = _goal_coverage_for_nodes(path, nodes)
+    path.goal_coverage_json = json.dumps(coverage, ensure_ascii=False)
+    return coverage
+
+
+def _path_has_goal_contract(path: LearningPath) -> bool:
+    contract = _goal_contract(path)
+    return bool(contract.get("required_node_ids"))
 def _remove_stale_locked_nodes(db: Session, path: LearningPath, graph_data: dict) -> int:
     """Delete locked path nodes that no longer exist in the current course graph."""
     graph_node_map = _graph_node_map(graph_data)
@@ -75,7 +249,7 @@ def _remove_stale_locked_nodes(db: Session, path: LearningPath, graph_data: dict
         db.flush()
     return removed
 
-def plan_path(db: Session, user_id: int, course_id: int) -> dict:
+def plan_path(db: Session, user_id: int, course_id: int, goal_id: int | None = None) -> dict:
     """生成个性化学习路径（分段规划模式）。
 
     1. 查询学生画像
@@ -122,6 +296,24 @@ def plan_path(db: Session, user_id: int, course_id: int) -> dict:
         "weak_points": profile.weak_points,
         "resource_preference": profile.resource_preference,
     }
+    explicit_goal = None
+    if goal_id is not None:
+        explicit_goal = db.execute(
+            select(LearningGoal).where(
+                LearningGoal.id == goal_id,
+                LearningGoal.user_id == user_id,
+                LearningGoal.course_id == course_id,
+            )
+        ).scalar_one_or_none()
+        if explicit_goal is None:
+            return {"error": "学习目标不存在或不属于当前课程", "status": "goal_not_found"}
+
+    goal_text = ""
+    if explicit_goal is not None:
+        goal_text = " ".join(part for part in [explicit_goal.title, explicit_goal.note or ""] if part).strip()
+    elif profile.learning_goal:
+        goal_text = profile.learning_goal
+    profile_data["learning_goal"] = goal_text or profile.learning_goal
     from app.services.mastery import get_course_mastery
 
     mastery_data = get_course_mastery(db, user_id, course_id)
@@ -146,6 +338,16 @@ def plan_path(db: Session, user_id: int, course_id: int) -> dict:
     nodes_data = result.data.get("nodes", []) if result.data else []
     nodes_data = build_personalized_node_plan(nodes_data, graph_data, profile_data, mastery_data) if nodes_data else nodes_data
     nodes_data = _filter_planned_nodes_to_graph(nodes_data, graph_data) if nodes_data else nodes_data
+    goal_contract = build_goal_contract(
+        graph_data,
+        goal_text,
+        explicit_goal.id if explicit_goal is not None else None,
+    ) if goal_text else None
+    optional_nodes: list[dict] = []
+    if goal_contract:
+        contracted = apply_goal_contract_to_plan(nodes_data, goal_contract)
+        nodes_data = _filter_planned_nodes_to_graph(contracted["required_nodes"], graph_data)
+        optional_nodes = _filter_planned_nodes_to_graph(contracted["optional_nodes"], graph_data)
     if not nodes_data:
         return {"error": "路径规划结果为空", "status": "empty_result"}
 
@@ -160,9 +362,13 @@ def plan_path(db: Session, user_id: int, course_id: int) -> dict:
     for old in old_paths:
         old.status = "archived"
 
-    # 7. 分段存储：前 N 个作为确定节点，其余为候选池
-    confirmed = nodes_data[:INITIAL_CONFIRMED_NODES]
-    candidate = nodes_data[INITIAL_CONFIRMED_NODES:]
+    # 7. Store goal-required nodes as the active path; unrelated nodes stay optional.
+    if goal_contract:
+        confirmed = nodes_data
+        candidate = optional_nodes
+    else:
+        confirmed = nodes_data[:INITIAL_CONFIRMED_NODES]
+        candidate = nodes_data[INITIAL_CONFIRMED_NODES:]
 
     # 为候选节点补充 name/category（从图谱中提取）
     graph_node_map = _graph_node_map(graph_data)
@@ -177,6 +383,8 @@ def plan_path(db: Session, user_id: int, course_id: int) -> dict:
         knowledge_base_id=kb.id,
         status="active",
         candidate_nodes_json=json.dumps(candidate, ensure_ascii=False),
+        goal_id=explicit_goal.id if explicit_goal is not None else None,
+        goal_contract_json=json.dumps(goal_contract, ensure_ascii=False) if goal_contract else None,
         path_version=1,
     )
     db.add(path)
@@ -205,6 +413,7 @@ def plan_path(db: Session, user_id: int, course_id: int) -> dict:
         db.flush()
         saved_nodes.append(node)
 
+    _refresh_goal_coverage(db, path, saved_nodes)
     db.commit()
 
     # 8. 更新课程进度
@@ -504,9 +713,14 @@ def apply_path_adjustments(
     except Exception:
         graph_data = {"nodes": [], "edges": []}
     valid_remaining = _filter_planned_nodes_to_graph(valid_remaining, graph_data) if valid_remaining else []
+    optional_adjustment_nodes: list[dict] = []
+    if _path_has_goal_contract(path):
+        contracted = apply_goal_contract_to_plan(valid_remaining, _goal_contract(path))
+        valid_remaining = contracted["required_nodes"]
+        optional_adjustment_nodes = contracted["optional_nodes"]
 
     to_promote = valid_remaining[:PROMOTE_COUNT]
-    to_keep_candidate = valid_remaining[PROMOTE_COUNT:]
+    to_keep_candidate = valid_remaining[PROMOTE_COUNT:] + optional_adjustment_nodes
 
     order_seq = max_order
     for rn in to_promote:
@@ -789,7 +1003,7 @@ def get_current_path(db: Session, user_id: int, course_id: int) -> dict | None:
 
     # 检查是否需要自动提升候选节点
     locked_count = sum(1 for n in nodes if n.status == "locked")
-    if locked_count <= 1 and path.candidate_nodes_json:
+    if locked_count <= 1 and path.candidate_nodes_json and not _path_has_goal_contract(path):
         promote_candidate_to_node(db, path.id, count=3)
         nodes = _get_path_nodes(db, path_id=path.id)
         response = _build_path_response(db, path, nodes, "")
@@ -915,6 +1129,15 @@ def _pass_node(db: Session, user_id: int, node: LearningPathNode, path) -> dict:
     except Exception as exc:
         logger.warning("Skip stale path cleanup before unlock because graph query failed: %s", exc)
 
+    current_nodes = _get_path_nodes(db, path.id)
+    coverage = _refresh_goal_coverage(db, path, current_nodes)
+    if _path_has_goal_contract(path) and coverage.get("goal_achieved"):
+        path.status = "completed"
+        db.flush()
+        _update_progress_counts(db, user_id, path)
+        db.commit()
+        return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
+
 
     # 查找下一个节点
     next_node = db.execute(
@@ -929,7 +1152,7 @@ def _pass_node(db: Session, user_id: int, node: LearningPathNode, path) -> dict:
         next_node.unlocked_at = now
     else:
         # 检查候选池是否有节点可以自动提升
-        if path.candidate_nodes_json:
+        if path.candidate_nodes_json and not _path_has_goal_contract(path):
             promoted = promote_candidate_to_node(db, path.id, count=3)
             if promoted:
                 promoted[0].status = "active"
@@ -1103,6 +1326,8 @@ def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPa
 
     # 按章节分组
     chapters = _group_nodes_by_chapter(node_list)
+    goal_contract = _goal_contract(path) or None
+    goal_coverage = _refresh_goal_coverage(db, path, nodes)
 
     return {
         "id": path.id,
@@ -1113,6 +1338,9 @@ def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPa
         "chapters": chapters,
         "candidate_nodes": candidate_nodes,
         "path_version": path.path_version or 1,
+        "goal_id": path.goal_id,
+        "goal_contract": goal_contract,
+        "goal_coverage": goal_coverage,
         "summary": summary,
         "created_at": path.created_at.isoformat() if path.created_at else None,
     }
@@ -1222,7 +1450,7 @@ def _update_progress(db: Session, user_id: int, course_id: int, saved_nodes: lis
 
 
 def _update_progress_counts(db: Session, user_id: int, path):
-    """更新学习进度计数。"""
+    """Update progress counts using goal-required nodes when a contract exists."""
     progress = db.execute(
         select(StudentCourseProgress).where(
             StudentCourseProgress.user_id == user_id,
@@ -1231,22 +1459,24 @@ def _update_progress_counts(db: Session, user_id: int, path):
     ).scalar_one_or_none()
 
     if progress:
-        from sqlalchemy import func as sql_func
-
-        progress.completed_nodes_count = db.execute(
-            select(sql_func.count()).where(
-                LearningPathNode.path_id == path.id,
-                LearningPathNode.status.in_(["passed", "completed"]),
-            )
-        ).scalar() or 0
-
         all_nodes = _get_path_nodes(db, path.id)
-        progress.total_nodes_count = len(all_nodes)
+        required_ids = _required_node_ids_for_path(path, all_nodes)
+        counted_nodes = [node for node in all_nodes if node.knowledge_node_id in required_ids]
+        completed_nodes = [node for node in counted_nodes if node.status in ("passed", "completed", "branch_passed")]
+        progress.completed_nodes_count = len(completed_nodes)
+        progress.total_nodes_count = len(counted_nodes)
 
-        # 查找当前活跃节点
-        active = [n for n in all_nodes if n.status == "active"]
+        active = [node for node in counted_nodes if node.status == "active"]
         progress.current_node_id = active[0].id if active else None
+
+        if _path_has_goal_contract(path):
+            coverage = _refresh_goal_coverage(db, path, all_nodes)
+            if coverage.get("goal_achieved"):
+                path.status = "completed"
 
         if not active and path.status != "active":
             progress.status = "completed"
             progress.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        else:
+            progress.status = "in_progress"
+            progress.completed_at = None

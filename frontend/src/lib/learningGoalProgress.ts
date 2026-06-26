@@ -1,0 +1,45 @@
+﻿import type { LearningPath } from "@/api/path";
+import { isCompletedLearningNode } from "./learningNodeMode";
+
+export interface LearningGoalProgressSummary {
+  progressPercent: number;
+  requiredCompleted: number;
+  requiredTotal: number;
+  pendingRequired: number;
+  optionalCount: number;
+}
+
+const emptyProgress: LearningGoalProgressSummary = {
+  progressPercent: 0,
+  requiredCompleted: 0,
+  requiredTotal: 0,
+  pendingRequired: 0,
+  optionalCount: 0,
+};
+
+export function getLearningGoalProgress(path: LearningPath | null | undefined): LearningGoalProgressSummary {
+  if (!path) return emptyProgress;
+
+  const completedPathNodes = path.nodes.filter((node) => isCompletedLearningNode(node)).length;
+  const hasGoalCoverage = Boolean(path.goal_coverage);
+  const requiredTotal = hasGoalCoverage
+    ? path.goal_coverage?.required_total_count ?? 0
+    : path.nodes.length;
+  const requiredCompleted = hasGoalCoverage
+    ? path.goal_coverage?.required_completed_count ?? 0
+    : completedPathNodes;
+  const progressPercent = hasGoalCoverage
+    ? path.goal_coverage?.coverage_percent ?? 0
+    : requiredTotal > 0
+      ? Math.round((requiredCompleted / requiredTotal) * 100)
+      : 0;
+  const optionalCount = path.goal_contract?.optional_node_ids?.length ?? path.candidate_nodes?.length ?? 0;
+
+  return {
+    progressPercent,
+    requiredCompleted,
+    requiredTotal,
+    pendingRequired: Math.max(0, requiredTotal - requiredCompleted),
+    optionalCount,
+  };
+}

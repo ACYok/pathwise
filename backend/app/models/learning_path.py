@@ -15,18 +15,36 @@ class LearningPath(Base):
     knowledge_base_id = Column(Integer, nullable=True)
     status = Column(String(20), default="active")  # active / completed / archived
     candidate_nodes_json = Column(Text, nullable=True)  # 候选节点池 JSON（尚未创建为 learning_path_node 的节点）
+    goal_id = Column(Integer, nullable=True, index=True)
+    goal_contract_json = Column(Text, nullable=True)
+    goal_coverage_json = Column(Text, nullable=True)
     path_version = Column(Integer, default=1)  # 路径版本号，每次调整递增
     created_at = Column(DateTime, server_default=func.now())
 
 
 def ensure_learning_path_schema(engine: Engine) -> None:
-    """Add personalization columns for databases created before this feature."""
+    """Add personalization and goal-contract columns for older databases."""
     inspector = inspect(engine)
-    if "learning_path_node" not in inspector.get_table_names():
+    table_names = inspector.get_table_names()
+    int_type = "INT" if engine.dialect.name == "mysql" else "INTEGER"
+
+    if "learning_path" in table_names:
+        path_columns = {column["name"] for column in inspector.get_columns("learning_path")}
+        path_statements = []
+        if "goal_id" not in path_columns:
+            path_statements.append(f"ALTER TABLE learning_path ADD COLUMN goal_id {int_type}")
+        if "goal_contract_json" not in path_columns:
+            path_statements.append("ALTER TABLE learning_path ADD COLUMN goal_contract_json TEXT")
+        if "goal_coverage_json" not in path_columns:
+            path_statements.append("ALTER TABLE learning_path ADD COLUMN goal_coverage_json TEXT")
+        with engine.begin() as conn:
+            for statement in path_statements:
+                conn.execute(text(statement))
+
+    if "learning_path_node" not in table_names:
         return
 
     columns = {column["name"] for column in inspector.get_columns("learning_path_node")}
-    int_type = "INT" if engine.dialect.name == "mysql" else "INTEGER"
     statements = []
     if "personalization_strategy" not in columns:
         statements.append("ALTER TABLE learning_path_node ADD COLUMN personalization_strategy VARCHAR(30) DEFAULT 'standard'")
