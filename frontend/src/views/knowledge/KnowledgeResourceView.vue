@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { computed, ref, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { message } from "ant-design-vue";
 import {
   ArrowLeftOutlined,
   StarOutlined,
   PlayCircleOutlined,
+  CheckCircleFilled,
 } from "@ant-design/icons-vue";
-import { getResourceById, type ResourceItem } from "@/api/resource";
+import { getResourceById, recordResourceLearningEvent, type ResourceItem } from "@/api/resource";
 import { renderMarkdown } from "@/utils/markdown";
 import { getResourceVideoUrl } from "@/utils/resourceMedia";
 import MindMapViewer from "@/components/resource/MindMapViewer.vue";
@@ -18,6 +19,9 @@ const router = useRouter();
 
 const resource = ref<ResourceItem | null>(null);
 const loading = ref(false);
+const markingComplete = ref(false);
+const viewedResourceId = ref<number | null>(null);
+const isCompleted = computed(() => resource.value?.learning_state?.completed ?? false);
 
 const TYPE_CONFIG: Record<string, { label: string; color: string }> = {
   doc:      { label: "文档",     color: "#4a6fa5" },
@@ -53,6 +57,7 @@ async function fetchResource() {
     const { data } = await getResourceById(id);
     if (data.code === 0 && data.data) {
       resource.value = data.data;
+      void recordViewEvent(data.data.id);
     } else {
       message.error("资源不存在");
       router.replace("/knowledge");
@@ -61,6 +66,47 @@ async function fetchResource() {
     message.error("加载失败");
   } finally {
     loading.value = false;
+  }
+}
+
+async function recordViewEvent(resourceId: number) {
+  if (viewedResourceId.value === resourceId) return;
+  viewedResourceId.value = resourceId;
+  try {
+    await recordResourceLearningEvent(resourceId, {
+      event_type: "viewed",
+      progress_percent: resource.value?.learning_state?.progress_percent ?? null,
+    });
+  } catch {
+    viewedResourceId.value = null;
+  }
+}
+
+async function handleMarkComplete() {
+  if (!resource.value || isCompleted.value || markingComplete.value) return;
+  markingComplete.value = true;
+  try {
+    await recordResourceLearningEvent(resource.value.id, {
+      event_type: "completed",
+      progress_percent: 100,
+    });
+    resource.value = {
+      ...resource.value,
+      learning_state: {
+        completed: true,
+        latest_event_type: "completed",
+        progress_percent: 100,
+        duration_seconds: resource.value.learning_state?.duration_seconds ?? null,
+        rating: resource.value.learning_state?.rating ?? null,
+        note: resource.value.learning_state?.note ?? null,
+        updated_at: new Date().toISOString(),
+      },
+    };
+    message.success("\u5df2\u8bb0\u5f55\u5b66\u4e60\u5b8c\u6210");
+  } catch {
+    message.error("\u8bb0\u5f55\u5b8c\u6210\u72b6\u6001\u5931\u8d25");
+  } finally {
+    markingComplete.value = false;
   }
 }
 
@@ -129,8 +175,10 @@ onMounted(() => fetchResource());
 
         <!-- 操作 -->
         <div class="rdr-actions">
-          <button class="rdr-btn-outline">
-            <StarOutlined /> 标记完成
+          <button class="rdr-btn-outline" :disabled="markingComplete || isCompleted" @click="handleMarkComplete">
+            <CheckCircleFilled v-if="isCompleted" />
+            <StarOutlined v-else />
+            {{ isCompleted ? "\u5df2\u5b8c\u6210\u5b66\u4e60" : markingComplete ? "\u8bb0\u5f55\u4e2d..." : "\u6807\u8bb0\u5b8c\u6210" }}
           </button>
         </div>
       </template>
@@ -188,4 +236,5 @@ onMounted(() => fetchResource());
   display:inline-flex; align-items:center; justify-content:center; gap:6px; transition:all .2s;
 }
 .rdr-btn-outline:hover { border-color:#4a6fa5; color:#4a6fa5; background:#faf7f2; }
+.rdr-btn-outline:disabled { cursor:default; border-color:#d8e4dc; color:#3d8c6e; background:#f5faf7; }
 </style>

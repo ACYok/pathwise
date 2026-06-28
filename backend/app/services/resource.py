@@ -19,6 +19,7 @@ from app.agents.resource_agents import (
 from app.agents.base import AgentInput
 from app.core.database import SessionLocal
 from app.models.resource import ResourceTask, ResourceItem
+from app.models.assessment import FeedbackEvent, ResourceLearningEvent
 from app.services.knowledge import search_knowledge
 
 logger = logging.getLogger(__name__)
@@ -600,4 +601,109 @@ def get_generation_status(db: Session, knowledge_node_id: str, course_id: int) -
         "tasks": statuses,
         "task_errors": task_errors,
         "stale_tasks": stale_tasks,
+    }
+
+
+
+def record_resource_learning_event(
+    db: Session,
+    user_id: int,
+    resource_id: int,
+    event_type: str,
+    progress_percent: int | None = None,
+    duration_seconds: int | None = None,
+    rating: int | None = None,
+    note: str | None = None,
+    occurred_at: datetime | None = None,
+) -> dict:
+    """Record a student's interaction with a generated resource."""
+    if event_type not in {"viewed", "completed", "feedback"}:
+        return {"error": "Unsupported resource learning event type", "status": "invalid_event_type"}
+
+    resource = db.get(ResourceItem, resource_id)
+    if not resource or resource.status not in {"published", "completed"}:
+        return {"error": "Resource not found", "status": "not_found"}
+
+    event_time = occurred_at or datetime.now(timezone.utc).replace(tzinfo=None)
+    event = ResourceLearningEvent(
+        user_id=user_id,
+        course_id=resource.course_id,
+        resource_item_id=resource.id,
+        knowledge_node_id=resource.knowledge_node_id,
+        resource_type=resource.resource_type,
+        event_type=event_type,
+        progress_percent=progress_percent,
+        duration_seconds=duration_seconds,
+        rating=rating,
+        note=note,
+        occurred_at=event_time,
+    )
+    db.add(event)
+    db.flush()
+
+    feedback_type = {
+        "viewed": "resource_viewed",
+        "completed": "resource_completed",
+        "feedback": "resource_feedback",
+    }[event_type]
+    source_data = {
+        "resource_event_id": event.id,
+        "resource_id": resource.id,
+        "resource_title": resource.title,
+        "resource_type": resource.resource_type,
+        "knowledge_node_id": resource.knowledge_node_id,
+        "progress_percent": progress_percent,
+        "duration_seconds": duration_seconds,
+        "rating": rating,
+        "note": note,
+    }
+    if rating is not None:
+        source_data["score"] = rating * 20
+
+    db.add(FeedbackEvent(
+        user_id=user_id,
+        course_id=resource.course_id,
+        event_type=feedback_type,
+        node_id=None,
+        source_data_json=json.dumps(source_data, ensure_ascii=False),
+    ))
+    db.commit()
+    db.refresh(event)
+
+    return {
+        "id": event.id,
+        "resource_id": resource.id,
+        "course_id": resource.course_id,
+        "knowledge_node_id": resource.knowledge_node_id,
+        "resource_type": resource.resource_type,
+        "event_type": event.event_type,
+        "progress_percent": event.progress_percent,
+        "duration_seconds": event.duration_seconds,
+        "rating": event.rating,
+        "note": event.note,
+        "occurred_at": event.occurred_at.isoformat() if event.occurred_at else None,
+    }
+
+
+def get_resource_learning_state(db: Session, user_id: int, resource_id: int) -> dict:
+    """Return the latest learning state for one resource and user."""
+    events = db.execute(
+        select(ResourceLearningEvent)
+        .where(
+            ResourceLearningEvent.user_id == user_id,
+            ResourceLearningEvent.resource_item_id == resource_id,
+        )
+        .order_by(ResourceLearningEvent.occurred_at.desc(), ResourceLearningEvent.id.desc())
+    ).scalars().all()
+
+    completed_events = [event for event in events if event.event_type == "completed"]
+    latest = events[0] if events else None
+    return {
+        "completed": bool(completed_events),
+        "latest_event_type": latest.event_type if latest else None,
+        "progress_percent": latest.progress_percent if latest else None,
+        "duration_seconds": latest.duration_seconds if latest else None,
+        "rating": latest.rating if latest else None,
+        "note": latest.note if latest else None,
+        "updated_at": latest.occurred_at.isoformat() if latest and latest.occurred_at else None,
     }

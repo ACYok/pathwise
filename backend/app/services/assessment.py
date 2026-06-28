@@ -752,7 +752,15 @@ def get_assessment_history(db: Session, user_id: int, course_id: int) -> dict:
             "sort_time": assessed_at,
         })
 
-    event_types = ["node_passed", "node_reinforced", "branch_passed", "branch_reinforced"]
+    event_types = [
+        "node_passed",
+        "node_reinforced",
+        "branch_passed",
+        "branch_reinforced",
+        "resource_viewed",
+        "resource_completed",
+        "resource_feedback",
+    ]
     events = db.execute(
         select(FeedbackEvent).where(
             FeedbackEvent.user_id == user_id,
@@ -763,16 +771,46 @@ def get_assessment_history(db: Session, user_id: int, course_id: int) -> dict:
 
     for event in events:
         source = _safe_json_loads(event.source_data_json, {})
-        node_name = source.get("node_name") or "评估节点"
+        is_resource = event.event_type.startswith("resource_")
+        if is_resource:
+            resource_title = source.get("resource_title") or "\u5b66\u4e60\u8d44\u6e90"
+            status_label = {
+                "resource_viewed": "\u8d44\u6e90\u5df2\u6d4f\u89c8",
+                "resource_completed": "\u8d44\u6e90\u5df2\u5b8c\u6210",
+                "resource_feedback": "\u8d44\u6e90\u5df2\u53cd\u9988",
+            }.get(event.event_type, "\u8d44\u6e90\u884c\u4e3a")
+            rating = source.get("rating")
+            score = source.get("score")
+            items.append({
+                "id": f"event-{event.id}",
+                "kind": "resource",
+                "event_type": event.event_type,
+                "title": resource_title,
+                "score": score if isinstance(score, (int, float)) else None,
+                "passed": event.event_type == "resource_completed",
+                "status_label": status_label,
+                "attempt_label": f"\u8d44\u6e90\u5b66\u4e60\uff1a{source.get('resource_type', '')}" if source.get("resource_type") else "\u8d44\u6e90\u5b66\u4e60",
+                "node_id": event.node_id,
+                "course_id": course_id,
+                "dimension_scores": {},
+                "strength_areas": [],
+                "weak_points": [],
+                "recommendation": source.get("note", "") or (f"\u5b66\u4e60\u53cd\u9988\u8bc4\u5206 {rating}/5" if rating else ""),
+                "assessed_at": _isoformat_or_none(event.created_at),
+                "sort_time": event.created_at,
+            })
+            continue
+
+        node_name = source.get("node_name") or "\u8bc4\u4f30\u8282\u70b9"
         is_branch = event.event_type.startswith("branch")
         passed = event.event_type in ("node_passed", "branch_passed")
         round_num = source.get("round")
         if is_branch and round_num:
-            attempt_label = f"第 {round_num} 轮补强"
+            attempt_label = f"\u7b2c {round_num} \u8f6e\u8865\u5f3a"
         elif is_branch:
-            attempt_label = "补强评估"
+            attempt_label = "\u8865\u5f3a\u8bc4\u4f30"
         else:
-            attempt_label = "节点评估"
+            attempt_label = "\u8282\u70b9\u8bc4\u4f30"
 
         items.append({
             "id": f"event-{event.id}",
@@ -781,7 +819,7 @@ def get_assessment_history(db: Session, user_id: int, course_id: int) -> dict:
             "title": node_name,
             "score": source.get("score", 0) or 0,
             "passed": passed,
-            "status_label": "已通过" if passed else "需要补强",
+            "status_label": "\u5df2\u901a\u8fc7" if passed else "\u9700\u8981\u8865\u5f3a",
             "attempt_label": attempt_label,
             "node_id": event.node_id,
             "course_id": course_id,
@@ -810,7 +848,7 @@ def get_assessment_history(db: Session, user_id: int, course_id: int) -> dict:
         "total_count": len(items),
         "average_score": round(sum(scores) / len(scores)) if scores else None,
         "passed_count": sum(1 for item in items if item.get("passed") is True),
-        "reinforcement_count": sum(1 for item in items if item.get("passed") is False),
+        "reinforcement_count": sum(1 for item in items if item.get("passed") is False and item.get("kind") in {"node", "branch"}),
         "latest_score": latest.get("score") if latest else None,
         "latest_assessed_at": latest.get("assessed_at") if latest else None,
         "weakest_points": weakest_points,

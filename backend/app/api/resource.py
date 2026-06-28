@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.schemas.auth import ApiResponse
-from app.schemas.resource import GenerateResourceRequest
+from app.schemas.resource import GenerateResourceRequest, ResourceLearningEventRequest
 from app.services import auth as auth_service
 from app.services import resource as resource_service
 from app.core.graph import query_node_detail, get_session as get_graph_session
@@ -88,11 +88,12 @@ def get_resource_item(
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    """按 ID 获取单个资源详情。"""
-    auth_service.get_current_user(cred.credentials, db)
+    """\u6309 ID \u83b7\u53d6\u5355\u4e2a\u8d44\u6e90\u8be6\u60c5\u3002"""
+    user = auth_service.get_current_user(cred.credentials, db)
     item = resource_service.get_resource_by_id(db, resource_id)
     if not item:
-        raise HTTPException(status_code=404, detail="资源不存在")
+        raise HTTPException(status_code=404, detail="\u8d44\u6e90\u4e0d\u5b58\u5728")
+    item["learning_state"] = resource_service.get_resource_learning_state(db, user.id, resource_id)
     return ApiResponse(data=item)
 
 
@@ -108,3 +109,29 @@ def get_generation_status(
 
     status = resource_service.get_generation_status(db, knowledge_node_id, course_id)
     return ApiResponse(data=status)
+
+
+@router.post("/item/{resource_id}/event", response_model=ApiResponse)
+def record_resource_event(
+    resource_id: int,
+    body: ResourceLearningEventRequest,
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """\u8bb0\u5f55\u5b66\u751f\u5bf9\u8d44\u6e90\u7684\u6d4f\u89c8\u3001\u5b8c\u6210\u6216\u53cd\u9988\u884c\u4e3a\u3002"""
+    user = auth_service.get_current_user(cred.credentials, db)
+    result = resource_service.record_resource_learning_event(
+        db,
+        user_id=user.id,
+        resource_id=resource_id,
+        event_type=body.event_type,
+        progress_percent=body.progress_percent,
+        duration_seconds=body.duration_seconds,
+        rating=body.rating,
+        note=body.note,
+    )
+    if result.get("error"):
+        if result.get("status") == "not_found":
+            raise HTTPException(status_code=404, detail=result["error"])
+        return ApiResponse(code=-1, message=result["error"], data=result)
+    return ApiResponse(data=result)

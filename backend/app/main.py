@@ -60,6 +60,7 @@ from app.models.assessment import (  # noqa: F401
     CourseLearningAssessment,
     FeedbackEvent,
     PathNodeResourceMap,
+    ResourceLearningEvent,
 )
 from app.models.conversation import ChatConversation, ChatMessage  # noqa: F401
 from app.models.knowledge_point import CourseKnowledgePoint  # noqa: F401

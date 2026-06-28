@@ -62,3 +62,22 @@ class PathNodeResourceMap(Base):
     resource_item_id = Column(Integer, nullable=False, index=True)
     resource_type = Column(String(20), nullable=False)
     created_at = Column(DateTime, server_default=func.now())
+
+
+
+class ResourceLearningEvent(Base):
+    __tablename__ = "resource_learning_event"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    course_id = Column(Integer, nullable=False, index=True)
+    resource_item_id = Column(Integer, nullable=False, index=True)
+    knowledge_node_id = Column(String(200), nullable=False, index=True)
+    resource_type = Column(String(20), nullable=False)
+    event_type = Column(String(30), nullable=False)
+    progress_percent = Column(Integer, nullable=True)
+    duration_seconds = Column(Integer, nullable=True)
+    rating = Column(Integer, nullable=True)
+    note = Column(Text, nullable=True)
+    occurred_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, server_default=func.now())

@@ -14,6 +14,36 @@ export interface ResourceItem {
   difficulty: string;
   source_model: string;
   created_at: string | null;
+  learning_state?: ResourceLearningState;
+}
+
+export interface ResourceLearningState {
+  completed: boolean;
+  latest_event_type: ResourceLearningEventType | null;
+  progress_percent: number | null;
+  duration_seconds: number | null;
+  rating: number | null;
+  note: string | null;
+  updated_at: string | null;
+}
+
+export type ResourceLearningEventType = "viewed" | "completed" | "feedback";
+
+export interface ResourceLearningEventPayload {
+  event_type: ResourceLearningEventType;
+  progress_percent?: number | null;
+  duration_seconds?: number | null;
+  rating?: number | null;
+  note?: string | null;
+}
+
+export interface ResourceLearningEventResult extends ResourceLearningEventPayload {
+  id: number;
+  resource_id: number;
+  course_id: number;
+  knowledge_node_id: string;
+  resource_type: string;
+  occurred_at: string | null;
 }
 
 export interface ResourceList {
@@ -71,4 +101,12 @@ export function listResources(courseId: number, page = 1, pageSize = 20) {
 /** 按 ID 获取单个资源详情 */
 export function getResourceById(resourceId: number) {
   return client.get<ApiResponse<ResourceItem>>(`/api/resource/item/${resourceId}`);
+}
+
+/** Record resource view, completion, or feedback events. */
+export function recordResourceLearningEvent(resourceId: number, payload: ResourceLearningEventPayload) {
+  return client.post<ApiResponse<ResourceLearningEventResult>>(
+    `/api/resource/item/${resourceId}/event`,
+    payload,
+  );
 }
