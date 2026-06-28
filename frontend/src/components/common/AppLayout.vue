@@ -9,6 +9,7 @@ import {
   PlayCircleOutlined,
   CustomerServiceOutlined,
   BarChartOutlined,
+  FileSearchOutlined,
   SettingOutlined,
   LogoutOutlined,
   SearchOutlined,
@@ -62,6 +63,7 @@ const currentKey = computed(() => {
   if (p.startsWith("/learning") || p.startsWith("/study-center")) return "learning";
   if (p.startsWith("/tutor")) return "tutor";
   if (p.startsWith("/statistics")) return "statistics";
+  if (p.startsWith("/assessments")) return "assessments";
   if (p.startsWith("/settings")) return "settings";
   return "";
 });
@@ -81,6 +83,7 @@ const menuItems: MenuItem[] = [
   { key: "learning", icon: PlayCircleOutlined, label: "课程学习", path: "/study-center" },
   { key: "tutor", icon: CustomerServiceOutlined, label: "智能辅导", path: "/tutor" },
   { key: "statistics", icon: BarChartOutlined, label: "学习统计", path: "/statistics" },
+  { key: "assessments", icon: FileSearchOutlined, label: "评估记录", path: "/assessments" },
 ];
 
 interface TopNavItem {

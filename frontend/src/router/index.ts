@@ -72,6 +72,11 @@ const router = createRouter({
           component: () => import("@/views/statistics/StatisticsView.vue"),
         },
         {
+          path: "assessments",
+          name: "assessments",
+          component: () => import("@/views/assessment/AssessmentHistoryView.vue"),
+        },
+        {
           path: "settings",
           name: "settings",
           component: () => import("@/views/settings/SettingsView.vue"),

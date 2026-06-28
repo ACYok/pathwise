@@ -700,3 +700,120 @@ def _incremental_update_profile(
             profile.weak_points = weak_points
 
     db.commit()
+
+
+def _safe_json_loads(raw: str | None, fallback):
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return fallback
+
+
+def _isoformat_or_none(value):
+    return value.isoformat() if value else None
+
+
+def get_assessment_history(db: Session, user_id: int, course_id: int) -> dict:
+    """Return a unified assessment timeline for a course."""
+    from app.models.student_profile import Course
+
+    course = db.get(Course, course_id)
+    course_name = course.name if course else f"Course {course_id}"
+    items: list[dict] = []
+
+    course_assessments = db.execute(
+        select(CourseLearningAssessment).where(
+            CourseLearningAssessment.user_id == user_id,
+            CourseLearningAssessment.course_id == course_id,
+        )
+    ).scalars().all()
+
+    for assessment in course_assessments:
+        assessed_at = assessment.assessed_at or assessment.created_at
+        weakness_areas = _safe_json_loads(assessment.weakness_areas_text, [])
+        items.append({
+            "id": f"course-{assessment.id}",
+            "kind": "course",
+            "event_type": "course_completed",
+            "title": f"{course_name}综合评估",
+            "score": assessment.overall_score or 0,
+            "passed": True,
+            "status_label": "综合评估",
+            "attempt_label": "课程综合评估",
+            "node_id": None,
+            "course_id": course_id,
+            "dimension_scores": _safe_json_loads(assessment.dimension_scores_json, {}),
+            "strength_areas": _safe_json_loads(assessment.strength_areas_text, []),
+            "weak_points": weakness_areas,
+            "recommendation": assessment.recommendation_text or "",
+            "assessed_at": _isoformat_or_none(assessed_at),
+            "sort_time": assessed_at,
+        })
+
+    event_types = ["node_passed", "node_reinforced", "branch_passed", "branch_reinforced"]
+    events = db.execute(
+        select(FeedbackEvent).where(
+            FeedbackEvent.user_id == user_id,
+            FeedbackEvent.course_id == course_id,
+            FeedbackEvent.event_type.in_(event_types),
+        )
+    ).scalars().all()
+
+    for event in events:
+        source = _safe_json_loads(event.source_data_json, {})
+        node_name = source.get("node_name") or "评估节点"
+        is_branch = event.event_type.startswith("branch")
+        passed = event.event_type in ("node_passed", "branch_passed")
+        round_num = source.get("round")
+        if is_branch and round_num:
+            attempt_label = f"第 {round_num} 轮补强"
+        elif is_branch:
+            attempt_label = "补强评估"
+        else:
+            attempt_label = "节点评估"
+
+        items.append({
+            "id": f"event-{event.id}",
+            "kind": "branch" if is_branch else "node",
+            "event_type": event.event_type,
+            "title": node_name,
+            "score": source.get("score", 0) or 0,
+            "passed": passed,
+            "status_label": "已通过" if passed else "需要补强",
+            "attempt_label": attempt_label,
+            "node_id": event.node_id,
+            "course_id": course_id,
+            "dimension_scores": source.get("dimension_scores", {}) or {},
+            "strength_areas": [],
+            "weak_points": source.get("weak_points", []) or [],
+            "recommendation": source.get("recommendation", "") or "",
+            "assessed_at": _isoformat_or_none(event.created_at),
+            "sort_time": event.created_at,
+        })
+
+    items.sort(key=lambda item: item.get("sort_time") or datetime.min, reverse=True)
+    for item in items:
+        item.pop("sort_time", None)
+
+    scores = [item["score"] for item in items if isinstance(item.get("score"), (int, float))]
+    weak_counts: dict[str, int] = {}
+    for item in items:
+        for point in item.get("weak_points", []):
+            if point:
+                weak_counts[point] = weak_counts.get(point, 0) + 1
+    weakest_points = [point for point, _ in sorted(weak_counts.items(), key=lambda pair: (-pair[1], pair[0]))[:5]]
+
+    latest = items[0] if items else None
+    summary = {
+        "total_count": len(items),
+        "average_score": round(sum(scores) / len(scores)) if scores else None,
+        "passed_count": sum(1 for item in items if item.get("passed") is True),
+        "reinforcement_count": sum(1 for item in items if item.get("passed") is False),
+        "latest_score": latest.get("score") if latest else None,
+        "latest_assessed_at": latest.get("assessed_at") if latest else None,
+        "weakest_points": weakest_points,
+    }
+
+    return {"summary": summary, "items": items}

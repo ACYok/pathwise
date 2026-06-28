@@ -60,6 +60,38 @@ export interface CourseAssessmentResult {
   assessed_at: string | null;
 }
 
+export interface AssessmentHistorySummary {
+  total_count: number;
+  average_score: number | null;
+  passed_count: number;
+  reinforcement_count: number;
+  latest_score: number | null;
+  latest_assessed_at: string | null;
+  weakest_points: string[];
+}
+
+export interface AssessmentHistoryItem {
+  id: string;
+  kind: "course" | "node" | "branch";
+  event_type: string;
+  title: string;
+  score: number;
+  passed: boolean | null;
+  status_label: string;
+  attempt_label: string;
+  node_id: number | null;
+  course_id: number;
+  dimension_scores: Record<string, number>;
+  strength_areas: string[];
+  weak_points: string[];
+  recommendation: string;
+  assessed_at: string | null;
+}
+
+export interface AssessmentHistoryResult {
+  summary: AssessmentHistorySummary;
+  items: AssessmentHistoryItem[];
+}
 export function evaluateNodeWithQuiz(nodeId: number, quizResults: QuizResult[], codePractice?: CodePracticeResult | null) {
   return client.post<{ code: number; message: string; data: NodeEvaluationResult }>(
     "/api/assessment/node",
@@ -92,6 +124,12 @@ export function assessCourse(courseId: number) {
 export function getCourseAssessment(courseId: number) {
   return client.get<{ code: number; message: string; data: CourseAssessmentResult | null }>(
     "/api/assessment/course",
+    { params: { course_id: courseId } }
+  );
+}
+export function getAssessmentHistory(courseId: number) {
+  return client.get<{ code: number; message: string; data: AssessmentHistoryResult }>(
+    "/api/assessment/history",
     { params: { course_id: courseId } }
   );
 }

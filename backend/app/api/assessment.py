@@ -68,3 +68,13 @@ def get_course_assessment(
     user = auth_service.get_current_user(cred.credentials, db)
     result = assessment_service.get_course_assessment(db, user.id, course_id)
     return {"code": 0, "message": "ok", "data": result}
+
+@router.get("/history")
+def get_assessment_history(
+    course_id: int = Query(..., ge=1),
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    user = auth_service.get_current_user(cred.credentials, db)
+    result = assessment_service.get_assessment_history(db, user.id, course_id)
+    return {"code": 0, "message": "ok", "data": result}
