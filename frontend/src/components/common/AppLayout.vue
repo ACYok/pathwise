@@ -7,7 +7,6 @@ import {
   BookOutlined,
   ApartmentOutlined,
   PlayCircleOutlined,
-  CustomerServiceOutlined,
   BarChartOutlined,
   FileSearchOutlined,
   SettingOutlined,
@@ -18,11 +17,15 @@ import {
 } from "@ant-design/icons-vue";
 import { useAuthStore } from "@/stores/auth";
 import { useCourseStore } from "@/stores/course";
+import { useTutorContextStore } from "@/stores/tutor";
+import { resolveTutorContext } from "@/lib/tutorContext";
+import TutorChatWidget from "@/components/tutor/TutorChatWidget.vue";
 
 const router = useRouter();
 const route = useRoute();
 const authStore = useAuthStore();
 const courseStore = useCourseStore();
+const tutorContextStore = useTutorContextStore();
 
 // 全局搜索
 const searchOpen = ref(false);
@@ -61,7 +64,6 @@ const currentKey = computed(() => {
   if (p.startsWith("/knowledge-graph")) return "knowledge-graph";
   if (p.startsWith("/knowledge")) return "knowledge";
   if (p.startsWith("/learning") || p.startsWith("/study-center")) return "learning";
-  if (p.startsWith("/tutor")) return "tutor";
   if (p.startsWith("/statistics")) return "statistics";
   if (p.startsWith("/assessments")) return "assessments";
   if (p.startsWith("/settings")) return "settings";
@@ -81,7 +83,6 @@ const menuItems: MenuItem[] = [
   { key: "knowledge", icon: BookOutlined, label: "课程知识库", path: "/knowledge" },
   { key: "knowledge-graph", icon: ApartmentOutlined, label: "知识图谱", path: "/knowledge-graph" },
   { key: "learning", icon: PlayCircleOutlined, label: "课程学习", path: "/study-center" },
-  { key: "tutor", icon: CustomerServiceOutlined, label: "智能辅导", path: "/tutor" },
   { key: "statistics", icon: BarChartOutlined, label: "学习统计", path: "/statistics" },
   { key: "assessments", icon: FileSearchOutlined, label: "评估记录", path: "/assessments" },
 ];
@@ -99,6 +100,16 @@ const topNavItems: TopNavItem[] = [
   { key: "profile", label: "个人中心", path: "/profile/card" },
 ];
 
+const tutorContext = computed(() => resolveTutorContext(
+  {
+    name: route.name,
+    path: route.path,
+    params: route.params,
+  },
+  courseStore.activeCourseId,
+  courseStore.activeCourse?.name || "",
+  tutorContextStore.activeNodeContext,
+));
 const currentTopKey = computed(() => {
   const p = route.path;
   if (p === "/dashboard") return "home";
@@ -258,6 +269,14 @@ function handleUserMenuClick({ key }: { key: string }) {
         </router-view>
       </main>
     </div>
+
+    <TutorChatWidget
+      :node-id="tutorContext.nodeId"
+      :node-name="tutorContext.nodeName"
+      :course-id="tutorContext.courseId"
+      :context-label="tutorContext.label"
+      :mode="tutorContext.mode"
+    />
   </div>
 </template>
 

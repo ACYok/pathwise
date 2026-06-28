@@ -63,8 +63,7 @@ const router = createRouter({
         },
         {
           path: "tutor",
-          name: "tutor",
-          component: () => import("@/views/tutor/TutorView.vue"),
+          redirect: "/dashboard",
         },
         {
           path: "statistics",

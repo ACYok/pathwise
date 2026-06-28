@@ -250,7 +250,7 @@ const adviceItems = computed<AdviceItem[]>(() => {
       title: unmasteredCount.value > 0 ? `复习 ${unmasteredCount.value} 个薄弱知识点` : "练习更多分类模型题目",
       desc: "用短测验巩固概念，及时发现理解偏差。",
       tone: "green",
-      path: "/tutor",
+      path: `/learning/${courseId.value}`,
     },
     {
       icon: ClockCircleOutlined,
@@ -294,7 +294,6 @@ const shortcuts = computed<Shortcut[]>(() => [
   { icon: ReadOutlined, label: "课程知识库", desc: "系统化知识体系", path: "/knowledge", color: "#287b53" },
   { icon: ApartmentOutlined, label: "知识图谱", desc: "可视化知识关联", path: "/knowledge-graph", color: "#c37b22" },
   { icon: CalendarOutlined, label: "学习计划", desc: "个性化学习路径", path: `/learning/${courseId.value}`, color: "#2d8c5e" },
-  { icon: RobotOutlined, label: "智能辅导", desc: "AI 助力学习答疑", path: "/tutor", color: "#6c5790" },
   { icon: AppstoreOutlined, label: "学习统计", desc: "多维度学习分析", path: "/statistics", color: "#416ca2" },
 ]);
 
@@ -681,7 +680,7 @@ onMounted(loadDashboard);
                 <RightOutlined />
               </button>
             </div>
-            <button type="button" class="panel-link" @click="router.push('/tutor')">
+            <button type="button" class="panel-link" @click="router.push(`/learning/${courseId}`)">
               查看建议 <RightOutlined />
             </button>
           </div>

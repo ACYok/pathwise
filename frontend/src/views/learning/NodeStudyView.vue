@@ -41,16 +41,17 @@ import { getVideoGenerationFeedback } from "@/utils/resourceGeneration";
 import MindMapViewer from "@/components/resource/MindMapViewer.vue";
 import QuizViewer from "@/components/resource/QuizViewer.vue";
 import CodePracticeCard from "@/components/assessment/CodePracticeCard.vue";
-import TutorChatWidget from "@/components/tutor/TutorChatWidget.vue";
 import { isReviewModeRequested, type NodeStudyStage } from "@/lib/learningNodeMode";
 import { getLearningGoalProgress } from "@/lib/learningGoalProgress";
 import { useCourseStore } from "@/stores/course";
+import { useTutorContextStore } from "@/stores/tutor";
 
 type StudyStage = NodeStudyStage;
 
 const route = useRoute();
 const router = useRouter();
 const courseStore = useCourseStore();
+const tutorContextStore = useTutorContextStore();
 const courseId = computed(() => Number(route.params.courseId) || 0);
 const nodeId = computed(() => Number(route.params.nodeId));
 const isReviewMode = computed(() => isReviewModeRequested(route.query, node.value));
@@ -579,6 +580,11 @@ onMounted(async () => {
       : null;
     if (found) {
       node.value = found;
+      tutorContextStore.setActiveNodeContext({
+        courseId: courseId.value,
+        nodeId: found.id,
+        nodeName: found.knowledge_node_name,
+      });
       activeResource.value = found.resource_plan?.[0] || "doc";
       await Promise.all([
         isReviewMode.value ? fetchReviewResources() : fetchResources(),
@@ -599,6 +605,7 @@ onBeforeUnmount(() => {
   clearClassroomPoll();
   clearResourcePoll();
   stopSession();
+  tutorContextStore.clearActiveNodeContext(courseId.value, nodeId.value);
 });
 </script>
 
@@ -852,7 +859,6 @@ onBeforeUnmount(() => {
       </a-empty>
     </a-spin>
 
-    <TutorChatWidget v-if="!isReviewMode" :node-id="nodeId" :node-name="node?.knowledge_node_name || ''" :course-id="courseId" />
   </div>
 </template>
 
