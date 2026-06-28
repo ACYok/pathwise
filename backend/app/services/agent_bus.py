@@ -12,6 +12,14 @@ import time
 
 AGENT_REGISTRY = [
     {
+        "agent_id": "profile_builder",
+        "name": "\u753b\u50cf\u6784\u5efaAgent",
+        "description": "\u901a\u8fc7\u5bf9\u8bdd\u548c\u5b66\u4e60\u53cd\u9988\u6784\u5efa\u3001\u66f4\u65b0\u52a8\u6001\u5b66\u751f\u753b\u50cf",
+        "icon": "user",
+        "group": "planning",
+        "pipeline_order": 0,
+    },
+    {
         "agent_id": "path_planner",
         "name": "路径规划Agent",
         "description": "基于画像和图谱生成个性化学习路径",
@@ -76,6 +84,14 @@ AGENT_REGISTRY = [
         "pipeline_order": 8,
     },
     {
+        "agent_id": "path_adjuster",
+        "name": "\u8def\u5f84\u8c03\u6574Agent",
+        "description": "\u6839\u636e\u8bc4\u4f30\u7ed3\u679c\u548c\u753b\u50cf\u53d8\u5316\u52a8\u6001\u8c03\u6574\u540e\u7eed\u5b66\u4e60\u8def\u5f84",
+        "icon": "branches",
+        "group": "assessment",
+        "pipeline_order": 9,
+    },
+    {
         "agent_id": "course_assessor",
         "name": "课程评估Agent",
         "description": "综合评估课程学习效果",
@@ -101,7 +117,7 @@ PIPELINE_DEFINITION = {
             "id": "planning",
             "name": "路径规划",
             "color": "#1890ff",
-            "agents": ["path_planner"],
+            "agents": ["profile_builder", "path_planner"],
         },
         {
             "id": "resource",
@@ -122,6 +138,12 @@ PIPELINE_DEFINITION = {
             "agents": ["node_evaluator", "reinforcer"],
         },
         {
+            "id": "adjustment",
+            "name": "\u8def\u5f84\u8c03\u6574",
+            "color": "#13c2c2",
+            "agents": ["path_adjuster"],
+        },
+        {
             "id": "assessment",
             "name": "课程评估",
             "color": "#722ed1",
@@ -135,6 +157,7 @@ PIPELINE_DEFINITION = {
         },
     ],
     "edges": [
+        {"from": "profile_builder", "to": "path_planner", "label": "\u5b66\u4e60\u753b\u50cf"},
         {"from": "path_planner", "to": "doc_generator", "label": "学习节点"},
         {"from": "path_planner", "to": "quiz_generator", "label": "学习节点"},
         {"from": "path_planner", "to": "mindmap_generator", "label": "学习节点"},
@@ -144,7 +167,9 @@ PIPELINE_DEFINITION = {
         {"from": "quiz_generator", "to": "node_evaluator", "label": "评估材料"},
         {"from": "node_evaluator", "to": "reinforcer", "label": "薄弱点"},
         {"from": "reinforcer", "to": "node_evaluator", "label": "补强后重评"},
+        {"from": "node_evaluator", "to": "path_adjuster", "label": "\u8bc4\u4f30\u7ed3\u679c"},
         {"from": "node_evaluator", "to": "course_assessor", "label": "节点通过"},
+        {"from": "path_adjuster", "to": "tutor", "label": "\u4e0b\u4e00\u6b65\u5b66\u4e60\u5f15\u5bfc"},
         {"from": "tutor", "to": "node_evaluator", "label": "辅导记录"},
     ],
 }
