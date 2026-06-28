@@ -81,9 +81,60 @@ def _published_resource_types(db: Session, knowledge_node_id: str, course_id: in
     return published
 
 
-def _missing_resource_types(db: Session, knowledge_node_id: str, course_id: int) -> list[str]:
+def _normalize_resource_types(resource_types: list[str] | None) -> list[str]:
+    selected: list[str] = []
+    for resource_type in resource_types or []:
+        normalized = str(resource_type).strip()
+        if normalized in AGENT_CLASSES and normalized not in selected:
+            selected.append(normalized)
+    return selected
+
+
+def _planned_resource_types(
+    db: Session,
+    user_id: int | None,
+    course_id: int,
+    knowledge_node_id: str,
+) -> list[str]:
+    if user_id is None:
+        return list(AGENT_CLASSES.keys())
+
+    from app.models.learning_path import LearningPath, LearningPathNode
+
+    path_node = db.execute(
+        select(LearningPathNode)
+        .join(LearningPath, LearningPath.id == LearningPathNode.path_id)
+        .where(
+            LearningPath.user_id == user_id,
+            LearningPath.course_id == course_id,
+            LearningPath.status == "active",
+            LearningPathNode.knowledge_node_id == knowledge_node_id,
+        )
+        .order_by(LearningPathNode.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if not path_node or not path_node.resource_plan_json:
+        return list(AGENT_CLASSES.keys())
+
+    try:
+        parsed = json.loads(path_node.resource_plan_json)
+    except json.JSONDecodeError:
+        return list(AGENT_CLASSES.keys())
+    if not isinstance(parsed, list):
+        return list(AGENT_CLASSES.keys())
+    planned = _normalize_resource_types([str(item) for item in parsed])
+    return planned or list(AGENT_CLASSES.keys())
+
+
+def _missing_resource_types(
+    db: Session,
+    knowledge_node_id: str,
+    course_id: int,
+    allowed_resource_types: list[str] | None = None,
+) -> list[str]:
     published = _published_resource_types(db, knowledge_node_id, course_id)
-    return [resource_type for resource_type in AGENT_CLASSES if resource_type not in published]
+    candidates = _normalize_resource_types(allowed_resource_types) or list(AGENT_CLASSES.keys())
+    return [resource_type for resource_type in candidates if resource_type not in published]
 
 
 def _is_stale_resource_task(task: ResourceTask, now: datetime | None = None) -> bool:
@@ -274,14 +325,16 @@ def trigger_resource_generation(
 
     已有任务时会补齐缺失资源；过期的 pending/running 任务会重新入队。
     """
+    planned_resource_types = _planned_resource_types(db, user_id, course_id, knowledge_node_id)
     all_tasks = db.execute(
         select(ResourceTask).where(
             ResourceTask.knowledge_node_id == knowledge_node_id,
             ResourceTask.course_id == course_id,
+            ResourceTask.resource_type.in_(planned_resource_types),
         )
     ).scalars().all()
-    missing_resource_types = _missing_resource_types(db, knowledge_node_id, course_id)
-    legacy_video_items = _legacy_video_items(db, knowledge_node_id, course_id)
+    missing_resource_types = _missing_resource_types(db, knowledge_node_id, course_id, planned_resource_types)
+    legacy_video_items = _legacy_video_items(db, knowledge_node_id, course_id) if "video" in planned_resource_types else []
 
     if all_tasks:
         if not missing_resource_types and not legacy_video_items:
@@ -327,14 +380,14 @@ def trigger_resource_generation(
             "message": f"正在为 {node_name} 补齐缺失学习资源: {', '.join(resource_types_to_start)}",
         }
 
-    resource_types_to_start = list(AGENT_CLASSES.keys())
+    resource_types_to_start = planned_resource_types
     _queue_resource_tasks(db, knowledge_node_id, course_id, resource_types_to_start)
     db.commit()
 
     profile_context = build_resource_profile_context(db, user_id, course_id, knowledge_node_id) if user_id else ""
     thread = threading.Thread(
         target=generate_resources_background,
-        args=(knowledge_node_id, course_id, node_name, category, description, profile_context),
+        args=(knowledge_node_id, course_id, node_name, category, description, profile_context, resource_types_to_start),
         daemon=True,
     )
     thread.start()
@@ -346,15 +399,19 @@ def trigger_resource_generation(
     }
 
 
-def get_node_resources(db: Session, knowledge_node_id: str, course_id: int) -> list[dict]:
+def get_node_resources(db: Session, knowledge_node_id: str, course_id: int, user_id: int | None = None) -> list[dict]:
     """获取某个知识点已生成的资源列表。"""
+    planned_resource_types = _planned_resource_types(db, user_id, course_id, knowledge_node_id)
     items = db.execute(
         select(ResourceItem).where(
             ResourceItem.knowledge_node_id == knowledge_node_id,
             ResourceItem.course_id == course_id,
             ResourceItem.status == "published",
+            ResourceItem.resource_type.in_(planned_resource_types),
         )
     ).scalars().all()
+    order = {resource_type: index for index, resource_type in enumerate(planned_resource_types)}
+    items.sort(key=lambda item: (order.get(item.resource_type, len(order)), item.created_at or datetime.min, item.id or 0))
 
     return [
         {
@@ -572,12 +629,14 @@ def get_resource_by_id(db: Session, resource_id: int) -> dict | None:
     }
 
 
-def get_generation_status(db: Session, knowledge_node_id: str, course_id: int) -> dict:
+def get_generation_status(db: Session, knowledge_node_id: str, course_id: int, user_id: int | None = None) -> dict:
     """查询节点资源生成状态。"""
+    planned_resource_types = _planned_resource_types(db, user_id, course_id, knowledge_node_id)
     tasks = db.execute(
         select(ResourceTask).where(
             ResourceTask.knowledge_node_id == knowledge_node_id,
             ResourceTask.course_id == course_id,
+            ResourceTask.resource_type.in_(planned_resource_types),
         )
     ).scalars().all()
 

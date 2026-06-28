@@ -486,6 +486,41 @@ def test_trigger_resource_generation_regenerates_legacy_video_script_resource():
         thread_cls.assert_called_once()
 
 
+def test_trigger_resource_generation_uses_path_node_resource_plan():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        path = LearningPath(user_id=9, course_id=2, status="active")
+        db.add(path)
+        db.flush()
+        db.add(LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="visual-node",
+            order_index=0,
+            status="active",
+            resource_plan_json='["video", "mindmap"]',
+        ))
+        db.commit()
+
+        with patch("app.services.resource.threading.Thread") as thread_cls:
+            result = trigger_resource_generation(
+                db,
+                knowledge_node_id="visual-node",
+                course_id=2,
+                user_id=9,
+                node_name="Visual Node",
+            )
+
+        assert result["status"] == "started"
+        tasks = db.query(ResourceTask).filter_by(
+            knowledge_node_id="visual-node",
+            course_id=2,
+        ).all()
+        assert [task.resource_type for task in tasks] == ["video", "mindmap"]
+        assert thread_cls.call_args.kwargs["args"][-1] == ["video", "mindmap"]
+
+
 def test_trigger_resource_generation_restarts_stale_missing_video_resource():
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
@@ -543,6 +578,45 @@ def test_trigger_resource_generation_restarts_stale_missing_video_resource():
         thread_cls.assert_called_once()
         assert thread_cls.call_args.kwargs["daemon"] is True
         assert thread_cls.call_args.kwargs["args"][-1] == ["video"]
+
+
+def test_generation_status_uses_path_node_resource_plan():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        path = LearningPath(user_id=9, course_id=2, status="active")
+        db.add(path)
+        db.flush()
+        db.add(LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="visual-status-node",
+            order_index=0,
+            status="active",
+            resource_plan_json='["video"]',
+        ))
+        db.add_all([
+            ResourceTask(
+                knowledge_node_id="visual-status-node",
+                course_id=2,
+                resource_type="doc",
+                status="error",
+                error_msg="not recommended anymore",
+            ),
+            ResourceTask(
+                knowledge_node_id="visual-status-node",
+                course_id=2,
+                resource_type="video",
+                status="completed",
+            ),
+        ])
+        db.commit()
+
+        status = get_generation_status(db, "visual-status-node", 2, user_id=9)
+
+    assert status["status"] == "completed"
+    assert status["tasks"] == {"video": "completed"}
+    assert status["task_errors"] == {}
 
 
 def test_generation_status_marks_stale_running_task():

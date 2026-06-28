@@ -42,6 +42,7 @@ import MindMapViewer from "@/components/resource/MindMapViewer.vue";
 import QuizViewer from "@/components/resource/QuizViewer.vue";
 import CodePracticeCard from "@/components/assessment/CodePracticeCard.vue";
 import { isReviewModeRequested, type NodeStudyStage } from "@/lib/learningNodeMode";
+import { buildPlannedResourceTabs, firstPlannedResourceType, orderResourcesByPlan } from "@/lib/plannedResources";
 import { getLearningGoalProgress } from "@/lib/learningGoalProgress";
 import { useCourseStore } from "@/stores/course";
 import { useTutorContextStore } from "@/stores/tutor";
@@ -91,13 +92,15 @@ const stages: Array<{ key: StudyStage; label: string }> = [
   { key: "practice", label: "实践练习" },
   { key: "assessment", label: "学习评估" },
 ];
-const resourceTabs = [
+const allResourceTabs = [
   { key: "doc", label: "讲解文档", icon: FileTextOutlined },
   { key: "mindmap", label: "思维导图", icon: ApartmentOutlined },
   { key: "video", label: "视频", icon: VideoCameraOutlined },
   { key: "quiz", label: "练习题", icon: FormOutlined },
   { key: "code", label: "代码案例", icon: CodeOutlined },
 ];
+const resourceTabs = computed(() => buildPlannedResourceTabs(allResourceTabs, node.value?.resource_plan || []));
+
 const categoryLabels: Record<string, string> = {
   concept: "概念",
   technique: "技术",
@@ -255,7 +258,7 @@ function hasMissingGeneratedResources(items: ResourceItem[]) {
     }
     availableTypes.add(resource.resource_type);
   });
-  return resourceTabs.some((tab) => !availableTypes.has(tab.key));
+  return resourceTabs.value.some((tab) => !availableTypes.has(tab.key));
 }
 
 function updateCompleted(stage: StudyStage) {
@@ -299,7 +302,7 @@ function clearResourcePoll() {
 async function refreshGeneratedResources() {
   if (!node.value || !courseId.value) return [];
   const result = await getNodeResources(node.value.knowledge_node_id, courseId.value);
-  resources.value = result.data.data?.resources || [];
+  resources.value = orderResourcesByPlan(result.data.data?.resources || [], node.value?.resource_plan || []);
   return resources.value;
 }
 
@@ -585,7 +588,7 @@ onMounted(async () => {
         nodeId: found.id,
         nodeName: found.knowledge_node_name,
       });
-      activeResource.value = found.resource_plan?.[0] || "doc";
+      activeResource.value = firstPlannedResourceType(allResourceTabs, found.resource_plan || []);
       await Promise.all([
         isReviewMode.value ? fetchReviewResources() : fetchResources(),
         !isReviewMode.value && isBranch.value ? loadBranchContent() : Promise.resolve(),

@@ -59,9 +59,9 @@ def get_node_resources(
     db: Session = Depends(get_db),
 ):
     """获取知识点已生成的资源列表。"""
-    auth_service.get_current_user(cred.credentials, db)
+    user = auth_service.get_current_user(cred.credentials, db)
 
-    resources = resource_service.get_node_resources(db, knowledge_node_id, course_id)
+    resources = resource_service.get_node_resources(db, knowledge_node_id, course_id, user.id)
     return ApiResponse(data={
         "knowledge_node_id": knowledge_node_id,
         "resources": resources,
@@ -105,9 +105,9 @@ def get_generation_status(
     db: Session = Depends(get_db),
 ):
     """查询知识点资源生成状态。"""
-    auth_service.get_current_user(cred.credentials, db)
+    user = auth_service.get_current_user(cred.credentials, db)
 
-    status = resource_service.get_generation_status(db, knowledge_node_id, course_id)
+    status = resource_service.get_generation_status(db, knowledge_node_id, course_id, user.id)
     return ApiResponse(data=status)
 
 
