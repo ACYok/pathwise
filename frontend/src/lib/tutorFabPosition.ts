@@ -8,6 +8,12 @@ export interface FabSize {
   height: number;
 }
 
+export type PanelPlacement = "left" | "right";
+
+export interface AnchoredPanelPosition extends FabPoint {
+  placement: PanelPlacement;
+}
+
 export function clampFabPosition(
   position: FabPoint,
   viewport: FabSize,
@@ -55,4 +61,32 @@ export function getDragPosition(
     element,
     margin,
   );
+}
+
+function clampPanelAxis(value: number, viewportLength: number, elementLength: number, margin: number) {
+  const max = Math.max(margin, viewportLength - elementLength - margin);
+  return Math.min(Math.max(value, margin), max);
+}
+
+export function getAnchoredPanelPosition(
+  anchor: FabPoint,
+  anchorSize: FabSize,
+  viewport: FabSize,
+  panel: FabSize,
+  gap: number,
+  margin: number,
+): AnchoredPanelPosition {
+  const leftX = anchor.x - panel.width - gap;
+  const rightX = anchor.x + anchorSize.width + gap;
+  const hasLeftRoom = leftX >= margin;
+  const hasRightRoom = rightX + panel.width <= viewport.width - margin;
+  const placement: PanelPlacement = hasLeftRoom || !hasRightRoom ? "left" : "right";
+  const preferredX = placement === "left" ? leftX : rightX;
+  const preferredY = anchor.y + anchorSize.height - panel.height;
+
+  return {
+    x: clampPanelAxis(preferredX, viewport.width, panel.width, margin),
+    y: clampPanelAxis(preferredY, viewport.height, panel.height, margin),
+    placement,
+  };
 }

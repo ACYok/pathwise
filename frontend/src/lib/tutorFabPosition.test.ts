@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { clampFabPosition, getDefaultFabPosition, getDragPosition } from "./tutorFabPosition";
+import {
+  clampFabPosition,
+  getAnchoredPanelPosition,
+  getDefaultFabPosition,
+  getDragPosition,
+} from "./tutorFabPosition";
 
 describe("tutorFabPosition", () => {
   const viewport = { width: 1200, height: 800 };
@@ -24,5 +29,44 @@ describe("tutorFabPosition", () => {
     );
 
     expect(position).toEqual({ x: 460, y: 280 });
+  });
+
+  it("opens a tutor panel beside a bottom-right entrance", () => {
+    const position = getAnchoredPanelPosition(
+      { x: 1080, y: 690 },
+      { width: 72, height: 76 },
+      viewport,
+      { width: 620, height: 520 },
+      16,
+      16,
+    );
+
+    expect(position).toEqual({ x: 444, y: 246, placement: "left" });
+  });
+
+  it("opens the panel to the right when the entrance is near the left edge", () => {
+    const position = getAnchoredPanelPosition(
+      { x: 24, y: 360 },
+      { width: 72, height: 76 },
+      viewport,
+      { width: 520, height: 480 },
+      16,
+      16,
+    );
+
+    expect(position).toEqual({ x: 112, y: 16, placement: "right" });
+  });
+
+  it("clamps the anchored panel on compact screens", () => {
+    const position = getAnchoredPanelPosition(
+      { x: 284, y: 540 },
+      { width: 72, height: 76 },
+      { width: 390, height: 720 },
+      { width: 620, height: 560 },
+      12,
+      12,
+    );
+
+    expect(position).toEqual({ x: 12, y: 56, placement: "left" });
   });
 });
