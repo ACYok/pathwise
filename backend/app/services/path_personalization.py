@@ -5,9 +5,98 @@ from __future__ import annotations
 from collections import defaultdict
 
 
-PROJECT_KEYWORDS = ("项目", "工程", "实践", "实操", "代码", "应用", "就业")
-EXAM_KEYWORDS = ("考试", "考研", "测验", "题库", "刷题", "分数")
-THEORY_KEYWORDS = ("原理", "理论", "推导", "深入")
+PROJECT_KEYWORDS = ("椤圭洰", "宸ョ▼", "瀹炶返", "瀹炴搷", "浠ｇ爜", "搴旂敤", "灏变笟")
+EXAM_KEYWORDS = ("鑰冭瘯", "鑰冪爺", "娴嬮獙", "棰樺簱", "鍒烽", "鍒嗘暟")
+RESOURCE_TYPE_ORDER = ["doc", "video", "mindmap", "quiz", "code"]
+RESOURCE_TYPE_SIGNALS = {
+    "doc": {
+        "positive": (
+            "doc", "document", "reading", "text", "article", "文档", "文字", "阅读", "资料", "文章",
+        ),
+        "negative": (
+            "do not like text", "do not like documents", "not like text", "not like documents",
+            "avoid text", "avoid documents", "no text", "no documents", "without documents",
+            "hate reading", "不喜欢文字", "不看文字", "不爱看文字", "不喜欢文档", "不要文档",
+            "少看文字", "不喜欢阅读", "不爱阅读", "不要文字",
+        ),
+    },
+    "video": {
+        "positive": (
+            "video", "lecture", "visual", "watch", "视频", "讲解", "课堂", "网课", "可视化", "图解",
+        ),
+        "negative": (
+            "do not like video", "not like video", "avoid video", "no video", "without video",
+            "不喜欢视频", "不看视频", "不要视频", "少看视频", "不爱看视频", "不喜欢网课",
+        ),
+    },
+    "mindmap": {
+        "positive": (
+            "mindmap", "diagram", "map", "visual map", "导图", "思维导图", "图表", "图谱", "结构图",
+        ),
+        "negative": (
+            "do not like mindmap", "not like mindmap", "avoid diagram", "no diagram", "no mindmap",
+            "不喜欢导图", "不要导图", "不看导图", "不喜欢图表", "不要图表", "不喜欢思维导图",
+        ),
+    },
+    "quiz": {
+        "positive": (
+            "quiz", "exercise", "exam", "test", "question", "drill", "题库", "练习", "刷题", "考试", "测验", "习题",
+        ),
+        "negative": (
+            "do not like quiz", "not like quiz", "avoid quiz", "avoid exercise", "no quiz", "no exercises",
+            "不喜欢题", "不想刷题", "不要题库", "不喜欢题库", "不喜欢练习", "不要练习", "不爱刷题",
+        ),
+    },
+    "code": {
+        "positive": (
+            "code", "coding", "practice", "hands-on", "project", "case", "代码", "编程", "实操", "实践", "案例", "项目",
+        ),
+        "negative": (
+            "do not like code", "not like code", "avoid code", "no code", "without coding",
+            "不喜欢代码", "不要代码", "不想写代码", "不喜欢编程", "不要实操", "不喜欢实操", "不想做项目",
+        ),
+    },
+}
+
+
+def build_profile_resource_blueprint(profile: dict) -> dict:
+    """Create the profile-stage resource blueprint used later by path planning."""
+    preference = _text(profile.get("resource_preference"))
+    cognitive_style = _text(profile.get("cognitive_style"))
+    goal = _text(profile.get("learning_goal"))
+    signal_text = f"{preference} {cognitive_style} {goal}"
+
+    excluded = [
+        resource_type
+        for resource_type in RESOURCE_TYPE_ORDER
+        if _contains_any(signal_text, RESOURCE_TYPE_SIGNALS[resource_type]["negative"])
+    ]
+    allowed = [resource_type for resource_type in RESOURCE_TYPE_ORDER if resource_type not in excluded]
+
+    preferred: list[str] = []
+    for resource_type in RESOURCE_TYPE_ORDER:
+        if resource_type in excluded:
+            continue
+        if _contains_any(signal_text, RESOURCE_TYPE_SIGNALS[resource_type]["positive"]):
+            preferred.append(resource_type)
+
+    if "video" in preferred and "mindmap" not in preferred and "mindmap" in allowed:
+        preferred.append("mindmap")
+    if "code" in preferred and "quiz" not in preferred and "quiz" in allowed:
+        preferred.append("quiz")
+
+    if not preferred:
+        preferred = [item for item in ["doc", "quiz", "mindmap"] if item in allowed]
+    if not preferred:
+        preferred = allowed[:]
+
+    return {
+        "preferred_resource_types": _dedupe(preferred),
+        "excluded_resource_types": excluded,
+        "allowed_resource_types": allowed,
+        "rationale": "Generated during profile analysis from learning preference, cognitive style, and goal.",
+    }
+THEORY_KEYWORDS = ("鍘熺悊", "鐞嗚", "鎺ㄥ", "娣卞叆")
 
 
 def build_personalized_node_plan(
@@ -101,7 +190,7 @@ def _personalize_node(item: dict, graph_node: dict, profile: dict, mastery_item:
 
     priority = max(1, min(100, priority))
     duration = _duration_for_strategy(item.get("suggested_duration_minutes", 30), strategy, pace)
-    resource_plan = _resource_plan_for(strategy, preference)
+    resource_plan = _resource_plan_for(strategy, preference, profile.get("resource_blueprint"))
     task_profile = _task_profile_for(
         strategy=strategy,
         name=name,
@@ -160,7 +249,7 @@ def _topological_order(nodes: list[dict], graph_data: dict, original_index: dict
     return result
 
 
-def _resource_plan_for(strategy: str, preference: str) -> list[str]:
+def _resource_plan_for(strategy: str, preference: str, resource_blueprint: dict | str | None = None) -> list[str]:
     plans = {
         "quick_review": ["mindmap", "quiz"],
         "reinforce": ["doc", "mindmap", "quiz"],
@@ -169,12 +258,53 @@ def _resource_plan_for(strategy: str, preference: str) -> list[str]:
         "deep": ["doc", "mindmap", "quiz", "code"],
         "standard": ["doc", "quiz", "mindmap"],
     }
-    plan = list(plans.get(strategy, plans["standard"]))
-    if _contains_any(preference, ("视频", "讲解", "课堂")):
+    blueprint = _normalize_resource_blueprint(resource_blueprint) or build_profile_resource_blueprint(
+        {"resource_preference": preference}
+    )
+    excluded = set(blueprint.get("excluded_resource_types") or [])
+    allowed = set(blueprint.get("allowed_resource_types") or RESOURCE_TYPE_ORDER)
+    preferred = [item for item in blueprint.get("preferred_resource_types") or [] if item in allowed]
+
+    plan = [item for item in list(plans.get(strategy, plans["standard"])) if item in allowed and item not in excluded]
+    for resource_type in preferred:
+        if resource_type not in plan and resource_type not in excluded:
+            plan.append(resource_type)
+    if _contains_any(preference, ("视频", "讲解", "课堂", "video", "lecture", "visual")) and "video" not in plan and "video" not in excluded:
         plan.append("video")
-    if _contains_any(preference, ("代码", "实践", "实操")) and "code" not in plan:
+    if _contains_any(preference, ("代码", "实践", "实操", "code", "practice", "hands-on")) and "code" not in plan and "code" not in excluded:
         plan.append("code")
+
+    plan = [item for item in _dedupe(plan) if item in allowed and item not in excluded]
+    if not plan:
+        plan = [item for item in preferred if item not in excluded] or [item for item in ["quiz", "mindmap", "video", "code", "doc"] if item in allowed]
     return _dedupe(plan)
+
+
+def _normalize_resource_blueprint(resource_blueprint: dict | str | None) -> dict:
+    if not resource_blueprint:
+        return {}
+    if isinstance(resource_blueprint, str):
+        try:
+            import json
+
+            parsed = json.loads(resource_blueprint)
+        except json.JSONDecodeError:
+            return {}
+        resource_blueprint = parsed
+    if not isinstance(resource_blueprint, dict):
+        return {}
+    return {
+        "preferred_resource_types": _normalize_resource_types(resource_blueprint.get("preferred_resource_types")),
+        "excluded_resource_types": _normalize_resource_types(resource_blueprint.get("excluded_resource_types")),
+        "allowed_resource_types": _normalize_resource_types(resource_blueprint.get("allowed_resource_types")) or RESOURCE_TYPE_ORDER,
+        "rationale": resource_blueprint.get("rationale", ""),
+    }
+
+
+def _normalize_resource_types(value) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in _dedupe([str(item) for item in value]) if item in RESOURCE_TYPE_ORDER]
 
 
 def _task_profile_for(
@@ -193,19 +323,19 @@ def _task_profile_for(
         "standard": "core_learning",
     }.get(strategy, "core_learning")
     title_prefix = {
-        "diagnostic_review": "诊断复习",
-        "remediation": "补弱任务",
-        "project_practice": "项目实践",
-        "exam_drill": "刷题巩固",
-        "deep_dive": "深入理解",
-        "core_learning": "核心学习",
+        "diagnostic_review": "璇婃柇澶嶄範",
+        "remediation": "琛ュ急浠诲姟",
+        "project_practice": "椤圭洰瀹炶返",
+        "exam_drill": "鍒烽宸╁浐",
+        "deep_dive": "娣卞叆鐞嗚В",
+        "core_learning": "鏍稿績瀛︿範",
     }[task_type]
     min_score = 80 if strategy in {"practice_heavy", "exam_heavy", "deep"} else 75
     if strategy == "quick_review":
         min_score = 70
     return {
         "task_type": task_type,
-        "task_title": f"{title_prefix}：{name}",
+        "task_title": f"{title_prefix}: {name}",
         "required": not skip_recommended,
         "learning_depth": depth,
         "resource_plan": resource_plan,
@@ -229,28 +359,28 @@ def _task_profile_for(
 
 def _skip_condition_for(strategy: str) -> str:
     if strategy == "quick_review":
-        return "诊断题通过且无明显错题时可跳过深入学习。"
-    return "该任务为当前路径必要任务，不建议跳过。"
+        return "Skip deep learning when the diagnostic quiz passes without obvious mistakes."
+    return "This node is required for the current path and should not be skipped."
 
 
 def _entry_criteria_for(strategy: str) -> str:
     if strategy == "reinforce":
-        return "先完成薄弱点讲解资源，再进入练习。"
+        return "Complete weak-point explanation resources before practice."
     if strategy == "practice_heavy":
-        return "先快速阅读案例背景，再进入代码实践。"
+        return "Review the case context first, then start hands-on coding practice."
     if strategy == "deep":
-        return "先确认前置概念已掌握，再阅读推导材料。"
-    return "进入任务前阅读推荐资源。"
+        return "Confirm prerequisite concepts before reading derivation material."
+    return "Review recommended resources before entering the task."
 
 
 def _action_steps_for(strategy: str) -> list[str]:
     steps = {
-        "quick_review": ["查看思维导图", "完成诊断题", "根据错题决定是否深入学习"],
-        "reinforce": ["阅读基础讲解", "整理薄弱概念", "完成巩固练习"],
-        "practice_heavy": ["阅读案例", "完成代码实践", "通过检测"],
-        "exam_heavy": ["阅读核心文档", "完成题库训练", "订正错题"],
-        "deep": ["阅读原理文档", "查看图解推导", "完成应用题"],
-        "standard": ["阅读讲解文档", "完成练习题", "通过检测"],
+        "quick_review": ["Review mindmap", "Complete diagnostic quiz", "Decide whether to continue deep learning"],
+        "reinforce": ["Study basic explanation", "Organize weak concepts", "Complete reinforcement practice"],
+        "practice_heavy": ["Read case", "Complete coding practice", "Pass check"],
+        "exam_heavy": ["Review core material", "Complete question bank", "Correct mistakes"],
+        "deep": ["Read principle material", "Review visual derivation", "Complete application task"],
+        "standard": ["Study explanation resource", "Complete practice quiz", "Pass check"],
     }
     return steps.get(strategy, steps["standard"])
 
@@ -267,12 +397,12 @@ def _completion_type_for(strategy: str) -> str:
 
 def _completion_evidence_for(strategy: str) -> str:
     if strategy == "practice_heavy":
-        return "提交代码/案例练习结果，并完成测验。"
+        return "Submit code or case-practice result and complete the quiz."
     if strategy == "quick_review":
-        return "完成诊断题并确认错题数量可接受。"
+        return "Complete the diagnostic quiz and confirm mistake count is acceptable."
     if strategy == "deep":
-        return "能解释关键原理，并完成应用题。"
-    return "完成推荐资源学习和检测题。"
+        return "Explain key principles and complete an application task."
+    return "Complete recommended resources and assessment quiz."
 
 
 def _failure_resources_for(strategy: str) -> list[str]:
@@ -289,17 +419,16 @@ def _failure_resources_for(strategy: str) -> list[str]:
 
 def _adaptation_rule_for(strategy: str) -> str:
     if strategy == "quick_review":
-        return "诊断失败时自动升级为标准学习任务。"
+        return "Upgrade to standard learning when diagnostic review fails."
     if strategy == "reinforce":
-        return "连续未通过时插入前置补强节点。"
+        return "Insert prerequisite reinforcement nodes after repeated failures."
     if strategy == "practice_heavy":
-        return "实践失败时降低任务粒度并推送分步案例。"
+        return "Reduce task granularity and push step-by-step cases after practice failure."
     if strategy == "exam_heavy":
-        return "错题集中时按错误类型重排后续练习。"
+        return "Reorder follow-up exercises by mistake type."
     if strategy == "deep":
-        return "原理题薄弱时增加图解和基础推导任务。"
-    return "测验未达标时创建补强分支。"
-
+        return "Add visual explanations and prerequisite derivation when principle tasks are weak."
+    return "Create a reinforcement branch when assessment fails."
 
 def _duration_for_strategy(base_minutes, strategy: str, pace: str) -> int:
     try:
@@ -313,58 +442,57 @@ def _duration_for_strategy(base_minutes, strategy: str, pace: str) -> int:
         "exam_heavy": 1.15,
         "deep": 1.4,
     }.get(strategy, 1.0)
-    if _contains_any(pace, ("快", "高效", "10 小时", "10小时")):
+    if _contains_any(pace, ("fast", "efficient", "10 hours", "10h", "快", "高效")):
         multiplier *= 0.9
-    if _contains_any(pace, ("慢", "基础", "循序")):
+    if _contains_any(pace, ("slow", "basic", "step by step", "慢", "基础", "循序")):
         multiplier *= 1.15
     return max(10, min(120, int(round(base * multiplier))))
 
 
 def _reason_for(strategy: str, name: str, mastery_score: float, goal: str, weak_match: float) -> str:
     if strategy == "quick_review":
-        return f"你对「{name}」掌握度较高，建议快速复习后进入后续内容。"
+        return f"{name} appears mostly mastered; use a quick review before moving on."
     if strategy == "reinforce":
-        return f"「{name}」与当前薄弱点相关，先补齐基础再推进路径。"
+        return f"{name} relates to current weak points, so reinforce basics first."
     if strategy == "practice_heavy":
-        return f"你的学习目标偏实践应用，「{name}」适合通过代码和案例加深掌握。"
+        return f"Your goal favors practical application, so learn {name} through cases and code."
     if strategy == "exam_heavy":
-        return f"你的目标偏测试与巩固，「{name}」安排更多题目训练。"
+        return f"Your goal favors assessment, so {name} includes more question practice."
     if strategy == "deep":
-        return f"「{name}」对目标学习有支撑作用，建议深入理解原理。"
+        return f"{name} supports the learning goal and needs deeper principle understanding."
     if weak_match > 0:
-        return f"「{name}」与薄弱点有关，建议按标准节奏学习并完成检测。"
+        return f"{name} matches weak points; follow the standard task and assessment."
     if mastery_score > 0:
-        return f"根据当前掌握度 {mastery_score:.0%} 为「{name}」安排标准学习。"
-    return f"「{name}」是当前课程路径中的必要知识点。"
+        return f"Current mastery is {mastery_score:.0%}; arrange {name} as standard learning."
+    return f"{name} is required in the current course path."
 
 
 def _success_criteria_for(strategy: str) -> str:
     if strategy == "quick_review":
-        return "完成快速复习并通过 1 轮检测题。"
+        return "Complete quick review and pass one diagnostic quiz."
     if strategy == "practice_heavy":
-        return "完成代码/案例练习，测验达到 80 分。"
+        return "Complete code or case practice and reach 80 on the quiz."
     if strategy == "exam_heavy":
-        return "完成题库练习，错题订正后测验达到 80 分。"
+        return "Complete question-bank practice, correct mistakes, and reach 80."
     if strategy == "reinforce":
-        return "补齐薄弱概念，测验达到 75 分后继续。"
+        return "Repair weak concepts and reach 75 before continuing."
     if strategy == "deep":
-        return "能解释核心原理并完成应用题，测验达到 80 分。"
-    return "完成学习资源和练习题，测验达到 75 分。"
+        return "Explain core principles, complete application work, and reach 80."
+    return "Complete recommended resources and practice quiz, reaching 75."
 
 
 def _remediation_for(strategy: str) -> str:
     if strategy == "quick_review":
-        return "检测未通过时切换为标准学习并推送讲解文档。"
+        return "Switch to standard learning and push explanation resources when diagnostic review fails."
     if strategy == "practice_heavy":
-        return "代码练习未通过时推送分步案例和前置概念复习。"
+        return "Push step-by-step cases and prerequisite review after coding practice failure."
     if strategy == "exam_heavy":
-        return "错题较多时推送概念辨析和同类题巩固。"
+        return "Push concept analysis and similar-question drills when mistakes cluster."
     if strategy == "reinforce":
-        return "仍未掌握时创建补强分支并降低后续节点难度。"
+        return "Create a reinforcement branch and reduce later difficulty if mastery is still weak."
     if strategy == "deep":
-        return "原理题薄弱时推送图解导图和基础推导材料。"
-    return "评估未通过时创建个性化补强分支。"
-
+        return "Push visual explanations and basic derivation material when principle tasks are weak."
+    return "Create a personalized reinforcement branch when assessment fails."
 
 def _mastery_score(item: dict) -> float:
     for key in ("mastery_score", "bkt_p_known"):

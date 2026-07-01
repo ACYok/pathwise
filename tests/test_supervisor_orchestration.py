@@ -16,9 +16,18 @@ def test_full_learning_cycle_runs_agents_as_a_real_pipeline():
         calls.append("profile")
         return {"profile": {"major": "computer science", "resource_preference": "visual"}}
 
+    async def profile_resources_stage(state):
+        calls.append("profile_resources")
+        profile = state["agent_results"]["profile"]["profile"]
+        assert profile["resource_preference"] == "visual"
+        return {"resource_blueprint": {"preferred_resource_types": ["video", "mindmap"]}}
+
     async def path_stage(state):
         calls.append("path_planner")
         assert state["agent_results"]["profile"]["profile"]["resource_preference"] == "visual"
+        assert state["agent_results"]["profile_resources"]["resource_blueprint"] == {
+            "preferred_resource_types": ["video", "mindmap"]
+        }
         return {
             "path": {
                 "id": 11,
@@ -62,6 +71,7 @@ def test_full_learning_cycle_runs_agents_as_a_real_pipeline():
     supervisor = Supervisor(
         stage_handlers={
             "profile": profile_stage,
+            "profile_resources": profile_resources_stage,
             "path_planner": path_stage,
             "resource_generators": resource_stage,
             "evaluator": evaluation_stage,
@@ -84,6 +94,7 @@ def test_full_learning_cycle_runs_agents_as_a_real_pipeline():
 
     assert calls == [
         "profile",
+        "profile_resources",
         "path_planner",
         "resource_generators",
         "evaluator",

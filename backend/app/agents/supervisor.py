@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import logging
 import operator
 from collections.abc import Awaitable, Callable
@@ -29,6 +30,7 @@ class SupervisorState(TypedDict, total=False):
     profile_message: str | None
     profile_history: list[dict]
     path: dict | None
+    resource_blueprint: dict | None
     resource_targets: list[dict]
     resource_limit: int
     quiz_results: list[dict]
@@ -70,6 +72,7 @@ class Supervisor:
         workflow.add_node("validate_input", self._validate_input)
         workflow.add_node("build_profile", self._build_profile)
         workflow.add_node("build_knowledge_graph", self._build_knowledge_graph)
+        workflow.add_node("profile_resources", self._generate_profile_resources)
         workflow.add_node("plan_path", self._plan_path)
         workflow.add_node("generate_resources", self._generate_resources)
         workflow.add_node("evaluate_node", self._evaluate_node)
@@ -93,7 +96,8 @@ class Supervisor:
                 "end": END,
             },
         )
-        workflow.add_edge("build_profile", "plan_path")
+        workflow.add_edge("build_profile", "profile_resources")
+        workflow.add_edge("profile_resources", "plan_path")
         workflow.add_edge("build_knowledge_graph", END)
         workflow.add_conditional_edges(
             "plan_path",
@@ -184,6 +188,9 @@ class Supervisor:
 
     async def _build_knowledge_graph(self, state: SupervisorState) -> dict:
         return await self._run_stage("knowledge_graph", "knowledge_graph", state, self._default_knowledge_graph_stage)
+
+    async def _generate_profile_resources(self, state: SupervisorState) -> dict:
+        return await self._run_stage("profile_resources", "resource_generators", state, self._default_profile_resource_stage)
 
     async def _plan_path(self, state: SupervisorState) -> dict:
         return await self._run_stage("path_planner", "path_planner", state, self._default_path_stage)
@@ -338,6 +345,7 @@ class Supervisor:
                 "cognitive_style": profile.cognitive_style,
                 "weak_points": profile.weak_points,
                 "resource_preference": profile.resource_preference,
+                "resource_blueprint": json.loads(profile.resource_blueprint_json or "{}"),
                 "status": profile.status,
             },
             "summary": "Profile loaded from database.",
@@ -349,6 +357,21 @@ class Supervisor:
         graph = get_graph_data(int(state["course_id"]))
         return {"graph": graph, "summary": f"Loaded {len(graph.get('nodes', [])) if graph else 0} graph nodes."}
 
+    async def _default_profile_resource_stage(self, state: dict[str, Any]) -> dict[str, Any]:
+        from app.services.path_personalization import build_profile_resource_blueprint
+
+        profile = (
+            (state.get("agent_results") or {}).get("profile", {}).get("profile")
+            or state.get("profile")
+            or {}
+        )
+        if not profile:
+            return {"skipped": True, "reason": "No profile for resource blueprint stage."}
+        blueprint = build_profile_resource_blueprint(profile)
+        return {
+            "resource_blueprint": blueprint,
+            "summary": "Generated profile-stage resource blueprint.",
+        }
     async def _default_path_stage(self, state: dict[str, Any]) -> dict[str, Any]:
         if state.get("path"):
             return {"path": state["path"], "summary": "Path provided by caller."}
@@ -358,11 +381,17 @@ class Supervisor:
 
         from app.services import path_planner as path_service
 
+        agent_results = state.get("agent_results") or {}
+        resource_blueprint = (
+            agent_results.get("profile_resources", {}).get("resource_blueprint")
+            or state.get("resource_blueprint")
+        )
         result = path_service.plan_path(
             db,
             int(state["user_id"]),
             int(state["course_id"]),
             state.get("goal_id"),
+            resource_blueprint=resource_blueprint,
         )
         if result.get("error"):
             return result
@@ -521,6 +550,7 @@ class Supervisor:
             "profile_message": initial_state.get("profile_message"),
             "profile_history": initial_state.get("profile_history", []),
             "path": initial_state.get("path"),
+            "resource_blueprint": initial_state.get("resource_blueprint"),
             "resource_targets": initial_state.get("resource_targets", []),
             "resource_limit": initial_state.get("resource_limit", 3),
             "quiz_results": initial_state.get("quiz_results", []),

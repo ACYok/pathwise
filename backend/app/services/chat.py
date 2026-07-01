@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.models.student_profile import StudentProfile, StudentProfileVersion
 from app.prompts.profile import PROFILE_EXTRACTION_PROMPT, SYSTEM_PROMPT
 from app.services import llm
+from app.services.path_personalization import build_profile_resource_blueprint
 
 
 async def profile_chat_stream(
@@ -14,38 +15,31 @@ async def profile_chat_stream(
     history: list[dict],
     user_message: str,
 ) -> AsyncIterator[dict]:
-    """画像对话流式处理。yield 每步的 SSE event dict。"""
-
-    # 构建消息列表
+    """Stream the profile interview and persist the completed student profile."""
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-    for h in history[-20:]:  # 只保留最近 20 轮
-        messages.append(h)
+    for item in history[-20:]:
+        messages.append(item)
     messages.append({"role": "user", "content": user_message})
 
-    # 流式生成回复（缓冲合并，避免单字输出）
     full_reply = ""
-    buf = ""
+    buffer = ""
     async for token in llm.chat_stream(messages, temperature=0.7):
         full_reply += token
-        buf += token
-        # 每积累 4 个字符或遇到换行/标点才推送
-        if len(buf) >= 4 or token in ("\n", "。", "，", "？", "！", "：", "；", ".", ",", "?", "!"):
-            yield {"event": "token", "data": buf}
-            buf = ""
-    if buf:
-        yield {"event": "token", "data": buf}
+        buffer += token
+        if len(buffer) >= 4 or token in ("\n", ".", ",", "?", "!", ";", ":"):
+            yield {"event": "token", "data": buffer}
+            buffer = ""
+    if buffer:
+        yield {"event": "token", "data": buffer}
 
-    # 检查画像是否完成
     profile_complete = "[PROFILE_COMPLETE]" in full_reply
     reply_text = full_reply.replace("[PROFILE_COMPLETE]", "").strip()
 
     yield {"event": "done", "data": reply_text}
 
-    # 如果画像完成，抽取并保存
     if profile_complete:
-        yield {"event": "status", "data": "正在生成学习画像..."}
+        yield {"event": "status", "data": "Generating student profile and resource blueprint..."}
 
-        # 拼接全部对话用于抽取
         dialog_text = _format_history(history, user_message, reply_text)
         try:
             profile_json = await llm.extract_json(
@@ -54,7 +48,8 @@ async def profile_chat_stream(
         except (json.JSONDecodeError, KeyError):
             profile_json = _fallback_profile(reply_text)
 
-        # 保存画像
+        resource_blueprint = profile_json.get("resource_blueprint") or build_profile_resource_blueprint(profile_json)
+        profile_json["resource_blueprint"] = resource_blueprint
         profile = _save_profile(db, user_id, profile_json)
         yield {
             "event": "profile",
@@ -69,6 +64,7 @@ async def profile_chat_stream(
                 "cognitive_style": profile.cognitive_style,
                 "weak_points": profile.weak_points,
                 "resource_preference": profile.resource_preference,
+                "resource_blueprint": resource_blueprint,
                 "status": profile.status,
                 "summary": profile_json.get("summary", ""),
             },
@@ -77,16 +73,18 @@ async def profile_chat_stream(
 
 def _format_history(history: list[dict], user_msg: str, assistant_reply: str) -> str:
     lines = []
-    for h in history:
-        role = "学生" if h["role"] == "user" else "助手"
-        lines.append(f"{role}: {h['content']}")
-    lines.append(f"学生: {user_msg}")
-    lines.append(f"助手: {assistant_reply}")
+    for item in history:
+        role = "student" if item["role"] == "user" else "assistant"
+        lines.append(f"{role}: {item['content']}")
+    lines.append(f"student: {user_msg}")
+    lines.append(f"assistant: {assistant_reply}")
     return "\n".join(lines)
 
 
 def _save_profile(db: Session, user_id: int, data: dict) -> StudentProfile:
     existing = db.query(StudentProfile).filter(StudentProfile.user_id == user_id).first()
+    resource_blueprint = data.get("resource_blueprint") or build_profile_resource_blueprint(data)
+    resource_blueprint_json = json.dumps(resource_blueprint, ensure_ascii=False)
 
     if existing:
         existing.major = data.get("major")
@@ -97,6 +95,7 @@ def _save_profile(db: Session, user_id: int, data: dict) -> StudentProfile:
         existing.cognitive_style = data.get("cognitive_style")
         existing.weak_points = data.get("weak_points")
         existing.resource_preference = data.get("resource_preference")
+        existing.resource_blueprint_json = resource_blueprint_json
         existing.status = "completed"
         profile = existing
         is_update = True
@@ -111,13 +110,13 @@ def _save_profile(db: Session, user_id: int, data: dict) -> StudentProfile:
             cognitive_style=data.get("cognitive_style"),
             weak_points=data.get("weak_points"),
             resource_preference=data.get("resource_preference"),
+            resource_blueprint_json=resource_blueprint_json,
             status="completed",
         )
         db.add(profile)
         db.flush()
         is_update = False
 
-    # 记录版本（存更新后的新数据，确保版本历史 = 当时的实际画像）
     version_num = 1
     if is_update:
         latest = (
@@ -138,6 +137,7 @@ def _save_profile(db: Session, user_id: int, data: dict) -> StudentProfile:
         "cognitive_style": profile.cognitive_style,
         "weak_points": profile.weak_points,
         "resource_preference": profile.resource_preference,
+        "resource_blueprint": resource_blueprint,
     }, ensure_ascii=False)
 
     version = StudentProfileVersion(
@@ -162,5 +162,5 @@ def _fallback_profile(text: str) -> dict:
         "cognitive_style": None,
         "weak_points": None,
         "resource_preference": None,
-        "summary": "画像抽取异常，已保存原始对话",
+        "summary": "Profile extraction failed; raw dialog was saved.",
     }

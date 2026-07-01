@@ -1,4 +1,4 @@
-"""资源生成服务 — 为知识点并发生成学习资源。"""
+"""Resource generation service."""
 
 import asyncio
 import json
@@ -321,10 +321,7 @@ def trigger_resource_generation(
     category: str = "",
     description: str = "",
 ) -> dict:
-    """触发资源生成任务（后台线程执行）。
-
-    已有任务时会补齐缺失资源；过期的 pending/running 任务会重新入队。
-    """
+    """Trigger resource generation tasks."""
     planned_resource_types = _planned_resource_types(db, user_id, course_id, knowledge_node_id)
     all_tasks = db.execute(
         select(ResourceTask).where(
@@ -341,7 +338,7 @@ def trigger_resource_generation(
             return {
                 "knowledge_node_id": knowledge_node_id,
                 "status": "already_generated",
-                "message": "该节点资源已生成",
+                "message": "Resource generation is already running",
             }
 
         fresh_running_types = {
@@ -359,7 +356,7 @@ def trigger_resource_generation(
             return {
                 "knowledge_node_id": knowledge_node_id,
                 "status": "generating",
-                "message": "资源正在生成中",
+                "message": "Resource generation is already running",
             }
 
         for item in legacy_video_items:
@@ -377,7 +374,7 @@ def trigger_resource_generation(
         return {
             "knowledge_node_id": knowledge_node_id,
             "status": "started",
-            "message": f"正在为 {node_name} 补齐缺失学习资源: {', '.join(resource_types_to_start)}",
+            "message": "Resource generation started",
         }
 
     resource_types_to_start = planned_resource_types
@@ -395,12 +392,12 @@ def trigger_resource_generation(
     return {
         "knowledge_node_id": knowledge_node_id,
         "status": "started",
-        "message": f"资源生成已启动，正在为 {node_name} 生成个性化学习资源",
+        "message": "Resource generation started",
     }
 
 
 def get_node_resources(db: Session, knowledge_node_id: str, course_id: int, user_id: int | None = None) -> list[dict]:
-    """获取某个知识点已生成的资源列表。"""
+    """Return generated resources for a node."""
     planned_resource_types = _planned_resource_types(db, user_id, course_id, knowledge_node_id)
     items = db.execute(
         select(ResourceItem).where(
@@ -448,14 +445,15 @@ def build_resource_profile_context(
     ).scalar_one_or_none()
     if profile:
         for label, value in [
-            ("专业", profile.major),
-            ("年级", profile.grade),
-            ("知识基础", profile.knowledge_base),
-            ("学习目标", profile.learning_goal),
-            ("学习节奏", profile.learning_pace),
-            ("认知风格", profile.cognitive_style),
-            ("薄弱点", profile.weak_points),
-            ("资源偏好", profile.resource_preference),
+            ("major", profile.major),
+            ("grade", profile.grade),
+            ("knowledge_base", profile.knowledge_base),
+            ("learning_goal", profile.learning_goal),
+            ("learning_pace", profile.learning_pace),
+            ("cognitive_style", profile.cognitive_style),
+            ("weak_points", profile.weak_points),
+            ("resource_preference", profile.resource_preference),
+            ("resource_blueprint", profile.resource_blueprint_json),
         ]:
             if value:
                 lines.append(f"{label}: {value}")
@@ -490,44 +488,36 @@ def build_resource_profile_context(
             except json.JSONDecodeError:
                 task_profile = {}
         lines.extend([
-            f"节点学习策略: {path_node.personalization_strategy or 'standard'}",
-            f"推荐资源类型: {', '.join(resource_plan) if resource_plan else 'doc, quiz, mindmap'}",
-            f"个性化原因: {path_node.personalization_reason or ''}",
-            f"达标标准: {path_node.success_criteria or ''}",
+            f"node_strategy: {path_node.personalization_strategy or 'standard'}",
+            f"recommended_resource_types: {', '.join(resource_plan) if resource_plan else 'doc, quiz, mindmap'}",
+            f"personalization_reason: {path_node.personalization_reason or ''}",
+            f"success_criteria: {path_node.success_criteria or ''}",
         ])
         if task_profile:
             completion_gate = task_profile.get("completion_gate") or {}
             failure_policy = task_profile.get("failure_policy") or {}
             action_steps = task_profile.get("action_steps") or []
             lines.extend([
-                f"学习任务类型: {task_profile.get('task_type', '')}",
-                f"学习任务标题: {task_profile.get('task_title', '')}",
-                f"是否必学: {'是' if task_profile.get('required', True) else '否，可诊断跳过'}",
-                f"学习深度: {task_profile.get('learning_depth', '')}",
-                f"任务步骤: {'；'.join(str(step) for step in action_steps)}",
-                f"任务通过线: {completion_gate.get('min_score', '')}",
-                f"失败处理: {failure_policy.get('next_action', '')}",
+                f"task_type: {task_profile.get('task_type', '')}",
+                f"task_title: {task_profile.get('task_title', '')}",
+                f"required: {bool(task_profile.get('required', True))}",
+                f"learning_depth: {task_profile.get('learning_depth', '')}",
+                f"action_steps: {'; '.join(str(step) for step in action_steps)}",
+                f"passing_score: {completion_gate.get('min_score', '')}",
+                f"failure_action: {failure_policy.get('next_action', '')}",
             ])
 
     return "\n".join(line for line in lines if line.strip())
 
-
 def list_user_path_resources(
     db: Session, user_id: int, course_id: int, page: int, page_size: int
 ) -> dict:
-    """获取用户学习路径中已生成资源列表（分页）。
-
-    查询逻辑：
-    1. 找用户在该课程的最新 active 学习路径
-    2. 提取路径中所有节点的 knowledge_node_id
-    3. 用这些 node_id 过滤已发布的 ResourceItem
-    4. LEFT JOIN CourseKnowledgePoint 获取知识点中文名称
-    """
+    """Return generated resources for the current personalized path."""
     from app.models.learning_path import LearningPath, LearningPathNode
     from app.models.knowledge_point import CourseKnowledgePoint
     from sqlalchemy import and_
 
-    # Step 1: 获取当前用户的最新 active 学习路径
+    # Step 1: ?active 
     path = db.execute(
         select(LearningPath).where(
             LearningPath.user_id == user_id,
@@ -539,26 +529,29 @@ def list_user_path_resources(
     if not path:
         return {"total": 0, "page": page, "page_size": page_size, "items": []}
 
-    # Step 2: 提取该路径所有 knowledge_node_id（去重）
-    node_ids = db.execute(
-        select(LearningPathNode.knowledge_node_id).where(
+    # Step 2: get current path nodes and their personalized resource plans.
+    path_nodes = db.execute(
+        select(LearningPathNode).where(
             LearningPathNode.path_id == path.id,
-        ).distinct()
+        )
     ).scalars().all()
+    node_ids = list({node.knowledge_node_id for node in path_nodes})
 
     if not node_ids:
         return {"total": 0, "page": page, "page_size": page_size, "items": []}
 
-    # Step 3: 总数
-    total = db.execute(
-        select(func.count(ResourceItem.id)).where(
-            ResourceItem.knowledge_node_id.in_(node_ids),
-            ResourceItem.course_id == course_id,
-            ResourceItem.status == "published",
-        )
-    ).scalar() or 0
+    allowed_by_node: dict[str, set[str]] = {}
+    for node in path_nodes:
+        if not node.resource_plan_json:
+            continue
+        try:
+            parsed = json.loads(node.resource_plan_json)
+        except json.JSONDecodeError:
+            continue
+        planned = _normalize_resource_types([str(item) for item in parsed] if isinstance(parsed, list) else [])
+        if planned:
+            allowed_by_node[node.knowledge_node_id] = set(planned)
 
-    # Step 4: 分页查询 + LEFT JOIN 知识点名称
     rows = db.execute(
         select(ResourceItem, CourseKnowledgePoint.name).outerjoin(
             CourseKnowledgePoint,
@@ -571,9 +564,18 @@ def list_user_path_resources(
             ResourceItem.course_id == course_id,
             ResourceItem.status == "published",
         ).order_by(ResourceItem.created_at.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
     ).all()
+
+    filtered_rows = []
+    for item, point_name in rows:
+        allowed = allowed_by_node.get(item.knowledge_node_id)
+        if allowed is not None and item.resource_type not in allowed:
+            continue
+        filtered_rows.append((item, point_name))
+
+    total = len(filtered_rows)
+    start = (page - 1) * page_size
+    rows = filtered_rows[start:start + page_size]
 
     items = []
     for item, point_name in rows:
@@ -596,7 +598,7 @@ def list_user_path_resources(
 
 
 def get_resource_by_id(db: Session, resource_id: int) -> dict | None:
-    """按 ID 获取单个资源，含知识点名称。"""
+    """Return one generated resource by id."""
     from app.models.knowledge_point import CourseKnowledgePoint
     from sqlalchemy import and_
 
@@ -630,7 +632,7 @@ def get_resource_by_id(db: Session, resource_id: int) -> dict | None:
 
 
 def get_generation_status(db: Session, knowledge_node_id: str, course_id: int, user_id: int | None = None) -> dict:
-    """查询节点资源生成状态。"""
+    """Return generation status for a node."""
     planned_resource_types = _planned_resource_types(db, user_id, course_id, knowledge_node_id)
     tasks = db.execute(
         select(ResourceTask).where(

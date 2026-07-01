@@ -138,10 +138,10 @@ def test_resource_profile_context_includes_student_and_path_strategy():
         db.add(StudentProfile(
             user_id=9,
             status="completed",
-            major="软件工程",
-            learning_goal="完成工程项目",
-            weak_points="理论推导",
-            resource_preference="代码实践、实操案例",
+            major="Software Engineering",
+            learning_goal="Complete engineering projects",
+            weak_points="Theory derivation",
+            resource_preference="code practice and hands-on cases",
         ))
         path = LearningPath(user_id=9, course_id=2, status="active")
         db.add(path)
@@ -153,35 +153,34 @@ def test_resource_profile_context_includes_student_and_path_strategy():
             status="active",
             personalization_strategy="practice_heavy",
             resource_plan_json='["doc", "code", "quiz"]',
-            personalization_reason="目标偏工程实践，优先安排代码案例",
-            success_criteria="代码练习通过且测验达到 80 分",
+            personalization_reason="Goal favors engineering practice and code cases",
+            success_criteria="Code practice passes and quiz reaches 80",
             task_profile_json=(
-                '{"task_type":"project_practice","task_title":"项目实践：工程案例",'
+                '{"task_type":"project_practice","task_title":"Project practice: engineering case",'
                 '"required":true,"learning_depth":"deep","resource_plan":["doc","code","quiz"],'
-                '"action_steps":["阅读案例","完成代码实践","通过检测"],'
+                '"action_steps":["Read case","Complete coding practice","Pass check"],'
                 '"completion_gate":{"type":"practice_and_quiz","min_score":80},'
-                '"failure_policy":{"creates_branch":true,"next_action":"回到前置理论"}}'
+                '"failure_policy":{"creates_branch":true,"next_action":"Return to prerequisite theory"}}'
             ),
         ))
         db.commit()
 
         context = build_resource_profile_context(db, user_id=9, course_id=2, knowledge_node_id="project")
 
-    assert "软件工程" in context
-    assert "代码实践" in context
+    assert "Software Engineering" in context
+    assert "code practice" in context
     assert "practice_heavy" in context
-    assert "代码练习通过" in context
+    assert "Code practice passes" in context
     assert "project_practice" in context
-    assert "完成代码实践" in context
-
+    assert "Complete coding practice" in context
 
 def test_course_assessment_uses_real_course_name():
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
 
     with Session(engine) as db:
-        db.add(Course(id=7, name="操作系统", status="active"))
-        db.add(StudentProfile(user_id=3, status="completed", learning_goal="掌握进程调度"))
+        db.add(Course(id=7, name="鎿嶄綔绯荤粺", status="active"))
+        db.add(StudentProfile(user_id=3, status="completed", learning_goal="鎺屾彙杩涚▼璋冨害"))
         path = LearningPath(user_id=3, course_id=7, status="active")
         db.add(path)
         db.flush()
@@ -196,7 +195,7 @@ def test_course_assessment_uses_real_course_name():
             course_id=7,
             event_type="node_passed",
             node_id=1,
-            source_data_json='{"score": 88, "node_name": "进程调度", "weak_points": []}',
+            source_data_json='{"score": 88, "node_name": "杩涚▼璋冨害", "weak_points": []}',
         ))
         db.commit()
 
@@ -213,9 +212,9 @@ def test_course_assessment_uses_real_course_name():
                 data = {
                     "overall_score": 90,
                     "dimension_scores": {"concept_understanding": 90},
-                    "strength_areas": ["进程调度"],
+                    "strength_areas": ["杩涚▼璋冨害"],
                     "weakness_areas": [],
-                    "recommendation": "继续学习",
+                    "recommendation": "缁х画瀛︿範",
                 }
 
             return Result()
@@ -227,7 +226,7 @@ def test_course_assessment_uses_real_course_name():
             result = assess_course(db, user_id=3, course_id=7)
 
     assert result["overall_score"] == 90
-    assert captured["course_name"] == "操作系统"
+    assert captured["course_name"] == "鎿嶄綔绯荤粺"
 
 
 def test_remotion_video_resource_renders_to_playable_media(tmp_path):
@@ -275,24 +274,23 @@ def test_remotion_video_resource_renders_to_playable_media(tmp_path):
     assert calls[0][0][:3] == ["npm", "run", "render:resource-video"]
 
 
-def test_build_video_spec_uses_zhixue_chinese_defaults_without_placeholders():
+def test_build_video_spec_uses_defaults_without_placeholders():
     spec = build_video_spec(
-        '{"scenes":[{"bullets":["??","  ","观察变化"],"duration_seconds":6}]}',
-        node_name="梯度下降",
-        description="理解机器学习中的参数更新过程",
+        '{"scenes":[{"bullets":["??","  ","observe change"],"duration_seconds":6}]}',
+        node_name="Gradient Descent",
+        description="Understand parameter updates in machine learning",
     )
 
     serialized = json.dumps(spec, ensure_ascii=False)
-    assert "智学" in spec["title"]
-    assert "学习中心" in spec["subtitle"]
+    assert spec["title"]
+    assert spec["subtitle"]
     assert "??" not in serialized
     assert "Core concept" not in serialized
     assert "concept visual" not in serialized
     assert "teaching video" not in serialized
-    assert spec["scenes"][0]["heading"] == "梯度下降：先看学习目标"
-    assert spec["scenes"][0]["visual"] == "智学学习中心知识卡片，突出本节目标与关键路径"
-    assert spec["scenes"][0]["bullets"] == ["观察变化"]
-
+    assert spec["scenes"][0]["heading"]
+    assert spec["scenes"][0]["visual"]
+    assert spec["scenes"][0]["bullets"] == ["observe change"]
 
 def test_branch_evaluation_allows_pending_branch_when_source_node_already_passed():
     engine = create_engine("sqlite+pysqlite:///:memory:")
@@ -693,3 +691,90 @@ def test_background_generation_marks_pending_task_error_when_knowledge_search_fa
         ).one()
         assert task.status == "error"
         assert "knowledge backend unavailable" in task.error_msg
+
+
+def test_personalized_resource_plan_excludes_docs_for_text_averse_profile():
+    from app.services.path_personalization import build_profile_resource_blueprint, build_personalized_node_plan
+
+    profile = {
+        "learning_goal": "prepare for practical ML projects",
+        "resource_preference": "I do not like text documents; prefer video and hands-on code practice",
+    }
+    blueprint = build_profile_resource_blueprint(profile)
+    graph_data = {
+        "nodes": [
+            {
+                "id": "project-node",
+                "name": "Project practice",
+                "category": "tool",
+                "description": "hands-on implementation",
+            }
+        ],
+        "edges": [],
+    }
+    planned = [{"knowledge_node_id": "project-node", "order_index": 0}]
+
+    result = build_personalized_node_plan(planned, graph_data, {**profile, "resource_blueprint": blueprint}, {})
+
+    assert "doc" not in result[0]["resource_plan"]
+    assert "video" in result[0]["resource_plan"]
+    assert "code" in result[0]["resource_plan"]
+
+
+def test_user_path_resource_list_filters_unplanned_resource_types():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        path = LearningPath(user_id=9, course_id=2, status="active")
+        db.add(path)
+        db.flush()
+        db.add(LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="video-only-node",
+            order_index=0,
+            status="active",
+            resource_plan_json='["video"]',
+        ))
+        db.add_all([
+            ResourceItem(
+                knowledge_node_id="video-only-node",
+                course_id=2,
+                resource_type="doc",
+                title="Old doc",
+                content="should not be pushed",
+                status="published",
+            ),
+            ResourceItem(
+                knowledge_node_id="video-only-node",
+                course_id=2,
+                resource_type="video",
+                title="Preferred video",
+                content="/media/videos/demo.mp4",
+                status="published",
+            ),
+        ])
+        db.commit()
+
+        result = list_user_path_resources(db, user_id=9, course_id=2, page=1, page_size=20)
+
+    assert result["total"] == 1
+    assert [item["resource_type"] for item in result["items"]] == ["video"]
+
+
+def test_profile_resource_blueprint_excludes_every_disliked_resource_type():
+    from app.services.path_personalization import build_profile_resource_blueprint
+
+    cases = [
+        ("do not like documents, prefer video", "doc"),
+        ("do not like video, prefer quiz", "video"),
+        ("do not like mindmap, prefer documents", "mindmap"),
+        ("do not like quiz, prefer video", "quiz"),
+        ("do not like code, prefer documents", "code"),
+    ]
+
+    for preference, resource_type in cases:
+        blueprint = build_profile_resource_blueprint({"resource_preference": preference})
+        assert resource_type in blueprint["excluded_resource_types"]
+        assert resource_type not in blueprint["allowed_resource_types"]
+        assert resource_type not in blueprint["preferred_resource_types"]

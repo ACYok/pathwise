@@ -1,9 +1,9 @@
-"""学生画像 API 路由。"""
+import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy.orm import Session
 from sqlalchemy import desc, select
+from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models.student_profile import StudentProfile, StudentProfileVersion
@@ -12,7 +12,7 @@ from app.schemas.profile import LearningGoalCreate, LearningGoalUpdate
 from app.services import auth as auth_service
 from app.services import profile_dashboard as profile_dashboard_service
 
-router = APIRouter(prefix="/api/profile", tags=["学生画像"])
+router = APIRouter(prefix="/api/profile", tags=["student_profile"])
 security = HTTPBearer()
 
 
@@ -22,7 +22,6 @@ def get_profile_dashboard(
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    """获取学习画像页面所需的真实聚合数据。"""
     user = auth_service.get_current_user(cred.credentials, db)
     return ApiResponse(
         data=profile_dashboard_service.get_profile_dashboard(
@@ -66,7 +65,7 @@ def update_learning_goal(
         body.model_dump(exclude_unset=True),
     )
     if data is None:
-        raise HTTPException(status_code=404, detail="学习目标不存在")
+        raise HTTPException(status_code=404, detail="Learning goal not found")
     return ApiResponse(data=data)
 
 
@@ -78,7 +77,7 @@ def delete_learning_goal(
 ):
     user = auth_service.get_current_user(cred.credentials, db)
     if not profile_dashboard_service.delete_goal(db, user.id, goal_id):
-        raise HTTPException(status_code=404, detail="学习目标不存在")
+        raise HTTPException(status_code=404, detail="Learning goal not found")
     return ApiResponse(data={"deleted": True, "goal_id": goal_id})
 
 
@@ -87,7 +86,6 @@ def get_my_profile(
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    """查询当前用户的画像。"""
     user = auth_service.get_current_user(cred.credentials, db)
 
     profile = db.execute(
@@ -108,6 +106,7 @@ def get_my_profile(
         "cognitive_style": profile.cognitive_style,
         "weak_points": profile.weak_points,
         "resource_preference": profile.resource_preference,
+        "resource_blueprint": _parse_profile_blueprint(profile.resource_blueprint_json),
         "status": profile.status,
         "summary": getattr(profile, "summary", ""),
         "created_at": profile.created_at.isoformat() if profile.created_at else None,
@@ -120,7 +119,6 @@ def get_profile_versions(
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    """获取画像版本历史。"""
     user = auth_service.get_current_user(cred.credentials, db)
 
     profile = db.execute(
@@ -138,13 +136,13 @@ def get_profile_versions(
 
     return ApiResponse(data=[
         {
-            "id": v.id,
-            "version": v.version,
-            "changes_json": v.changes_json,
-            "source": v.source,
-            "created_at": v.created_at.isoformat() if v.created_at else None,
+            "id": version.id,
+            "version": version.version,
+            "changes_json": version.changes_json,
+            "source": version.source,
+            "created_at": version.created_at.isoformat() if version.created_at else None,
         }
-        for v in versions
+        for version in versions
     ])
 
 
@@ -154,7 +152,6 @@ def get_profile_radar(
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    """获取知识掌握雷达图数据，与画像仪表盘使用同一真实数据口径。"""
     user = auth_service.get_current_user(cred.credentials, db)
     dashboard = profile_dashboard_service.get_profile_dashboard(
         db,
@@ -162,3 +159,13 @@ def get_profile_radar(
         course_id,
     )
     return ApiResponse(data=dashboard["radar"])
+
+
+def _parse_profile_blueprint(value: str | None) -> dict:
+    if not value:
+        return {}
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}

@@ -1,0 +1,1 @@
+ALTER TABLE student_profile ADD COLUMN resource_blueprint_json TEXT;

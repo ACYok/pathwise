@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-# 配置日志级别：开发环境输出 INFO 及以上
+# 閰嶇疆鏃ュ織绾у埆锛氬紑鍙戠幆澧冭緭鍑?INFO 鍙婁互涓?
 logging.basicConfig(
     level=logging.INFO,
     format="%(levelname)-7s %(name)s | %(message)s",
@@ -34,6 +34,7 @@ from app.core.database import Base, engine
 from app.core.exceptions import app_exception_handler, http_exception_handler
 from app.models.user import User  # noqa: F401
 from app.models.student_profile import (  # noqa: F401
+    ensure_student_profile_schema,
     Course,
     StudentProfile,
     StudentProfileVersion,
@@ -74,12 +75,13 @@ MEDIA_ROOT.mkdir(parents=True, exist_ok=True)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # 创建所有表
+    # 鍒涘缓鎵€鏈夎〃
     Base.metadata.create_all(bind=engine)
     ensure_mastery_schema(engine)
+    ensure_student_profile_schema(engine)
     ensure_resource_schema(engine)
     ensure_learning_path_schema(engine)
-    # 预加载 BGE-M3 向量模型 + ChromaDB collection（避免首次请求超时）
+    # 棰勫姞杞?BGE-M3 鍚戦噺妯″瀷 + ChromaDB collection锛堥伩鍏嶉娆¤姹傝秴鏃讹級
     loop = asyncio.get_event_loop()
     await loop.run_in_executor(None, _preload_models)
     yield
@@ -96,7 +98,7 @@ def _preload_models():
 
 
 app = FastAPI(
-    title="多智能体协同学习系统",
+    title="澶氭櫤鑳戒綋鍗忓悓瀛︿範绯荤粺",
     version="0.1.0",
     lifespan=lifespan,
 )
