@@ -81,22 +81,13 @@ export function buildLearningPathGraph({
 export function buildLearningPathRoute({
   path,
   graph,
-  currentNodeId,
-  limit = 8,
 }: BuildLearningPathGraphOptions): LearningPathRouteData {
   if (!path) return { nodes: [], edges: [], width: 860, height: 320 };
 
   const graphNodeMap = new Map(graph.nodes.map((node) => [node.id, node]));
-  const pendingNodes = getVisiblePathNodes(path, currentNodeId, limit)
-    .filter((node) => isKnownToGraph(node.knowledge_node_id, graphNodeMap));
-  const remainingSlots = Math.max(0, limit - pendingNodes.length);
-  const visibleCandidates = (path.candidate_nodes || [])
+  const rawNodes = getPlannedPathNodes(path)
     .filter((node) => isKnownToGraph(node.knowledge_node_id, graphNodeMap))
-    .slice(0, remainingSlots);
-  const rawNodes = [
-    ...pendingNodes.map((node, index) => pathNodeToRouteNode(node, graphNodeMap, index)),
-    ...visibleCandidates.map((node, index) => candidateToRouteNode(node, graphNodeMap, pendingNodes.length + index)),
-  ];
+    .map((node, index) => pathNodeToRouteNode(node, graphNodeMap, index));
 
   const width = Math.max(760, rawNodes.length * 190 + 120);
   const height = 340;
@@ -118,17 +109,26 @@ export function buildLearningPathRoute({
 function isKnownToGraph(nodeId: string, graphNodeMap: Map<string, GraphNode>): boolean {
   return graphNodeMap.size === 0 || graphNodeMap.has(nodeId);
 }
+
+function getPlannedPathNodes(path: LearningPath) {
+  return [...path.nodes].sort((a, b) => a.order_index - b.order_index || a.id - b.id);
+}
 function getVisiblePathNodes(path: LearningPath, currentNodeId?: string | null, limit = 8) {
-  const orderedNodes = [...path.nodes].sort((a, b) => a.order_index - b.order_index || a.id - b.id);
+  const orderedNodes = getPlannedPathNodes(path);
   const foundIndex = currentNodeId
     ? orderedNodes.findIndex((node) => node.knowledge_node_id === currentNodeId)
     : 0;
   if (foundIndex < 0) return orderedNodes.slice(0, limit);
 
-  const contextBeforeCurrent = Math.max(0, Math.floor(limit / 2) - 1);
-  const maxStartIndex = Math.max(0, orderedNodes.length - limit);
-  const startIndex = Math.min(Math.max(0, foundIndex - contextBeforeCurrent), maxStartIndex);
-  return orderedNodes.slice(startIndex, startIndex + limit);
+  const completedHistory = orderedNodes.slice(0, foundIndex).filter((node) => finishedStatuses.has(node.status));
+  const focusedWindow = orderedNodes.slice(foundIndex, foundIndex + Math.max(0, limit - completedHistory.length));
+  const seen = new Set<string>();
+  return [...completedHistory, ...focusedWindow].filter((node) => {
+    const key = String(node.id);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function getPathNodeMastery(node: PathNode) {

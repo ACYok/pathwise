@@ -134,6 +134,55 @@ describe("buildLearningPathGraph", () => {
 });
 
 describe("buildLearningPathRoute", () => {
+  it("renders every planned path node and excludes optional candidates", () => {
+    const nodes = [
+      pathNode({ id: 1, knowledge_node_id: "node-1", knowledge_node_name: "已学 1", status: "passed", order_index: 0 }),
+      pathNode({ id: 2, knowledge_node_id: "node-2", knowledge_node_name: "已学 2", status: "completed", order_index: 1 }),
+      pathNode({ id: 3, knowledge_node_id: "node-3", knowledge_node_name: "已学 3", status: "branch_passed", order_index: 2 }),
+      pathNode({ id: 4, knowledge_node_id: "node-4", knowledge_node_name: "已学 4", status: "passed", order_index: 3 }),
+      pathNode({ id: 5, knowledge_node_id: "node-5", knowledge_node_name: "已学 5", status: "completed", order_index: 4 }),
+      pathNode({ id: 6, knowledge_node_id: "node-6", knowledge_node_name: "已学 6", status: "passed", order_index: 5 }),
+      pathNode({ id: 7, knowledge_node_id: "node-7", knowledge_node_name: "当前 7", status: "active", order_index: 6 }),
+      pathNode({ id: 8, knowledge_node_id: "node-8", knowledge_node_name: "后续 8", order_index: 7 }),
+      pathNode({ id: 9, knowledge_node_id: "node-9", knowledge_node_name: "后续 9", order_index: 8 }),
+      pathNode({ id: 10, knowledge_node_id: "node-10", knowledge_node_name: "后续 10", order_index: 9 }),
+    ];
+    const path = {
+      id: 1,
+      user_id: 1,
+      course_id: 1,
+      status: "active",
+      nodes,
+      chapters: [],
+      candidate_nodes: [
+        {
+          knowledge_node_id: "optional-1",
+          name: "可选补充 1",
+          category: "practice",
+          order_index: 10,
+          suggested_duration_minutes: 30,
+          reason: "optional",
+        },
+      ],
+      path_version: 1,
+      summary: "",
+      created_at: null,
+    } as LearningPath;
+
+    const route = buildLearningPathRoute({ path, graph: { nodes: [], edges: [] }, currentNodeId: "node-7", limit: 8 });
+
+    expect(route.nodes.map((node) => node.sequence)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(route.nodes.slice(0, 6).map((node) => node.status)).toEqual([
+      "review",
+      "review",
+      "review",
+      "review",
+      "review",
+      "review",
+    ]);
+    expect(route.nodes[6].status).toBe("learning");
+    expect(route.nodes.map((node) => node.id)).not.toContain("optional-1");
+  });
   it("renders completed path nodes as review nodes before the current node", () => {
     const path = {
       id: 1,

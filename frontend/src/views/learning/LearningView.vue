@@ -361,7 +361,7 @@ onMounted(async () => {
               <span class="path-window">{{ learningPathRoute.nodes.length }} 个路径节点</span>
             </div>
             <div class="graph-legend">
-              <span><i class="dot review" />已学回顾</span><span><i class="dot learning" />当前学习</span><span><i class="dot reinforcement" />补强练习</span><span><i class="dot locked" />后续节点</span><span><i class="dot candidate" />可选补充</span>
+              <span><i class="dot review" />已学回顾</span><span><i class="dot learning" />当前学习</span><span><i class="dot reinforcement" />补强练习</span><span><i class="dot locked" />后续节点</span>
             </div>
             <div class="path-route-stage">
               <a-empty v-if="!learningPathRoute.nodes.length" :description="goalAchieved ? '目标已达成，可选补充不再必学' : '暂无后续学习节点'" class="graph-empty" />
