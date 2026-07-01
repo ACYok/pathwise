@@ -22,6 +22,57 @@ from app.services.knowledge import search_knowledge
 
 logger = logging.getLogger(__name__)
 
+def _run_noncritical_side_effect(db: Session, label: str, action):
+    try:
+        action()
+    except Exception as exc:
+        db.rollback()
+        logger.warning("%s failed (non-critical): %s", label, exc)
+
+
+def _build_completed_branch_evaluation_result(
+    db: Session,
+    user_id: int,
+    path,
+    node: LearningPathNode,
+    branch: LearningPathBranch,
+) -> dict:
+    event = db.execute(
+        select(FeedbackEvent)
+        .where(
+            FeedbackEvent.user_id == user_id,
+            FeedbackEvent.course_id == path.course_id,
+            FeedbackEvent.node_id == node.id,
+            FeedbackEvent.event_type == "branch_passed",
+        )
+        .order_by(FeedbackEvent.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    source = _safe_json_loads(event.source_data_json, {}) if event else {}
+
+    path_response = None
+    try:
+        from app.services.path_planner import _build_path_response, _get_path_nodes
+
+        path_response = _build_path_response(db, path, _get_path_nodes(db, path.id), "")
+    except Exception as exc:
+        logger.warning("Completed branch path response rebuild failed (non-critical): %s", exc)
+
+    return {
+        "node_id": node.id,
+        "passed": True,
+        "score": source.get("score", 0) or 0,
+        "dimension_scores": source.get("dimension_scores", {}) or {},
+        "understanding_summary": source.get("understanding_summary") or "该补强评估已完成。",
+        "weak_points": source.get("weak_points", []) or [],
+        "recommendation": source.get("recommendation", "") or "",
+        "reinforcement_content": None,
+        "branch_id": branch.id,
+        "path": path_response,
+        "path_adjusted": False,
+        "path_adjustment": None,
+    }
+
 
 def evaluate_node_with_llm(
     db: Session,
@@ -210,6 +261,8 @@ def evaluate_branch_with_llm(
         return {"error": "无权操作此分支", "status": "forbidden"}
 
     if branch.status != "pending":
+        if branch.status == "completed" and node.status in ("passed", "completed", "branch_passed"):
+            return _build_completed_branch_evaluation_result(db, user_id, path, node, branch)
         return {"error": f"分支状态为 {branch.status}，无法继续评估", "status": "invalid_status"}
 
     _mark_node_branching_for_pending_branch(node)
@@ -257,17 +310,26 @@ def evaluate_branch_with_llm(
 
         path_response = _pass_node(db, user_id, node, path)
 
-        _incremental_update_profile(db, user_id, node_name, eval_data)
+        _run_noncritical_side_effect(
+            db,
+            "Profile update after branch pass",
+            lambda: _incremental_update_profile(db, user_id, node_name, eval_data),
+        )
 
-        _save_feedback(
-            db, user_id, path.course_id, "branch_passed", node.id,
-            source_data={
-                "score": eval_data.get("score"),
-                "node_name": node_name,
-                "dimension_scores": eval_data.get("dimension_scores", {}),
-                "weak_points": eval_data.get("weak_points", []),
-                "recommendation": eval_data.get("recommendation", ""),
-            },
+        _run_noncritical_side_effect(
+            db,
+            "Branch passed feedback",
+            lambda: _save_feedback(
+                db, user_id, path.course_id, "branch_passed", node.id,
+                source_data={
+                    "score": eval_data.get("score"),
+                    "node_name": node_name,
+                    "dimension_scores": eval_data.get("dimension_scores", {}),
+                    "weak_points": eval_data.get("weak_points", []),
+                    "recommendation": eval_data.get("recommendation", ""),
+                    "understanding_summary": eval_data.get("understanding_summary", ""),
+                },
+            ),
         )
 
         # ★ 触发动态路径调整
@@ -394,8 +456,10 @@ def generate_branch_content(db: Session, branch_id: int, user_id: int | None = N
             PathNodeResourceMap, PathNodeResourceMap.resource_item_id == ResourceItem.id
         ).where(
             PathNodeResourceMap.path_node_id == node.id,
+            PathNodeResourceMap.resource_type == "doc",
+            ResourceItem.resource_type == "doc",
             ResourceItem.title.like(f"%第{round_num}轮%"),
-        )
+        ).order_by(ResourceItem.id.desc()).limit(1)
     ).scalar_one_or_none()
 
     if existing:

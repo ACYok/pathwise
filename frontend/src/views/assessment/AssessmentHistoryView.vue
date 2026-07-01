@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import dayjs from "dayjs";
@@ -12,7 +12,8 @@ import {
 } from "@ant-design/icons-vue";
 import { message } from "ant-design-vue";
 import { getAssessmentHistory, type AssessmentHistoryItem, type AssessmentHistoryResult, type AssessmentHistorySummary } from "@/api/assessment";
-import { filterAssessmentHistoryItems, summarizeAssessmentStatus, type AssessmentHistoryStatusFilter } from "@/lib/assessmentHistory";
+import { getCurrentPath, type LearningPath } from "@/api/path";
+import { buildAssessmentHistoryNodeLocation, filterAssessmentHistoryItems, summarizeAssessmentStatus, type AssessmentHistoryStatusFilter } from "@/lib/assessmentHistory";
 import { useCourseStore } from "@/stores/course";
 
 const router = useRouter();
@@ -21,6 +22,7 @@ const courseStore = useCourseStore();
 const loading = ref(false);
 const activeCourseId = ref<number | null>(null);
 const history = ref<AssessmentHistoryResult | null>(null);
+const currentPath = ref<LearningPath | null>(null);
 const selectedId = ref<string>("");
 const keyword = ref("");
 const statusFilter = ref<AssessmentHistoryStatusFilter>("all");
@@ -115,12 +117,16 @@ async function loadHistory() {
       message.warning("请先选择课程");
       return;
     }
-    const response = await getAssessmentHistory(courseId);
-    if (response.data.code === 0) {
-      history.value = response.data.data;
-      selectedId.value = response.data.data.items[0]?.id || "";
+    const [historyResponse, pathResponse] = await Promise.all([
+      getAssessmentHistory(courseId),
+      getCurrentPath(courseId),
+    ]);
+    currentPath.value = pathResponse.data.code === 0 ? pathResponse.data.data : null;
+    if (historyResponse.data.code === 0) {
+      history.value = historyResponse.data.data;
+      selectedId.value = historyResponse.data.data.items[0]?.id || "";
     } else {
-      message.error(response.data.message || "评估记录加载失败");
+      message.error(historyResponse.data.message || "评估记录加载失败");
     }
   } catch (error) {
     message.error("评估记录加载失败");
@@ -131,7 +137,9 @@ async function loadHistory() {
 
 function openNode(item: AssessmentHistoryItem) {
   if (!activeCourseId.value || !item.node_id) return;
-  router.push({ path: `/learning/${activeCourseId.value}/node/${item.node_id}`, query: { mode: "review" } });
+  const currentNode = currentPath.value?.nodes.find((node) => node.id === item.node_id) || null;
+  const location = buildAssessmentHistoryNodeLocation(activeCourseId.value, item, currentNode);
+  if (location) router.push(location);
 }
 
 onMounted(loadHistory);

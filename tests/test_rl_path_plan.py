@@ -814,6 +814,63 @@ class RLPathPlanTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "forbidden")
 
+    def test_branch_content_generation_reuses_latest_cached_duplicate_resource(self):
+        from app.models.assessment import PathNodeResourceMap
+        from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode
+        from app.models.resource import ResourceItem
+        from app.services.assessment import generate_branch_content
+
+        session = self._sqlite_path_session()
+        self.addCleanup(session.close)
+
+        path = LearningPath(user_id=3, course_id=4, knowledge_base_id=1, status="active", path_version=1)
+        session.add(path)
+        session.flush()
+        node = LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="machine-learning",
+            order_index=0,
+            status="branching",
+            suggested_duration_minutes=30,
+        )
+        session.add(node)
+        session.flush()
+        branch = LearningPathBranch(
+            node_id=node.id,
+            reason='{"rounds":[{"round":1,"score":40,"weak_points":["bias"],"recommendation":"review"}]}',
+            status="pending",
+        )
+        session.add(branch)
+        session.flush()
+        older_resource = ResourceItem(
+            knowledge_node_id=node.knowledge_node_id,
+            course_id=path.course_id,
+            resource_type="doc",
+            title="machine learning 补强学习材料 (第1轮) old",
+            content="older cached content",
+            status="completed",
+        )
+        newer_resource = ResourceItem(
+            knowledge_node_id=node.knowledge_node_id,
+            course_id=path.course_id,
+            resource_type="doc",
+            title="machine learning 补强学习材料 (第1轮) new",
+            content="newer cached content",
+            status="completed",
+        )
+        session.add_all([older_resource, newer_resource])
+        session.flush()
+        session.add_all([
+            PathNodeResourceMap(path_node_id=node.id, resource_item_id=older_resource.id, resource_type="doc"),
+            PathNodeResourceMap(path_node_id=node.id, resource_item_id=newer_resource.id, resource_type="doc"),
+        ])
+        session.commit()
+
+        result = generate_branch_content(session, branch.id, user_id=3)
+
+        self.assertTrue(result["cached"])
+        self.assertEqual(result["resource_id"], newer_resource.id)
+        self.assertEqual(result["content"], "newer cached content")
     def test_graph_node_learning_snapshot_is_scoped_to_user(self):
         from datetime import datetime
 
@@ -895,9 +952,10 @@ class RLPathPlanTests(unittest.TestCase):
         from sqlalchemy.orm import sessionmaker
 
         from app.core.database import Base
-        from app.models.assessment import FeedbackEvent
+        from app.models.assessment import FeedbackEvent, PathNodeResourceMap
         from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode, PathAdjustmentLog, StudentCourseProgress
         from app.models.mastery import StudentKnowledgeMastery
+        from app.models.resource import ResourceItem
         from app.models.student_profile import StudentProfile
         from app.models.study_session import LearningGoal
 
@@ -913,6 +971,8 @@ class RLPathPlanTests(unittest.TestCase):
                 StudentKnowledgeMastery.__table__,
                 StudentProfile.__table__,
                 FeedbackEvent.__table__,
+                PathNodeResourceMap.__table__,
+                ResourceItem.__table__,
                 LearningGoal.__table__,
             ],
         )

@@ -351,6 +351,111 @@ def test_branch_evaluation_allows_pending_branch_when_source_node_already_passed
         assert branch.status == "completed"
         assert node.status == "passed"
 
+def test_passed_branch_evaluation_survives_noncritical_profile_update_failure():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        path = LearningPath(user_id=9, course_id=2, status="active")
+        db.add(path)
+        db.flush()
+        node = LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="kkt-conditions",
+            order_index=0,
+            status="branching",
+        )
+        db.add(node)
+        db.flush()
+        branch = LearningPathBranch(node_id=node.id, status="pending", reason='{"weak_points":["review"]}')
+        db.add(branch)
+        db.commit()
+
+        async def fake_run(self, agent_input):
+            class Result:
+                class Status:
+                    value = "done"
+
+                status = Status()
+                data = {
+                    "passed": True,
+                    "score": 88,
+                    "dimension_scores": {"overall_mastery": 88},
+                    "understanding_summary": "Branch review passed",
+                    "weak_points": [],
+                    "recommendation": "Continue",
+                }
+
+            return Result()
+
+        with (
+            patch("app.services.assessment.NodeEvaluationAgent.run", new=fake_run),
+            patch("app.services.assessment._get_node_name", return_value="KKT Conditions"),
+            patch("app.services.assessment.search_knowledge", return_value=[]),
+            patch("app.services.path_planner.get_graph_data", return_value={"nodes": [], "edges": []}),
+            patch("app.services.path_planner.adjust_path_after_evaluation", return_value=None),
+            patch("app.services.assessment._incremental_update_profile", side_effect=RuntimeError("profile write failed")),
+        ):
+            result = evaluate_branch_with_llm(
+                db,
+                user_id=9,
+                branch_id=branch.id,
+                quiz_results=[{"question": "q", "student_answer": "a", "correct_answer": "a", "is_correct": True}],
+            )
+
+        assert "error" not in result
+        assert result["passed"] is True
+        assert result["score"] == 88
+        db.refresh(branch)
+        db.refresh(node)
+        assert branch.status == "completed"
+        assert node.status == "passed"
+def test_completed_branch_evaluation_is_idempotent_for_repeat_submit():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        path = LearningPath(user_id=9, course_id=2, status="active")
+        db.add(path)
+        db.flush()
+        node = LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="kkt-conditions",
+            order_index=0,
+            status="passed",
+        )
+        db.add(node)
+        db.flush()
+        branch = LearningPathBranch(node_id=node.id, status="completed", reason='{"weak_points":["review"]}')
+        db.add(branch)
+        db.add(FeedbackEvent(
+            user_id=9,
+            course_id=2,
+            event_type="branch_passed",
+            node_id=node.id,
+            source_data_json=json.dumps({
+                "score": 91,
+                "node_name": "KKT Conditions",
+                "dimension_scores": {"overall_mastery": 91},
+                "weak_points": [],
+                "recommendation": "Continue",
+                "understanding_summary": "Already passed",
+            }, ensure_ascii=False),
+        ))
+        db.commit()
+
+        with patch("app.services.path_planner.get_graph_data", return_value={"nodes": [], "edges": []}):
+            result = evaluate_branch_with_llm(
+                db,
+                user_id=9,
+                branch_id=branch.id,
+                quiz_results=[{"question": "q", "student_answer": "a", "correct_answer": "a", "is_correct": True}],
+            )
+
+        assert "error" not in result
+        assert result["passed"] is True
+        assert result["score"] == 91
+        assert result["branch_id"] == branch.id
 
 def test_failed_branch_evaluation_keeps_pending_branch_node_branching():
     engine = create_engine("sqlite+pysqlite:///:memory:")

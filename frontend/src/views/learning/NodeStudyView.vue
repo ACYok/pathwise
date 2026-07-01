@@ -41,6 +41,15 @@ import { getVideoGenerationFeedback } from "@/utils/resourceGeneration";
 import MindMapViewer from "@/components/resource/MindMapViewer.vue";
 import QuizViewer from "@/components/resource/QuizViewer.vue";
 import CodePracticeCard from "@/components/assessment/CodePracticeCard.vue";
+import {
+  buildAssessmentAnswerReviewItems,
+  buildAssessmentTutoringEvent,
+  getAssessmentQuestionAnswer,
+  isAssessmentAnswerCorrect,
+  resolveAssessmentSubmissionTarget,
+  resolveAssessmentSubmitReadiness,
+  type AssessmentAnswerReviewItem,
+} from "@/lib/assessmentTutoring";
 import { isReviewModeRequested, type NodeStudyStage } from "@/lib/learningNodeMode";
 import { buildPlannedResourceTabs, firstPlannedResourceType, orderResourcesByPlan } from "@/lib/plannedResources";
 import { getLearningGoalProgress } from "@/lib/learningGoalProgress";
@@ -79,6 +88,7 @@ const quizQuestions = ref<any[]>([]);
 const quizAnswers = ref<Record<number, string>>({});
 const evaluating = ref(false);
 const evaluation = ref<NodeEvaluationResult | null>(null);
+const assessmentReviewItems = ref<AssessmentAnswerReviewItem[]>([]);
 const studyTime = ref(0);
 const sessionPaused = ref(false);
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -209,6 +219,7 @@ const evaluationResultSubtitle = computed(() => goalAchieved.value
   ? goalAchievedDescription.value
   : evaluation.value?.understanding_summary || "",
 );
+const assessmentCorrectCount = computed(() => assessmentReviewItems.value.filter((item) => item.isCorrect).length);
 const footerStatusText = computed(() => goalAchieved.value
   ? "已满足本次学习目标，可选补充不再必学"
   : `本次学习计时 · ${formattedTime.value}`,
@@ -523,28 +534,56 @@ function handleCodeSkip() {
 }
 
 async function submitAssessment() {
-  if (isReviewMode.value) return;
-  if (!quizQuestions.value.length) {
-    message.warning("评估题正在生成，请稍后重试");
+  const readiness = resolveAssessmentSubmitReadiness({
+    isReviewMode: isReviewMode.value,
+    isEvaluating: evaluating.value,
+    questionCount: quizQuestions.value.length,
+  });
+  if (!readiness.canSubmit) {
+    if (readiness.reason === "missing-questions") message.warning("评估题正在生成，请稍后重试");
     return;
   }
   evaluating.value = true;
+  assessmentReviewItems.value = [];
   const results: QuizResult[] = quizQuestions.value.map((question, index) => {
     const student = (quizAnswers.value[index] || "").trim();
-    const correct = (question.answer || "").trim();
+    const correct = getAssessmentQuestionAnswer(question);
     return {
       question: question.question || "",
       student_answer: student,
       correct_answer: correct,
-      is_correct: student === correct || student.startsWith(correct),
+      is_correct: isAssessmentAnswerCorrect(student, correct),
     };
   });
   try {
-    const response = isBranch.value && node.value?.branch_id
-      ? await evaluateBranchWithQuiz(node.value.branch_id, results, codeResult.value)
-      : await evaluateNodeWithQuiz(nodeId.value, results, codeResult.value);
+    const target = resolveAssessmentSubmissionTarget({
+      isBranch: isBranch.value,
+      nodeId: nodeId.value,
+      nodeBranchId: node.value?.branch_id ?? null,
+      evaluationBranchId: evaluation.value?.branch_id ?? null,
+    });
+    if (target.type === "missing-branch") {
+      message.error("补强分支尚未准备好，请返回课程路径后重新进入补强学习");
+      return;
+    }
+    const response = target.type === "branch"
+      ? await evaluateBranchWithQuiz(target.id, results, codeResult.value)
+      : await evaluateNodeWithQuiz(target.id, results, codeResult.value);
     if (response.data.code === 0 && response.data.data) {
       evaluation.value = response.data.data;
+      assessmentReviewItems.value = buildAssessmentAnswerReviewItems(quizQuestions.value, results);
+      const tutoringEvent = buildAssessmentTutoringEvent({
+        id: `assessment-${nodeId.value}-${Date.now()}`,
+        courseId: courseId.value,
+        nodeId: nodeId.value,
+        nodeName: node.value?.knowledge_node_name || "当前知识点",
+        quizQuestions: quizQuestions.value,
+        quizResults: results,
+        evaluation: evaluation.value,
+      });
+      if (tutoringEvent) {
+        tutorContextStore.triggerAssessmentTutoring(tutoringEvent);
+      }
       if (evaluation.value.passed) updateCompleted("assessment");
       message[evaluation.value.passed ? "success" : "warning"](
         goalAchieved.value
@@ -780,7 +819,7 @@ onBeforeUnmount(() => {
                     </a-radio-group>
                     <a-input v-else v-model:value="quizAnswers[index]" placeholder="请输入答案" />
                   </div>
-                  <a-button type="primary" size="large" :loading="evaluating" @click="submitAssessment">提交学习评估</a-button>
+                  <a-button type="primary" size="large" :loading="evaluating" :disabled="evaluating" @click="submitAssessment">提交学习评估</a-button>
                 </div>
                 <a-empty v-else description="评估题正在生成中，请稍后重试" />
               </div>
@@ -804,6 +843,30 @@ onBeforeUnmount(() => {
                 </div>
                 <div v-if="evaluation.weak_points?.length" class="weak-points">
                   <b>薄弱环节</b><a-tag v-for="point in evaluation.weak_points" :key="point" color="orange">{{ point }}</a-tag>
+                </div>
+                <div v-if="assessmentReviewItems.length" class="answer-review">
+                  <div class="answer-review-heading">
+                    <h3>作答情况</h3>
+                    <span>{{ assessmentCorrectCount }}/{{ assessmentReviewItems.length }} 答对</span>
+                  </div>
+                  <div
+                    v-for="item in assessmentReviewItems"
+                    :key="item.index"
+                    class="answer-review-item"
+                    :class="item.isCorrect ? 'correct' : 'wrong'"
+                  >
+                    <div class="answer-review-title">
+                      <b>{{ item.index }}. {{ item.question }}</b>
+                      <a-tag :color="item.isCorrect ? 'green' : 'orange'">{{ item.isCorrect ? "答对" : "待订正" }}</a-tag>
+                    </div>
+                    <div v-if="item.options.length" class="review-options">
+                      <span v-for="option in item.options" :key="option">{{ option }}</span>
+                    </div>
+                    <div class="answer-lines">
+                      <p><span>你的答案</span><strong>{{ item.studentAnswer }}</strong></p>
+                      <p><span>正确答案</span><strong>{{ item.correctAnswer }}</strong></p>
+                    </div>
+                  </div>
                 </div>
                 <a-alert
                   v-if="evaluation.path_adjusted && !goalAchieved"
@@ -891,9 +954,11 @@ onBeforeUnmount(() => {
 .assessment-panel { height: calc(100% - 20px); overflow: auto; padding: 8px 6px; }.assessment-intro { display: flex; align-items: center; gap: 14px; padding: 16px; background: #edf8f1; border-radius: 9px; }.assessment-intro > span { color: #168653; font-size: 28px; }.assessment-intro h3, .assessment-intro p { margin: 0; }.assessment-intro p { color: #66736c; }
 .quiz-list { margin-top: 16px; }.quiz-item { padding: 16px 4px; border-bottom: 1px solid #e7ece9; }.quiz-item h4 { margin: 0 0 12px; }.quiz-item :deep(.ant-radio-group) { display: flex; flex-direction: column; gap: 8px; }.quiz-list > .ant-btn { margin-top: 18px; }
 .evaluation-result { max-width: 760px; max-height: calc(100% - 20px); margin: 0 auto; overflow: auto; }.evaluation-result :deep(.ant-alert) { margin-bottom: 16px; }.dimension-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 22px; }.dimension-grid span { color: #59675f; }.weak-points { margin: 18px 0; }.weak-points b { margin-right: 10px; }
+.answer-review { margin: 20px 0; padding-top: 4px; }.answer-review-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }.answer-review-heading h3 { margin: 0; font-size: 16px; }.answer-review-heading span { color: #5f6c65; font-size: 12px; }.answer-review-item { margin-bottom: 10px; padding: 14px; background: #fff; border: 1px solid #e3e9e6; border-radius: 8px; }.answer-review-item.correct { background: #f7fcf9; border-color: #c8e4d4; }.answer-review-item.wrong { background: #fffaf1; border-color: #f1d6b0; }.answer-review-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }.answer-review-title b { line-height: 1.5; }.review-options { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }.review-options span { padding: 3px 8px; color: #5f6c65; background: #fafcfb; border: 1px solid #dfe6e2; border-radius: 999px; font-size: 12px; }.answer-lines { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }.answer-lines p { margin: 0; padding: 10px 12px; background: #f7f9f8; border-radius: 8px; }.answer-lines span { display: block; margin-bottom: 5px; color: #7a8780; font-size: 12px; }.answer-lines strong { color: #1f2b24; font-weight: 600; line-height: 1.5; }
 .study-aside { display: flex; flex-direction: column; align-self: start; gap: 15px; }.side-card { padding: 18px; }.side-card h3 { margin: 0 0 16px; font-size: 17px; }.progress-card { min-height: 306px; }.progress-content { gap: 18px; }.stage-list { flex: 1; }.stage-list div { display: grid; grid-template-columns: 20px 1fr auto; gap: 7px; padding: 7px 0; color: #7a8780; }.stage-list .done { color: #168653; }.stage-list .active { color: #ef9518; }.stage-list i { font-style: normal; }.stage-list b { font-size: 11px; font-weight: 500; }.progress-card > .ant-btn { margin-top: 16px; background: #168653; border-color: #168653; }
 .goals-card { flex: 0 0 auto; }.goal-row { display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 9px; min-height: 56px; border-bottom: 1px solid #e7ece9; color: #65726b; }.goal-row i { width: 27px; height: 27px; display: grid; place-items: center; color: #168653; background: #eaf6ef; border-radius: 50%; font-style: normal; }.goal-row b { color: #87918c; font-size: 11px; font-weight: 500; }.goal-row.active b { color: #ef9518; }.goal-row.done { color: #168653; }
 .study-footer { position: fixed; left: 200px; right: 0; bottom: 0; z-index: 20; height: 64px; justify-content: space-between; padding: 0 32px; background: #fff; border-top: 1px solid #dfe6e2; color: #748179; }.study-footer > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.study-footer > div { gap: 12px; }.study-footer :deep(.ant-btn-primary) { min-width: 210px; background: #168653; border-color: #168653; }
 @media (max-width: 1280px) { .heading-row { grid-template-columns: 1fr; }.heading-main { grid-template-columns: minmax(0, 1fr) minmax(320px, .9fr); }.session-box { justify-self: start; } }
 @media (max-width: 1050px) { .heading-main, .study-grid { grid-template-columns: 1fr; }.stage-panel { height: 640px; }.session-box { width: auto; justify-self: stretch; }.stage-nav button::after { display: none; }.study-footer { left: 0; } }
+@media (max-width: 720px) { .answer-lines, .dimension-grid { grid-template-columns: 1fr; } }
 </style>

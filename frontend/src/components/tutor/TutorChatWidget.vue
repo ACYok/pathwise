@@ -29,6 +29,7 @@ import {
   type FabPoint,
 } from "@/lib/tutorFabPosition";
 import type { TutorMode } from "@/lib/tutorContext";
+import { buildAssessmentTutoringPrompt, type AssessmentTutoringEvent } from "@/lib/assessmentTutoring";
 
 type AnswerMode = "text" | "diagram" | "video";
 
@@ -38,6 +39,11 @@ const props = defineProps<{
   courseId?: number;
   contextLabel?: string;
   mode?: TutorMode;
+  assessmentTutoringEvent?: AssessmentTutoringEvent | null;
+}>();
+
+const emit = defineEmits<{
+  (event: "assessment-tutoring-consumed", eventId: string): void;
 }>();
 
 interface ChatMsg {
@@ -56,6 +62,7 @@ const chatBodyRef = ref<HTMLElement | null>(null);
 const showSources = ref<Set<number>>(new Set());
 const history = ref<{ role: string; content: string }[]>([]);
 const answerMode = ref<AnswerMode>("text");
+const pendingAssessmentTutoringEvent = ref<AssessmentTutoringEvent | null>(null);
 let abortCtrl: AbortController | null = null;
 const FAB_STORAGE_KEY = "tutorAssistantFabPosition";
 const FAB_DEFAULT_SIZE = { width: 72, height: 76 };
@@ -147,6 +154,12 @@ function scrollToBottom() {
 }
 
 watch(chatList, () => scrollToBottom(), { deep: true });
+
+watch(() => props.assessmentTutoringEvent, (event) => {
+  if (!event) return;
+  pendingAssessmentTutoringEvent.value = event;
+  processPendingAssessmentTutoring();
+});
 
 function getViewportSize() {
   return { width: window.innerWidth, height: window.innerHeight };
@@ -282,20 +295,18 @@ function buildTutorRequest(text: string) {
   return `${modeInstructions[answerMode.value]}\n${context}\n学生问题：${text}`;
 }
 
-async function sendMessage() {
-  const text = inputText.value.trim();
-  if (!text || streaming.value) return;
+function sendTutorMessage(text: string, requestText = buildTutorRequest(text)) {
+  const displayText = text.trim();
+  if (!displayText || streaming.value) return false;
   if (!props.courseId) {
     message.error("请先选择课程或进入课程学习页面");
-    return;
+    return false;
   }
 
-  const requestText = buildTutorRequest(text);
-  chatList.value.push({ role: "user", content: text });
-  inputText.value = "";
+  chatList.value.push({ role: "user", content: displayText });
   streaming.value = true;
 
-  const assistantMsg: ChatMsg = { role: "assistant", content: "", question: text, mode: answerMode.value };
+  const assistantMsg: ChatMsg = { role: "assistant", content: "", question: displayText, mode: answerMode.value };
   chatList.value.push(assistantMsg);
   scrollToBottom();
 
@@ -306,10 +317,11 @@ async function sendMessage() {
     },
     onDone(fullText: string) {
       if (!assistantMsg.content) assistantMsg.content = fullText;
-      history.value.push({ role: "user", content: text });
+      history.value.push({ role: "user", content: displayText });
       history.value.push({ role: "assistant", content: assistantMsg.content });
       streaming.value = false;
       abortCtrl = null;
+      processPendingAssessmentTutoring();
     },
     onSources(sources: { chunk_id: number; content: string; score: number }[]) {
       assistantMsg.sources = sources;
@@ -319,8 +331,31 @@ async function sendMessage() {
       streaming.value = false;
       abortCtrl = null;
       if (!assistantMsg.content) chatList.value.pop();
+      processPendingAssessmentTutoring();
     },
   });
+
+  return true;
+}
+
+async function sendMessage() {
+  const text = inputText.value.trim();
+  if (sendTutorMessage(text)) {
+    inputText.value = "";
+  }
+}
+
+function processPendingAssessmentTutoring() {
+  const event = pendingAssessmentTutoringEvent.value;
+  if (!event || streaming.value) return;
+  answerMode.value = "text";
+  openChat();
+  const prompt = buildAssessmentTutoringPrompt(event);
+  const sent = sendTutorMessage(`请讲解刚才评估中答错的 ${event.wrongQuestions.length} 道题`, buildTutorRequest(prompt));
+  if (sent) {
+    pendingAssessmentTutoringEvent.value = null;
+    emit("assessment-tutoring-consumed", event.id);
+  }
 }
 
 function useQuickQuestion(q: string) {

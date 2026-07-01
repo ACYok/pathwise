@@ -1,5 +1,5 @@
-﻿import { describe, expect, it } from "vitest";
-import { filterAssessmentHistoryItems, summarizeAssessmentStatus } from "./assessmentHistory";
+import { describe, expect, it } from "vitest";
+import { buildAssessmentHistoryNodeLocation, filterAssessmentHistoryItems, summarizeAssessmentStatus } from "./assessmentHistory";
 import type { AssessmentHistoryItem } from "@/api/assessment";
 
 function item(overrides: Partial<AssessmentHistoryItem>): AssessmentHistoryItem {
@@ -37,5 +37,34 @@ describe("assessment history helpers", () => {
   it("summarizes empty and non-empty history states for page metrics", () => {
     expect(summarizeAssessmentStatus({ total_count: 0, average_score: null, passed_count: 0, reinforcement_count: 0, latest_score: null, latest_assessed_at: null, weakest_points: [] })).toBe("暂无评估记录");
     expect(summarizeAssessmentStatus({ total_count: 3, average_score: 77, passed_count: 2, reinforcement_count: 1, latest_score: 82, latest_assessed_at: "2026-06-26T09:00:00", weakest_points: ["CPU timer"] })).toBe("3 次评估 · 平均 77 分");
+  });
+
+  it("uses the current path node status when routing from history", () => {
+    const currentBranchNode = { id: 309, status: "branching" } as any;
+
+    expect(buildAssessmentHistoryNodeLocation(4, item({ kind: "branch", node_id: 309, event_type: "branch_reinforced", passed: false }), currentBranchNode)).toEqual({
+      path: "/learning/4/node/309",
+      query: { branch: "1" },
+    });
+  });
+
+  it("routes passed current path nodes to review even when the selected history entry was reinforcement", () => {
+    const currentPassedNode = { id: 309, status: "passed" } as any;
+
+    expect(buildAssessmentHistoryNodeLocation(4, item({ kind: "branch", node_id: 309, event_type: "branch_reinforced", passed: false }), currentPassedNode)).toEqual({
+      path: "/learning/4/node/309",
+      query: { mode: "review" },
+    });
+  });
+
+  it("falls back to history result only when the node is absent from the current path", () => {
+    expect(buildAssessmentHistoryNodeLocation(4, item({ kind: "node", node_id: 309, event_type: "node_passed", passed: true }))).toEqual({
+      path: "/learning/4/node/309",
+      query: { mode: "review" },
+    });
+
+    expect(buildAssessmentHistoryNodeLocation(4, item({ kind: "branch", node_id: 309, event_type: "branch_reinforced", passed: false }))).toEqual({
+      path: "/learning/4/node/309",
+    });
   });
 });

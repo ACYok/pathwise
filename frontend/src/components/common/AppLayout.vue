@@ -134,6 +134,10 @@ function handleTopNavClick(item: TopNavItem) {
   if (route.path !== item.path) router.push(item.path);
 }
 
+function handleAssessmentTutoringConsumed(eventId: string) {
+  tutorContextStore.clearAssessmentTutoringEvent(eventId);
+}
+
 function handleLogout() {
   authStore.logout();
   router.push("/login");
@@ -276,6 +280,8 @@ function handleUserMenuClick({ key }: { key: string }) {
       :course-id="tutorContext.courseId"
       :context-label="tutorContext.label"
       :mode="tutorContext.mode"
+      :assessment-tutoring-event="tutorContextStore.assessmentTutoringEvent"
+      @assessment-tutoring-consumed="handleAssessmentTutoringConsumed"
     />
   </div>
 </template>
