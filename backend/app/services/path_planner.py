@@ -438,9 +438,11 @@ def adjust_path_after_evaluation(
     # 2. 
     graph_node_map = _graph_node_map(graph_data)
 
-    # 3. ?    all_nodes = _get_path_nodes(db, path_id)
+    # 3. Load current path nodes.
+    all_nodes = _get_path_nodes(db, path_id)
 
-    # 4. ??    completed_nodes = []
+    # 4. Split completed and remaining nodes.
+    completed_nodes = []
     planned_nodes = []
     for n in all_nodes:
         node_info = _node_to_dict(n, graph_node_map)
@@ -741,7 +743,8 @@ def apply_path_adjustments(
     # 6. 
     #    ?    path.path_version = new_version
 
-    # ?Neo4j  name/category?    graph_node_map = _graph_node_map(graph_data)
+    # Fill candidate display fields from graph metadata.
+    graph_node_map = _graph_node_map(graph_data)
     enriched_candidates = []
     for cn in to_keep_candidate:
         nid = cn.get("knowledge_node_id", "")
@@ -975,7 +978,7 @@ def get_current_path(db: Session, user_id: int, course_id: int) -> dict | None:
     nodes = _get_path_nodes(db, path_id=path.id)
     response = _build_path_response(db, path, nodes, "")
 
-    # ?    locked_count = sum(1 for n in nodes if n.status == "locked")
+    locked_count = sum(1 for n in nodes if n.status == "locked")
     if locked_count <= 1 and path.candidate_nodes_json and not _path_has_goal_contract(path):
         promote_candidate_to_node(db, path.id, count=3)
         nodes = _get_path_nodes(db, path_id=path.id)

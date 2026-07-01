@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections import defaultdict
 
 
-PROJECT_KEYWORDS = ("椤圭洰", "宸ョ▼", "瀹炶返", "瀹炴搷", "浠ｇ爜", "搴旂敤", "灏变笟")
-EXAM_KEYWORDS = ("鑰冭瘯", "鑰冪爺", "娴嬮獙", "棰樺簱", "鍒烽", "鍒嗘暟")
+PROJECT_KEYWORDS = ("项目", "工程", "实践", "实操", "代码", "应用", "案例", "项目实践", "project", "case", "practice")
+EXAM_KEYWORDS = ("考试", "考研", "测验", "题库", "刷题", "分数", "exam", "quiz", "test", "drill")
 RESOURCE_TYPE_ORDER = ["doc", "video", "mindmap", "quiz", "code"]
 RESOURCE_TYPE_SIGNALS = {
     "doc": {
@@ -31,7 +31,7 @@ RESOURCE_TYPE_SIGNALS = {
     },
     "mindmap": {
         "positive": (
-            "mindmap", "diagram", "map", "visual map", "导图", "思维导图", "图表", "图谱", "结构图",
+            "mindmap", "diagram", "map", "visual map", "导图", "思维导图", "图表", "图解", "结构图",
         ),
         "negative": (
             "do not like mindmap", "not like mindmap", "avoid diagram", "no diagram", "no mindmap",
@@ -57,7 +57,7 @@ RESOURCE_TYPE_SIGNALS = {
         ),
     },
 }
-
+THEORY_KEYWORDS = ("原理", "理论", "推导", "深入", "机制", "principle", "theory", "derivation")
 
 def build_profile_resource_blueprint(profile: dict) -> dict:
     """Create the profile-stage resource blueprint used later by path planning."""
@@ -96,8 +96,6 @@ def build_profile_resource_blueprint(profile: dict) -> dict:
         "allowed_resource_types": allowed,
         "rationale": "Generated during profile analysis from learning preference, cognitive style, and goal.",
     }
-THEORY_KEYWORDS = ("鍘熺悊", "鐞嗚", "鎺ㄥ", "娣卞叆")
-
 
 def build_personalized_node_plan(
     planned_nodes: list[dict],
@@ -323,12 +321,12 @@ def _task_profile_for(
         "standard": "core_learning",
     }.get(strategy, "core_learning")
     title_prefix = {
-        "diagnostic_review": "璇婃柇澶嶄範",
-        "remediation": "琛ュ急浠诲姟",
-        "project_practice": "椤圭洰瀹炶返",
-        "exam_drill": "鍒烽宸╁浐",
-        "deep_dive": "娣卞叆鐞嗚В",
-        "core_learning": "鏍稿績瀛︿範",
+        "diagnostic_review": "诊断复习",
+        "remediation": "补弱任务",
+        "project_practice": "项目实践",
+        "exam_drill": "题库训练",
+        "deep_dive": "深度学习",
+        "core_learning": "核心学习",
     }[task_type]
     min_score = 80 if strategy in {"practice_heavy", "exam_heavy", "deep"} else 75
     if strategy == "quick_review":
@@ -359,8 +357,8 @@ def _task_profile_for(
 
 def _skip_condition_for(strategy: str) -> str:
     if strategy == "quick_review":
-        return "Skip deep learning when the diagnostic quiz passes without obvious mistakes."
-    return "This node is required for the current path and should not be skipped."
+        return "诊断测验通过且无明显错误时，可跳过深度学习。"
+    return "该节点是当前路径的必学步骤，不建议跳过。"
 
 
 def _entry_criteria_for(strategy: str) -> str:
@@ -442,12 +440,11 @@ def _duration_for_strategy(base_minutes, strategy: str, pace: str) -> int:
         "exam_heavy": 1.15,
         "deep": 1.4,
     }.get(strategy, 1.0)
-    if _contains_any(pace, ("fast", "efficient", "10 hours", "10h", "快", "高效")):
+    if _contains_any(pace, ("fast", "efficient", "10 hours", "10h", "快", "高效", "节奏较快")):
         multiplier *= 0.9
     if _contains_any(pace, ("slow", "basic", "step by step", "慢", "基础", "循序")):
         multiplier *= 1.15
     return max(10, min(120, int(round(base * multiplier))))
-
 
 def _reason_for(strategy: str, name: str, mastery_score: float, goal: str, weak_match: float) -> str:
     if strategy == "quick_review":
@@ -506,12 +503,12 @@ def _target_match(text: str, target: str) -> float:
     if not target:
         return 0.0
     text = text.lower()
-    tokens = [token for token in target.replace("、", " ").replace("，", " ").replace(",", " ").split() if token]
+    normalized = target.replace("、", " ").replace("，", " ").replace(",", " ")
+    tokens = [token for token in normalized.split() if token]
     if not tokens:
         return 0.0
     hits = sum(1 for token in tokens if token.lower() in text)
     return min(1.0, hits / max(1, min(3, len(tokens))))
-
 
 def _category_goal_score(category: str, goal: str) -> float:
     if category in {"tool", "case"} and _contains_any(goal, PROJECT_KEYWORDS):
