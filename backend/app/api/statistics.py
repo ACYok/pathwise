@@ -1,4 +1,4 @@
-"""学习统计 API。"""
+"""学习统计 API — 完整版（支持总览/趋势/日历/诊断/排行/复盘）。"""
 
 from datetime import datetime, timedelta
 
@@ -11,6 +11,7 @@ from app.core.database import get_db
 from app.models.study_session import StudySession
 from app.schemas.auth import ApiResponse
 from app.services import auth as auth_service
+from app.services import statistics as stats_svc
 
 router = APIRouter(prefix="/api/statistics", tags=["学习统计"])
 security = HTTPBearer()
@@ -25,7 +26,12 @@ def start_study_session(
 ):
     """开始学习会话，返回 session_id。"""
     user = auth_service.get_current_user(cred.credentials, db)
-    session = StudySession(user_id=user.id, course_id=course_id, node_id=node_id or None, duration_seconds=0)
+    session = StudySession(
+        user_id=user.id,
+        course_id=course_id,
+        node_id=node_id or None,
+        duration_seconds=0,
+    )
     db.add(session)
     db.commit()
     db.refresh(session)
@@ -51,61 +57,74 @@ def stop_study_session(
 @router.get("/overview")
 def get_statistics_overview(
     course_id: int = Query(..., ge=1),
+    days: int = Query(30, description="时间范围天数：7/30/90/0(全部)"),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    """获取学习统计总览。"""
+    """获取增强版学习统计总览（含周环比、目标达成率、掌握度）。"""
     user = auth_service.get_current_user(cred.credentials, db)
+    data = stats_svc.get_overview(db, user.id, course_id)
+    return ApiResponse(data=data)
 
-    total_seconds = db.execute(
-        select(func.coalesce(func.sum(StudySession.duration_seconds), 0))
-        .where(StudySession.user_id == user.id, StudySession.course_id == course_id)
-    ).scalar()
 
-    session_count = db.execute(
-        select(func.count(StudySession.id))
-        .where(StudySession.user_id == user.id, StudySession.course_id == course_id)
-    ).scalar() or 0
-
-    study_days = db.execute(
-        select(func.count(func.distinct(func.date(StudySession.created_at))))
-        .where(StudySession.user_id == user.id, StudySession.course_id == course_id)
-    ).scalar() or 0
-
-    return ApiResponse(data={
-        "total_seconds": total_seconds or 0,
-        "session_count": session_count,
-        "study_days": study_days,
-    })
+@router.get("/trend")
+def get_trend_data(
+    course_id: int = Query(..., ge=1),
+    days: int = Query(30, ge=7, le=90),
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """获取学习趋势数据（每日学习时长、完成节点数、评估得分）。"""
+    user = auth_service.get_current_user(cred.credentials, db)
+    data = stats_svc.get_trend(db, user.id, course_id, days=days)
+    return ApiResponse(data=data)
 
 
 @router.get("/calendar")
 def get_study_calendar(
     course_id: int = Query(..., ge=1),
-    months: int = Query(3),
+    months: int = Query(3, ge=1, le=6),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    """获取学习日历热力图数据（最近几个月每天的学习时长）。"""
+    """获取学习日历热力图数据（最近N个月每天的学习时长+完成节点数）。"""
     user = auth_service.get_current_user(cred.credentials, db)
-    since = datetime.now() - timedelta(days=months * 30)
+    data = stats_svc.get_calendar(db, user.id, course_id, months=months)
+    return ApiResponse(data=data)
 
-    sessions = db.execute(
-        select(StudySession)
-        .where(
-            StudySession.user_id == user.id,
-            StudySession.course_id == course_id,
-            StudySession.created_at >= since,
-        )
-        .order_by(StudySession.created_at)
-    ).scalars().all()
 
-    # 按日期聚合
-    daily: dict[str, int] = {}
-    for s in sessions:
-        date_key = s.created_at.strftime("%Y-%m-%d")
-        daily[date_key] = daily.get(date_key, 0) + s.duration_seconds
+@router.get("/diagnosis")
+def get_diagnosis_data(
+    course_id: int = Query(..., ge=1),
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """获取学习诊断数据（高效时段、薄弱维度、建议操作）。"""
+    user = auth_service.get_current_user(cred.credentials, db)
+    data = stats_svc.get_diagnosis(db, user.id, course_id)
+    return ApiResponse(data=data)
 
-    return ApiResponse(data=[
-        {"date": k, "seconds": v} for k, v in sorted(daily.items())
-    ])
+
+@router.get("/efficiency-ranking")
+def get_efficiency_ranking(
+    course_id: int = Query(..., ge=1),
+    limit: int = Query(10, ge=1, le=50),
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """获取知识点效率排行。"""
+    user = auth_service.get_current_user(cred.credentials, db)
+    data = stats_svc.get_efficiency_ranking(db, user.id, course_id, limit=limit)
+    return ApiResponse(data=data)
+
+
+@router.get("/goal-review")
+def get_goal_review_data(
+    course_id: int = Query(..., ge=1),
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """获取目标复盘数据（按星期聚合达标情况）。"""
+    user = auth_service.get_current_user(cred.credentials, db)
+    data = stats_svc.get_goal_review(db, user.id, course_id)
+    return ApiResponse(data=data)

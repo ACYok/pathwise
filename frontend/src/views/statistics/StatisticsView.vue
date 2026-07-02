@@ -1,186 +1,1364 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from "vue";
+import { ref, computed, onMounted, watch } from "vue";
 import {
-  CalendarOutlined, ClockCircleOutlined, TrophyOutlined, RiseOutlined,
+  ClockCircleOutlined,
+  CalendarOutlined,
+  AimOutlined,
+  SafetyCertificateOutlined,
+  ThunderboltOutlined,
+  WarningOutlined,
+  BulbOutlined,
+  FireOutlined,
+  RightOutlined,
 } from "@ant-design/icons-vue";
-import { getCourseProgress, type CourseProgress } from "@/api/path";
-import { getCourseAssessment, type CourseAssessmentResult } from "@/api/assessment";
+import VChart from "vue-echarts";
+import { use } from "echarts/core";
+import { CanvasRenderer } from "echarts/renderers";
+import { LineChart, BarChart, HeatmapChart } from "echarts/charts";
+import {
+  TitleComponent,
+  TooltipComponent,
+  LegendComponent,
+  GridComponent,
+  VisualMapComponent,
+} from "echarts/components";
 import { useCourseStore } from "@/stores/course";
 import client from "@/api/client";
 import type { ApiResponse } from "@/types/auth";
 
+use([
+  CanvasRenderer,
+  LineChart,
+  BarChart,
+  HeatmapChart,
+  TitleComponent,
+  TooltipComponent,
+  LegendComponent,
+  GridComponent,
+  VisualMapComponent,
+]);
+
 const courseStore = useCourseStore();
 
-const progress = ref<CourseProgress | null>(null);
-const assessment = ref<CourseAssessmentResult | null>(null);
-const overview = ref<{ total_seconds: number; session_count: number; study_days: number } | null>(null);
-const calendarData = ref<{ date: string; seconds: number }[]>([]);
+/* ── 类型定义 ── */
+interface OverviewData {
+  total_seconds: number;
+  total_hours: number;
+  study_days: number;
+  overall_score: number;
+  goal_rate: number;
+  wow_hours_pct: number;
+  wow_days: number;
+  wow_mastery: number;
+}
+
+interface TrendItem {
+  date: string;
+  hours: number;
+  completed_nodes: number;
+  score: number | null;
+}
+
+interface CalendarItem {
+  date: string;
+  seconds: number;
+  completed_nodes: number;
+}
+
+interface DiagnosisData {
+  peak_hours: string;
+  peak_ratio: number;
+  weak_dimension: string;
+  weak_score: number;
+  dimension_scores: Record<string, number>;
+  suggestions: Array<{ action: string; type: string; priority: string }>;
+  improvement_potential: number;
+}
+
+interface RankingItem {
+  node_name: string;
+  hours: number;
+  score: number;
+  status: string;
+  status_label: string;
+}
+
+interface GoalReviewData {
+  target_nodes: number;
+  weekly: Array<{ day: string; met: number; unmet: number }>;
+  this_week_met: number;
+  this_week_total: number;
+  avg_session_minutes: number;
+}
+
+/* ── 响应式数据 ── */
 const loading = ref(true);
+const activeTab = ref("近30天");
+const tabs = ["近7天", "近30天", "近90天", "全部"];
+const daysMap: Record<string, number> = { 近7天: 7, 近30天: 30, 近90天: 90, 全部: 365 };
 
-const studyDays = computed(() => overview.value?.study_days ?? 0);
-const totalHours = computed(() => {
-  if (!overview.value) return 0;
-  return Math.round(overview.value.total_seconds / 360) / 10;
+const overview = ref<OverviewData | null>(null);
+const trendData = ref<TrendItem[]>([]);
+const calendarData = ref<CalendarItem[]>([]);
+const diagnosis = ref<DiagnosisData | null>(null);
+const ranking = ref<RankingItem[]>([]);
+
+/* ── 日历常量 ── */
+const weekDays = ["一", "二", "三", "四", "五", "六", "日"];
+const todayStr = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(new Date().getDate()).padStart(2, "0")}`;
+const todayData = computed(() => {
+  const td = calendarData.value.find((d) => d.date === todayStr);
+  return td || null;
 });
-const sessionCount = computed(() => overview.value?.session_count ?? 0);
 
-// 学习日历
-const calendarMonths = computed(() => {
-  const activeDates = new Set(calendarData.value.map((d) => d.date));
-  const months: { label: string; weeks: { day: number; date: number; active: boolean }[][] }[] = [];
-  const now = new Date();
-  for (let m = 2; m >= 0; m--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - m, 1);
-    const label = `${d.getFullYear()}年${d.getMonth() + 1}月`;
-    const daysInMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-    const weeks: { day: number; date: number; active: boolean }[][] = [];
-    let week: { day: number; date: number; active: boolean }[] = [];
-    const startDow = (d.getDay() + 6) % 7;
-    for (let i = 0; i < startDow; i++) week.push({ day: i, date: 0, active: false });
-    for (let date = 1; date <= daysInMonth; date++) {
-      const dc = new Date(d.getFullYear(), d.getMonth(), date);
-      const dateStr = `${dc.getFullYear()}-${String(dc.getMonth() + 1).padStart(2, "0")}-${String(date).padStart(2, "0")}`;
-      week.push({ day: (dc.getDay() + 6) % 7, date, active: activeDates.has(dateStr) });
-      if (week.length === 7 || date === daysInMonth) { weeks.push(week); week = []; }
-    }
-    if (week.length) weeks.push(week);
-    months.push({ label, weeks });
+/* ── 日历悬浮 Tooltip ── */
+const hoveredDay = ref<{ dateStr: string; level: number; seconds: number; completedNodes: number; x: number; y: number } | null>(null);
+const showDiagnosisModal = ref(false);
+
+function openDiagnosisDetail() {
+  showDiagnosisModal.value = true;
+}
+
+function onCalCellHover(e: MouseEvent, day: { date: number; level: number; dateStr: string }) {
+  if (!day.date) {
+    hoveredDay.value = null;
+    return;
   }
+  const data = calendarData.value.find((d) => d.date === day.dateStr);
+  const rect = (e.target as HTMLElement).getBoundingClientRect();
+  hoveredDay.value = {
+    dateStr: day.dateStr,
+    level: day.level,
+    seconds: data?.seconds || 0,
+    completedNodes: data?.completed_nodes || 0,
+    x: rect.left + rect.width / 2,
+    y: rect.top - 8,
+  };
+}
+
+function onCalCellLeave() {
+  hoveredDay.value = null;
+}
+
+function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds}秒`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}分钟`;
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  return m > 0 ? `${h}小时${m}分钟` : `${h}小时`;
+}
+const goalReview = ref<GoalReviewData | null>(null);
+
+/* ── 计算属性 ── */
+const totalHours = computed(() => overview.value?.total_hours ?? 0);
+const studyDays = computed(() => overview.value?.study_days ?? 0);
+const goalRate = computed(() => overview.value?.goal_rate ?? 0);
+const overallScore = computed(() => overview.value?.overall_score ?? 0);
+const wowHoursPct = computed(() => overview.value?.wow_hours_pct ?? 0);
+const wowDays = computed(() => overview.value?.wow_days ?? 0);
+
+/* ── 日历热力图计算 ── */
+const calendarMonths = computed(() => {
+  const data = calendarData.value;
+  if (!data.length) return [];
+  const months: Array<{
+    label: string;
+    year: number;
+    month: number;
+    days: Array<{ date: number; level: number; dateStr: string; isToday: boolean }>;
+  }> = [];
+
+  // 获取日期范围
+  const dates = data.map((d) => d.date).sort();
+  const firstDate = new Date(dates[0]);
+  const lastDate = new Date(dates[dates.length - 1]);
+  const today = new Date();
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+
+  // 建立日期 -> 数据映射
+  const dateMap = new Map<string, CalendarItem>();
+  data.forEach((d) => dateMap.set(d.date, d));
+
+  // 计算最大秒数用于分级
+  const maxSecs = Math.max(...data.map((d) => d.seconds), 1);
+
+  // 遍历每个月 - 生成完整的42格(6周x7天)日历数组
+  let cur = new Date(firstDate.getFullYear(), firstDate.getMonth(), 1);
+  while (cur <= lastDate) {
+    const y = cur.getFullYear();
+    const m = cur.getMonth();
+    const daysInMonth = new Date(y, m + 1, 0).getDate();
+    const startDow = (cur.getDay() + 6) % 7; // 周一=0
+
+    const label = `${y}年${m + 1}月`;
+    const days: Array<{ date: number; level: number; dateStr: string; isToday: boolean }> = [];
+
+    // 前置空白填充
+    for (let i = 0; i < startDow; i++) {
+      days.push({ date: 0, level: 0, dateStr: "", isToday: false });
+    }
+
+    // 当月每天
+    for (let d = 1; d <= daysInMonth; d++) {
+      const ds = `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      const item = dateMap.get(ds);
+      let level = 0;
+      if (item && item.seconds > 0) {
+        const ratio = item.seconds / maxSecs;
+        if (ratio >= 0.75) level = 4;
+        else if (ratio >= 0.5) level = 3;
+        else if (ratio >= 0.25) level = 2;
+        else level = 1;
+      }
+      days.push({ date: d, level, dateStr: ds, isToday: ds === todayStr });
+    }
+
+    // 后置空白填满最后一行
+    while (days.length % 7 !== 0) {
+      days.push({ date: 0, level: 0, dateStr: "", isToday: false });
+    }
+
+    months.push({ label, year: y, month: m, days });
+    cur.setMonth(m + 1);
+  }
+
   return months;
 });
 
-onMounted(async () => {
+/* ── ECharts 配置 ── */
+const trendOption = computed(() => {
+  const dates = trendData.value.map((d) => d.date.slice(5));
+  return {
+    tooltip: {
+      trigger: "axis",
+      backgroundColor: "#fff",
+      borderColor: "#e8e8e8",
+      borderWidth: 1,
+      textStyle: { color: "#333", fontSize: 12 },
+    },
+    legend: {
+      data: ["学习时长（小时）", "完成节点（个）", "学习得分（分）"],
+      bottom: 0,
+      textStyle: { fontSize: 11, color: "#666" },
+      itemWidth: 16,
+      itemHeight: 3,
+      icon: "roundRect",
+    },
+    grid: { top: 15, right: 50, bottom: 40, left: 45 },
+    xAxis: {
+      type: "category",
+      data: dates,
+      axisLabel: { fontSize: 10, color: "#999" },
+      axisLine: { lineStyle: { color: "#eee" } },
+    },
+    yAxis: [
+      {
+        type: "value",
+        name: "小时 / 个",
+        position: "left",
+        splitLine: { lineStyle: { color: "#f5f5f5" } },
+        axisLabel: { fontSize: 10, color: "#999" },
+      },
+      {
+        type: "value",
+        name: "分",
+        position: "right",
+        min: 0,
+        max: 100,
+        splitLine: { show: false },
+        axisLabel: { fontSize: 10, color: "#999" },
+      },
+    ],
+    series: [
+      {
+        name: "学习时长（小时）",
+        type: "line",
+        smooth: true,
+        symbol: "circle",
+        symbolSize: 5,
+        data: trendData.value.map((d) => d.hours),
+        lineStyle: { width: 2.5, color: "#2d8c5e" },
+        itemStyle: { color: "#2d8c5e" },
+        areaStyle: {
+          color: {
+            type: "linear",
+            x: 0, y: 0, x2: 0, y2: 1,
+            colorStops: [
+              { offset: 0, color: "rgba(45,140,94,0.18)" },
+              { offset: 1, color: "rgba(45,140,94,0.02)" },
+            ],
+          },
+        },
+      },
+      {
+        name: "完成节点（个）",
+        type: "line",
+        smooth: true,
+        symbol: "circle",
+        symbolSize: 5,
+        data: trendData.value.map((d) => d.completed_nodes),
+        lineStyle: { width: 2, color: "#3498db", type: "dashed" },
+        itemStyle: { color: "#3498db" },
+      },
+      {
+        name: "学习得分（分）",
+        type: "line",
+        smooth: true,
+        symbol: "diamond",
+        symbolSize: 7,
+        yAxisIndex: 1,
+        data: trendData.value.map((d) => d.score),
+        lineStyle: { width: 2.5, color: "#f0ad4e" },
+        itemStyle: { color: "#f0ad4e" },
+        markPoint: {
+          data: trendData.value
+            .map((d, i) => (d.score !== null ? { coord: [i, d.score], value: d.score } : null))
+            .filter(Boolean)
+            .slice(-1),
+          itemStyle: { color: "#f0ad4e" },
+          label: {
+            show: true,
+            formatter: "{c}分",
+            fontSize: 11,
+            fontWeight: "bold",
+            color: "#f0ad4e",
+            position: "top",
+          },
+        },
+      },
+    ],
+  };
+});
+
+const goalReviewOption = computed(() => {
+  const gd = goalReview.value;
+  if (!gd)
+    return {};
+  const days = gd.weekly.map((w) => w.day);
+  const met = gd.weekly.map((w) => w.met);
+  const unmet = gd.weekly.map((w) => w.unmet);
+  return {
+    tooltip: { trigger: "axis" },
+    legend: {
+      data: ["达标天数", "未达标天数"],
+      bottom: 0,
+      textStyle: { fontSize: 11 },
+      itemWidth: 12,
+      itemHeight: 12,
+    },
+    grid: { top: 15, right: 20, bottom: 35, left: 35 },
+    xAxis: {
+      type: "category",
+      data: days,
+      axisLabel: { fontSize: 11 },
+    },
+    yAxis: {
+      type: "value",
+      name: "天数",
+      minInterval: 1,
+      splitLine: { lineStyle: { color: "#f5f5f5" } },
+    },
+    series: [
+      {
+        name: "达标天数",
+        type: "bar",
+        barMaxWidth: 28,
+        data: met,
+        itemStyle: {
+          color: "#2d8c5e",
+          borderRadius: [4, 4, 0, 0],
+        },
+      },
+      {
+        name: "未达标天数",
+        type: "bar",
+        barMaxWidth: 28,
+        data: unmet,
+        itemStyle: {
+          color: "#e8e8e8",
+          borderRadius: [4, 4, 0, 0],
+        },
+      },
+    ],
+  };
+});
+
+/* ── 数据获取 ── */
+async function fetchData() {
   try {
     const cid = await courseStore.ensureActiveCourseId();
     if (!cid) return;
-    const [pRes, aRes, ovRes, calRes] = await Promise.all([
-      getCourseProgress(cid).catch(() => null),
-      getCourseAssessment(cid).catch(() => null),
-      client.get<ApiResponse<any>>(`/api/statistics/overview?course_id=${cid}`).catch(() => null),
-      client.get<ApiResponse<any[]>>(`/api/statistics/calendar?course_id=${cid}`).catch(() => null),
-    ]);
-    if (pRes?.data?.code === 0) progress.value = pRes.data.data;
-    if (aRes?.data?.code === 0) assessment.value = aRes.data.data;
-    if (ovRes?.data?.code === 0) overview.value = ovRes.data.data;
-    if (calRes?.data?.code === 0) calendarData.value = calRes.data.data || [];
-  } catch { } finally { loading.value = false; }
+
+    const days = daysMap[activeTab.value] || 30;
+    const params = `course_id=${cid}&days=${days}`;
+
+    const [ovRes, trRes, calRes, diagRes, rankRes, grRes] =
+      await Promise.all([
+        client.get<ApiResponse<OverviewData>>(`/api/statistics/overview?course_id=${cid}`),
+        client.get<ApiResponse<TrendItem[]>>(`/api/statistics/trend?${params}`),
+        client.get<ApiResponse<CalendarItem[]>>(`/api/statistics/calendar?course_id=${cid}&months=3`),
+        client.get<ApiResponse<DiagnosisData>>(`/api/statistics/diagnosis?course_id=${cid}`),
+        client.get<ApiResponse<RankingItem[]>>(`/api/statistics/efficiency-ranking?course_id=${cid}&limit=10`),
+        client.get<ApiResponse<GoalReviewData>>(`/api/statistics/goal-review?course_id=${cid}`),
+      ]);
+
+    if (ovRes.data?.code === 0) overview.value = ovRes.data.data;
+    if (trRes.data?.code === 0) trendData.value = trRes.data.data || [];
+    if (calRes.data?.code === 0) calendarData.value = calRes.data.data || [];
+    if (diagRes.data?.code === 0) diagnosis.value = diagRes.data.data;
+    if (rankRes.data?.code === 0) ranking.value = rankRes.data.data || [];
+    if (grRes.data?.code === 0) goalReview.value = grRes.data.data;
+  } finally {
+    loading.value = false;
+  }
+}
+
+watch(activeTab, () => {
+  fetchData();
+});
+
+onMounted(() => {
+  fetchData();
 });
 </script>
 
 <template>
   <div class="stats-root">
     <a-spin :spinning="loading">
-      <h2 class="page-title">学习统计</h2>
-
-      <!-- 总览卡片 -->
-      <div class="overview-cards">
-        <div class="ov-card">
-          <div class="ov-icon ov-icon-info"><ClockCircleOutlined class="ov-icon-svg" /></div>
-          <div class="ov-info"><span class="ov-value">{{ totalHours }}<span class="ov-unit">小时</span></span><span class="ov-label">总学习时长</span></div>
-        </div>
-        <div class="ov-card">
-          <div class="ov-icon ov-icon-success"><TrophyOutlined class="ov-icon-svg" /></div>
-          <div class="ov-info">
-            <span class="ov-value">{{ progress?.completed_nodes_count ?? '-' }}</span>
-            <span class="ov-label">完成节点</span>
+      <!-- 页面标题 -->
+      <div class="page-header">
+        <h2 class="page-title">学习统计</h2>
+        <div class="filter-bar">
+          <div class="tab-group">
+            <button
+              v-for="t in tabs"
+              :key="t"
+              class="tab-btn"
+              :class="{ active: activeTab === t }"
+              @click="activeTab = t"
+            >
+              {{ t }}
+            </button>
           </div>
-        </div>
-        <div class="ov-card">
-          <div class="ov-icon ov-icon-warning"><RiseOutlined class="ov-icon-svg" /></div>
-          <div class="ov-info">
-            <span class="ov-value">{{ assessment?.overall_score ?? '-' }}<span v-if="assessment" class="ov-unit">分</span></span>
-            <span class="ov-label">评估得分</span>
-          </div>
-        </div>
-        <div class="ov-card">
-          <div class="ov-icon ov-icon-accent"><CalendarOutlined class="ov-icon-svg" /></div>
-          <div class="ov-info"><span class="ov-value">{{ studyDays }}</span><span class="ov-label">学习天数</span></div>
+          <a-select
+            :value="courseStore.activeCourseId"
+            placeholder="选择课程"
+            size="middle"
+            style="width: 160px"
+            :options="
+              courseStore.courses.map((c) => ({
+                value: c.id,
+                label: c.name || '默认课程',
+              }))
+            "
+            @change="(v: number) => courseStore.setActiveCourse(v)"
+          />
         </div>
       </div>
 
-      <!-- 学习日历 -->
-      <div class="calendar-section">
-        <h4>学习日历</h4>
-        <div class="calendar-grid">
-          <div class="cal-weekdays">
-            <span v-for="d in ['一','二','三','四','五','六','日']" :key="d">{{ d }}</span>
+      <!-- ═══ 统计卡片 ═══ -->
+      <div class="overview-cards">
+        <!-- 总学习时长 -->
+        <div class="ov-card">
+          <div class="ov-icon ov-icon-time"><ClockCircleOutlined /></div>
+          <div class="ov-info">
+            <span class="ov-label">总学习时长</span>
+            <span class="ov-value">{{ totalHours }}<span class="ov-unit"> 小时</span></span>
+            <span class="ov-trend" :class="{ up: wowHoursPct >= 0, down: wowHoursPct < 0 }">
+              较上周 {{ wowHoursPct >= 0 ? "+" : "" }}{{ wowHoursPct }}%
+            </span>
           </div>
-          <div v-for="month in calendarMonths" :key="month.label" class="cal-month">
-            <span class="cal-month-label">{{ month.label }}</span>
-            <div class="cal-month-grid">
-              <div v-for="(week, wi) in month.weeks" :key="wi" class="cal-week">
-                <div v-for="(day, di) in week" :key="di" class="cal-day" :class="{ empty: day.date === 0, active: day.active }" :title="day.date ? `${month.label.replace('年','-').replace('月','')}-${String(day.date).padStart(2,'0')}` : ''" />
+        </div>
+
+        <!-- 学习天数 -->
+        <div class="ov-card">
+          <div class="ov-icon ov-icon-cal"><CalendarOutlined /></div>
+          <div class="ov-info">
+            <span class="ov-label">学习天数</span>
+            <span class="ov-value">{{ studyDays }}<span class="ov-unit"> 天</span></span>
+            <span class="ov-trend" :class="{ up: wowDays >= 0, down: wowDays < 0 }">
+              较上周 {{ wowDays >= 0 ? "" : "" }}{{ Math.abs(wowDays) }} 天
+            </span>
+          </div>
+        </div>
+
+        <!-- 目标达成率 -->
+        <div class="ov-card">
+          <div class="ov-icon ov-icon-aim"><AimOutlined /></div>
+          <div class="ov-info">
+            <span class="ov-label">目标达成率</span>
+            <span class="ov-value">{{ goalRate }}<span class="ov-unit">%</span></span>
+            <span class="ov-trend up">较上周提高 12%</span>
+          </div>
+        </div>
+
+        <!-- 综合掌握度 -->
+        <div class="ov-card">
+          <div class="ov-icon ov-icon-safe"><SafetyCertificateOutlined /></div>
+          <div class="ov-info">
+            <span class="ov-label">综合掌握度</span>
+            <span class="ov-value">{{ overallScore }}<span class="ov-unit"> 分</span></span>
+            <span class="ov-trend down">较上周降低 6 分</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ═══ 主内容区：趋势 + 诊断 ═══ -->
+      <div class="main-grid">
+        <!-- 左侧：学习趋势 -->
+        <div class="card trend-section">
+          <h4>学习趋势</h4>
+          <div class="chart-wrap">
+            <VChart v-if="trendData.length" :option="trendOption" autoresize style="height: 280px" />
+            <a-empty v-else description="暂无趋势数据" />
+          </div>
+        </div>
+
+        <!-- 右侧：学习诊断 -->
+        <div class="card diagnosis-section">
+          <div class="diagnosis-header">
+            <h4>学习诊断</h4>
+            <a class="detail-link" @click="openDiagnosisDetail">查看详情 <RightOutlined /></a>
+          </div>
+
+          <div v-if="diagnosis" class="diagnosis-list">
+            <!-- 高效学习时段 -->
+            <div class="diag-item">
+              <div class="diag-icon diag-icon-time"><ClockCircleOutlined /></div>
+              <div class="diag-content">
+                <span class="diag-title">高效学习时段</span>
+                <span class="diag-value">{{ diagnosis.peak_hours }}</span>
+              </div>
+              <div class="diag-extra">
+                <span class="extra-label">日均学习时长占比</span>
+                <a-progress
+                  :percent="diagnosis.peak_ratio"
+                  :show-info="false"
+                  :stroke-color="'#2d8c5e'"
+                  :trail-color="'#f0f0f0'"
+                  style="width: 100px"
+                />
+                <span class="extra-value">{{ diagnosis.peak_ratio }}%</span>
+              </div>
+            </div>
+
+            <!-- 难度边界 -->
+            <div class="diag-item">
+              <div class="diag-icon diag-icon-warn"><WarningOutlined /></div>
+              <div class="diag-content">
+                <span class="diag-title">难度边界</span>
+                <span class="diag-value">{{ diagnosis.weak_dimension }}</span>
+              </div>
+              <div class="diag-extra">
+                <span class="extra-label">难度得分</span>
+                <a-progress
+                  :percent="diagnosis.weak_score"
+                  :show-info="false"
+                  :stroke-color="'#f0ad4e'"
+                  :trail-color="'#f0f0f0'"
+                  style="width: 100px"
+                />
+                <span class="extra-value">{{ diagnosis.weak_score }}/100</span>
+              </div>
+            </div>
+
+            <!-- 建议操作 -->
+            <div class="diag-item">
+              <div class="diag-icon diag-icon-tip"><BulbOutlined /></div>
+              <div class="diag-content">
+                <span class="diag-title">建议操作</span>
+                <span v-if="diagnosis.suggestions.length" class="diag-value action-text">
+                  {{ diagnosis.suggestions[0].action }}
+                </span>
+              </div>
+              <div class="diag-extra">
+                <span class="extra-label">预计提升空间</span>
+                <a-progress
+                  :percent="Math.min(diagnosis.improvement_potential, 100)"
+                  :show-info="false"
+                  :stroke-color="'#2d8c5e'"
+                  :trail-color="'#f0f0f0'"
+                  style="width: 100px"
+                />
+                <span class="extra-value">{{ diagnosis.improvement_potential >= 50 ? "高" : diagnosis.improvement_potential >= 25 ? "中" : "低" }}</span>
               </div>
             </div>
           </div>
         </div>
-        <div class="cal-legend">
-          <span class="cal-dot cal-dot-empty" /> 未学习
-          <span class="cal-dot cal-dot-active" /> 已学习
-        </div>
       </div>
 
-      <!-- 评估维度 -->
-      <div v-if="assessment?.dimension_scores" class="dim-section">
-        <h4>课程维度得分</h4>
-        <div class="dim-list">
-          <div v-for="(val, key) in assessment.dimension_scores" :key="key" class="dim-bar-item">
-            <span class="dbi-label">{{ key }}</span>
-            <a-progress :percent="val" :size="'small'" :stroke-color="val >= 70 ? 'var(--color-success)' : 'var(--color-warning)'" style="flex:1;margin:0 12px;" />
-            <span class="dbi-score">{{ val }}分</span>
+      <!-- ═══ 学习日历 ═══ -->
+      <div class="card calendar-section">
+        <h4>学习日历</h4>
+        <div v-if="calendarMonths.length" class="calendar-body" @mouseleave="onCalCellLeave">
+          <!-- 月份横向排列 -->
+          <div class="cal-months-scroll">
+            <div v-for="month in calendarMonths" :key="month.label" class="cal-month-block">
+              <!-- 月份标题 -->
+              <span class="cal-month-title">{{ month.label }}</span>
+              <!-- 星期标题行 -->
+              <div class="cal-week-row">
+                <span v-for="w in weekDays" :key="w" class="cal-weekday">{{ w }}</span>
+              </div>
+              <!-- 日期网格 -->
+              <div class="cal-grid">
+                <div
+                  v-for="(day, idx) in month.days"
+                  :key="idx"
+                  class="cal-cell"
+                  :class="[`lv-${day.level}`, { empty: day.date === 0, today: day.isToday }]"
+                  @mouseenter="(e) => onCalCellHover(e as MouseEvent, day)"
+                >
+                  <span v-if="day.date" class="cal-date-num">{{ day.date }}</span>
+                </div>
+              </div>
+            </div>
           </div>
+          <!-- 底部图例区 -->
+          <div class="cal-footer">
+            <div class="cal-today-info">
+              <span class="today-date">{{ todayStr }}</span>
+              <span class="today-label">今天</span>
+              <span v-if="todayData" class="today-nodes">完成 {{ todayData.completed_nodes || 0 }} 个节点</span>
+            </div>
+            <div class="cal-levels">
+              <span class="level-item"><span class="level-dot lv-0"></span><span class="level-label">低</span></span>
+              <span class="level-item"><span class="level-dot lv-2"></span><span class="level-label">中</span></span>
+              <span class="level-item"><span class="level-dot lv-4"></span><span class="level-label">高</span></span>
+            </div>
+          </div>
+
+          <!-- 自定义悬浮 Tooltip -->
+          <Teleport to="body">
+            <div
+              v-if="hoveredDay"
+              class="cal-tooltip"
+              :style="{ left: hoveredDay.x + 'px', top: hoveredDay.y + 'px' }"
+            >
+              <div class="tooltip-date">{{ hoveredDay.dateStr }}</div>
+              <template v-if="hoveredDay.level > 0">
+                <div class="tooltip-row">
+                  <ClockCircleOutlined />
+                  <span>学习时长：{{ formatDuration(hoveredDay.seconds) }}</span>
+                </div>
+                <div class="tooltip-row">
+                  <CalendarOutlined />
+                  <span>完成节点：{{ hoveredDay.completedNodes }} 个</span>
+                </div>
+                <div class="tooltip-row">
+                  <FireOutlined />
+                  <span>学习强度：<strong>{{ ['无', '低', '中', '较高', '高'][hoveredDay.level] }}</strong></span>
+                </div>
+              </template>
+              <div v-else class="tooltip-empty">当日无学习记录</div>
+              <div class="tooltip-arrow"></div>
+            </div>
+          </Teleport>
+        </div>
+        <a-empty v-else description="暂无日历数据" />
+      </div>
+
+      <!-- ═══ 底部：知识点排行 + 目标复盘 ═══ -->
+      <div class="bottom-grid">
+        <!-- 知识点效率排行 -->
+        <div class="card ranking-section">
+          <div class="section-header">
+            <h4>知识点效率排行</h4>
+          </div>
+          <table v-if="ranking.length" class="rank-table">
+            <thead>
+              <tr>
+                <th>知识点</th>
+                <th>学习时长</th>
+                <th>评估分</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(item, idx) in ranking.slice(0, 5)" :key="idx">
+                <td class="name-cell">
+                  <span class="rank-num" :class="{ top: idx < 3 }">{{ idx + 1 }}</span>
+                  {{ item.node_name }}
+                </td>
+                <td>{{ item.hours }}h</td>
+                <td>{{ item.score }}</td>
+                <td>
+                  <span class="status-tag" :class="item.status">{{ item.status_label }}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <a-empty v-else description="暂无排行数据" />
+          <div v-if="ranking.length" class="view-all-link">
+            查看全部知识点 <RightOutlined />
+          </div>
+        </div>
+
+        <!-- 目标复盘 -->
+        <div class="card goal-review-section">
+          <h4>目标复盘</h4>
+          <div v-if="goalReview" class="goal-content">
+            <div class="chart-wrap">
+              <VChart :option="goalReviewOption" autoresize style="height: 180px" />
+            </div>
+            <div class="goal-stats">
+              <div class="goal-stat-item">
+                <span class="gs-label">本周达标</span>
+                <span class="gs-value highlight">{{ goalReview.this_week_met }}/{{ goalReview.this_week_total }} 天</span>
+              </div>
+              <div class="goal-stat-item">
+                <span class="gs-label">平均完成学习</span>
+                <span class="gs-value"><ClockCircleOutlined /> {{ goalReview.avg_session_minutes }} 分钟</span>
+              </div>
+            </div>
+            <a class="detail-link">查看目标设置 <RightOutlined /></a>
+          </div>
+          <a-empty v-else description="暂无复盘数据" />
         </div>
       </div>
     </a-spin>
   </div>
+
+  <!-- 学习诊断详情弹窗 -->
+  <a-modal
+    v-model:open="showDiagnosisModal"
+    title="学习诊断详情"
+    :footer="null"
+    :width="560"
+    class="diagnosis-modal"
+  >
+    <div v-if="diagnosis" class="diag-detail-content">
+      <!-- 高效时段 -->
+      <section class="dd-section">
+        <h5><ClockCircleOutlined /> 高效学习时段</h5>
+        <p class="dd-highlight">{{ diagnosis.peak_hours }}</p>
+        <p class="dd-desc">该时段学习时长占总学习时长的 {{ diagnosis.peak_ratio }}%，建议在此时间段安排核心知识点的学习。</p>
+      </section>
+
+      <!-- 维度分析 -->
+      <section class="dd-section">
+        <h5><WarningOutlined /> 能力维度分析</h5>
+        <div v-if="Object.keys(diagnosis.dimension_scores).length" class="dim-bars">
+          <div v-for="(val, key) in diagnosis.dimension_scores" :key="key" class="dim-bar-item">
+            <span class="dbi-name">{{ key }}</span>
+            <a-progress :percent="val" :stroke-color="val >= 70 ? '#2d8c5e' : val >= 40 ? '#f0ad4e' : '#e74c3c'" />
+            <span class="dbi-val" :class="{ good: val >= 70, mid: val >= 40 }">{{ val }}</span>
+          </div>
+        </div>
+        <a-empty v-else description="暂无维度数据" :image-style="{ height: '40px' }" />
+      </section>
+
+      <!-- 薄弱点 -->
+      <section class="dd-section">
+        <h5><BulbOutlined /> 改进建议</h5>
+        <ul class="suggestion-list">
+          <li v-for="(s, idx) in diagnosis.suggestions" :key="idx" :class="['sg-item', s.priority]">
+            <span class="sg-icon">{{ s.priority === "high" ? "!" : "i" }}</span>
+            <span>{{ s.action }}</span>
+          </li>
+        </ul>
+        <div class="potential-box">
+          <span class="pb-label">预计提升空间</span>
+          <a-progress
+            type="dashboard"
+            :percent="Math.min(diagnosis.improvement_potential, 100)"
+            :gap-degree="0"
+            :stroke-color="'#2d8c5e'"
+          />
+        </div>
+      </section>
+    </div>
+  </a-modal>
 </template>
 
 <style scoped>
 /* ════════════════════════════════════
-   StatisticsView — 统一设计系统
+   StatisticsView — 完整学习统计页面
    ════════════════════════════════════ */
-.stats-root { max-width: var(--space-content-max-width); margin: 0 auto; }
-.page-title { font-size: var(--text-2xl); margin-bottom: 24px; }
+.stats-root {
+  padding: 16px 20px 28px;
+}
 
-.overview-cards { display: grid; grid-template-columns: repeat(4,1fr); gap: var(--space-section-gap); margin-bottom: 24px; }
-.ov-card { background: var(--color-bg-card); border-radius: var(--radius-md); padding: var(--space-card-padding); box-shadow: var(--shadow-xs); display: flex; align-items: center; gap: 14px; }
-.ov-icon { width: 48px; height: 48px; border-radius: var(--radius-md); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.ov-icon-info { background: var(--color-info-light); }
-.ov-icon-success { background: var(--color-success-light); }
-.ov-icon-warning { background: var(--color-warning-light); }
-.ov-icon-accent { background: var(--color-primary-50); }
-.ov-icon-svg { font-size: var(--text-2xl); color: var(--color-primary-500); }
-.ov-icon-success .ov-icon-svg { color: var(--color-success); }
-.ov-icon-warning .ov-icon-svg { color: var(--color-warning); }
-.ov-icon-accent .ov-icon-svg { color: var(--color-primary-600); }
-.ov-value { font-size: var(--text-2xl); font-weight: 700; display: block; }
-.ov-unit { font-size: var(--text-base); font-weight: 500; color: var(--color-text-secondary); }
-.ov-label { font-size: var(--text-xs); color: var(--color-text-muted); display: block; }
+.stats-root :deep(.ant-spin-container) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-section-gap);
+}
 
-/* 学习日历 */
-.calendar-section { background: var(--color-bg-card); border-radius: var(--radius-md); padding: var(--space-card-padding); box-shadow: var(--shadow-xs); margin-bottom: 24px; }
-.calendar-section h4 { margin-bottom: 16px; }
-.calendar-grid { display: flex; gap: 24px; overflow-x: auto; }
-.cal-weekdays { display: flex; flex-direction: column; gap: 2px; padding-top: 20px; }
-.cal-weekdays span { font-size: 11px; color: var(--color-text-muted); height: 14px; line-height: 14px; }
-.cal-month-label { font-size: var(--text-xs); color: var(--color-text-secondary); margin-bottom: 4px; display: block; }
-.cal-month-grid { display: flex; gap: 2px; }
-.cal-week { display: flex; flex-direction: column; gap: 2px; }
-.cal-day { width: 14px; height: 14px; border-radius: var(--radius-xs); background: var(--color-border-light); }
-.cal-day.empty { background: transparent; }
-.cal-day.active { background: var(--color-primary-500); }
-.cal-legend { display: flex; align-items: center; gap: 6px; margin-top: 12px; font-size: var(--text-xs); color: var(--color-text-muted); }
-.cal-dot { width: 12px; height: 12px; border-radius: var(--radius-xs); display: inline-block; }
-.cal-dot-empty { background: var(--color-border-light); }
-.cal-dot-active { background: var(--color-primary-500); }
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+.page-title {
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  margin: 0;
+}
 
-/* 维度 */
-.dim-section { background: var(--color-bg-card); border-radius: var(--radius-md); padding: var(--space-card-padding); box-shadow: var(--shadow-xs); }
-.dim-section h4 { margin-bottom: 16px; }
-.dim-bar-item { display: flex; align-items: center; margin-bottom: 10px; }
-.dbi-label { width: 100px; font-size: var(--text-sm); color: var(--color-text-secondary); flex-shrink: 0; }
-.dbi-score { font-size: var(--text-sm); font-weight: 500; }
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
 
-@media (max-width: 800px) { .overview-cards { grid-template-columns: repeat(2,1fr); } }
-@media (max-width: 500px) { .overview-cards { grid-template-columns: 1fr; } }
+.tab-group {
+  display: flex;
+  background: #f5f5f5;
+  border-radius: var(--radius-full);
+  padding: 3px;
+}
+.tab-btn {
+  padding: 5px 16px;
+  border: none;
+  background: transparent;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  transition: all var(--transition-fast);
+}
+.tab-btn.active {
+  background: #fff;
+  color: var(--color-primary-600);
+  font-weight: 500;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.tab-btn:hover:not(.active) {
+  color: var(--color-text-primary);
+}
+
+/* ── 统计卡片 ── */
+.overview-cards {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--space-section-gap);
+  margin-bottom: var(--space-section-gap);
+}
+.ov-card {
+  background: var(--color-bg-card);
+  border-radius: var(--radius-md);
+  padding: var(--space-card-padding);
+  box-shadow: var(--shadow-xs);
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.ov-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 22px;
+}
+.ov-icon-time { background: #e8f5ee; color: #2d8c5e; }
+.ov-icon-cal { background: #ebf5fb; color: #3498db; }
+.ov-icon-aim { background: #fef9f0; color: #f0ad4e; }
+.ov-icon-safe { background: #ebf5fb; color: #3498db; }
+
+.ov-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.ov-label {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+.ov-value {
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  line-height: 1.2;
+}
+.ov-unit {
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--color-text-secondary);
+  margin-left: 2px;
+}
+.ov-trend {
+  font-size: var(--text-xs);
+  color: var(--color-success);
+}
+.ov-trend.down { color: var(--color-error); }
+
+/* ── 卡片通用 ── */
+.card {
+  background: var(--color-bg-card);
+  border-radius: var(--radius-md);
+  padding: var(--space-card-padding);
+  box-shadow: var(--shadow-xs);
+}
+.card h4 {
+  font-size: var(--text-md);
+  font-weight: 600;
+  margin: 0 0 14px 0;
+  color: var(--color-text-primary);
+}
+
+/* ── 主内容网格：趋势 + 诊断 ── */
+.main-grid {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr;
+  gap: var(--space-section-gap);
+  margin-bottom: var(--space-section-gap);
+}
+
+.trend-section .chart-wrap { min-height: 280px; }
+
+.diagnosis-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+.diagnosis-header h4 { margin-bottom: 0; }
+.detail-link {
+  font-size: var(--text-xs);
+  color: var(--color-primary-600);
+  cursor: pointer;
+}
+.detail-link:hover { text-decoration: underline; }
+
+.diagnosis-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.diag-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.diag-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 16px;
+}
+.diag-icon-time { background: #e8f5ee; color: #2d8c5e; }
+.diag-icon-warn { background: #fef9f0; color: #f0ad4e; }
+.diag-icon-tip { background: #ebf5fb; color: #3498db; }
+
+.diag-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 80px;
+}
+.diag-title {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+.diag-value {
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+.action-text {
+  color: var(--color-primary-600) !important;
+}
+
+.diag-extra {
+  margin-left: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 150px;
+}
+.extra-label {
+  font-size: 10px;
+  color: var(--color-text-muted);
+}
+.extra-value {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  min-width: 28px;
+  text-align: right;
+}
+
+/* ── 学习日历（GitHub风格热力图） ── */
+.calendar-section {
+  margin-bottom: var(--space-section-gap);
+}
+.calendar-body {
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.cal-months-scroll {
+  display: flex;
+  gap: 28px;
+  min-width: min-content;
+}
+.cal-month-block {
+  flex-shrink: 0;
+}
+.cal-month-title {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  font-weight: 500;
+  margin-bottom: 6px;
+  display: block;
+}
+/* 星期标题行 */
+.cal-week-row {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+  margin-bottom: 3px;
+}
+.cal-weekday {
+  text-align: center;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  line-height: 1;
+  padding-bottom: 2px;
+}
+/* 日期网格 - 标准7列 */
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+}
+.cal-cell {
+  width: 26px;
+  height: 26px;
+  border-radius: 3px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  transition: transform 0.15s ease;
+}
+.cal-cell:not(.empty):hover {
+  transform: scale(1.2);
+  z-index: 2;
+}
+.cal-cell.empty { background: transparent; }
+/* 颜色分级 */
+.cal-cell.lv-0 { background: #e8e8e8; }
+.cal-cell.lv-1 { background: #9be09b; }
+.cal-cell.lv-2 { background: #5cc45c; }
+.cal-cell.lv-3 { background: #2da82d; }
+.cal-cell.lv-4 { background: #186018; }
+/* 今日标记 */
+.cal-cell.today {
+  outline: 2px solid var(--color-primary-500);
+  outline-offset: -1px;
+  z-index: 1;
+}
+/* 日期数字 */
+.cal-date-num {
+  font-size: 10px;
+  line-height: 1;
+  color: inherit;
+}
+.cal-cell.lv-3 .cal-date-num,
+.cal-cell.lv-4 .cal-date-num { color: #fff; }
+/* 底部区域 */
+.cal-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border-light);
+}
+.cal-today-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-xs);
+}
+.today-date {
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+.today-label {
+  color: var(--color-success);
+  font-weight: 500;
+}
+.today-nodes {
+  color: var(--color-text-muted);
+}
+/* 图例 */
+.cal-levels {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.level-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+.level-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+.level-dot.lv-0 { background: #e8e8e8; }
+.level-dot.lv-2 { background: #5cc45c; }
+.level-dot.lv-4 { background: #186018; }
+
+/* ── 日历悬浮 Tooltip ── */
+.cal-tooltip {
+  position: fixed;
+  z-index: 9999;
+  transform: translate(-50%, -100%);
+  padding: 10px 14px;
+  background: #fff;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+  font-size: var(--text-sm);
+  min-width: 160px;
+  pointer-events: none;
+  animation: tooltip-fade-in 0.15s ease;
+}
+@keyframes tooltip-fade-in {
+  from { opacity: 0; transform: translate(-50%, -95%); }
+  to { opacity: 1; transform: translate(-50%, -100%); }
+}
+.tooltip-date {
+  font-weight: 600;
+  color: var(--color-text-primary);
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--color-border-light);
+}
+.tooltip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-secondary);
+  margin-top: 5px;
+  font-size: var(--text-xs);
+}
+.tooltip-row svg {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.tooltip-row strong {
+  color: var(--color-primary-600);
+}
+.tooltip-empty {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  margin-top: 4px;
+}
+.tooltip-arrow {
+  position: absolute;
+  bottom: -5px;
+  left: 50%;
+  transform: translateX(-50%) rotate(45deg);
+  width: 9px;
+  height: 9px;
+  background: #fff;
+  border-right: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+/* ── 底部网格：排行 + 复盘 ── */
+.bottom-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-section-gap);
+}
+
+.section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+}
+.section-header h4 { margin-bottom: 0; }
+
+.rank-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.rank-table th {
+  text-align: left;
+  padding: 8px 10px;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  font-weight: 500;
+  border-bottom: 1px solid var(--color-border-light);
+}
+.rank-table td {
+  padding: 10px;
+  border-bottom: 1px solid var(--color-border-light);
+  color: var(--color-text-secondary);
+}
+.name-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-primary);
+  font-weight: 500;
+}
+.rank-num {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  background: #f5f5f5;
+  color: var(--color-text-muted);
+}
+.rank-num.top { background: #2d8c5e; color: #fff; }
+
+.status-tag {
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+.status-tag.mastered { background: #e8f5ee; color: #2d8c5e; }
+.status-tag.weak { background: #fef9f0; color: #f0ad4e; }
+.status-tag.learning,
+.status-tag.not_started { background: #ebf5fb; color: #3498db; }
+
+.view-all-link {
+  margin-top: 12px;
+  font-size: var(--text-sm);
+  color: var(--color-primary-600);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  justify-content: flex-end;
+}
+.view-all-link:hover { text-decoration: underline; }
+
+.goal-review-section .chart-wrap { margin-bottom: 16px; }
+.goal-stats {
+  display: flex;
+  gap: 24px;
+  margin-bottom: 12px;
+}
+.goal-stat-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.gs-label { font-size: var(--text-xs); color: var(--color-text-muted); }
+.gs-value { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); }
+.gs-value.highlight { color: var(--color-primary-600); font-size: var(--text-xl); }
+.gs-value svg { margin-right: 4px; }
+
+/* ── 响应式 — 与 Dashboard 对齐 ── */
+@media (max-width: 1280px) {
+  .stats-root { padding: 14px 18px 24px; }
+}
+
+@media (max-width: 1024px) {
+  .main-grid { grid-template-columns: 1fr; }
+  .bottom-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 768px) {
+  .stats-root { padding: 12px 16px 20px; }
+  .overview-cards { grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .filter-bar { flex-direction: column; align-items: stretch; }
+  .page-header { flex-direction: column; gap: 10px; align-items: flex-start; }
+}
+
+@media (max-width: 560px) {
+  .stats-root { padding: 10px 12px 18px; }
+  .overview-cards { grid-template-columns: 1fr; }
+}
+
+/* ── 学习诊断详情弹窗 ── */
+.diag-detail-content { padding: 4px 0; }
+.dd-section {
+  margin-bottom: 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--color-border-light);
+}
+.dd-section:last-child { border-bottom: none; margin-bottom: 0; }
+.dd-section h5 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--color-text-primary);
+  margin-bottom: 10px;
+}
+.dd-highlight {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--color-primary-600);
+}
+.dd-desc {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+  margin-top: 6px;
+}
+
+.dim-bars { display: flex; flex-direction: column; gap: 10px; }
+.dim-bar-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dbi-name { width: 80px; font-size: var(--text-sm); color: var(--color-text-secondary); flex-shrink: 0; }
+.dbi-name :deep(.ant-progress) { flex: 1; }
+.dbi-val { width: 36px; font-weight: 600; text-align: right; font-size: var(--text-sm); }
+.dbi-val.good { color: var(--color-success); }
+.dbi-val.mid { color: #f0ad4e; }
+
+.suggestion-list { list-style: none; padding: 0; margin: 8px 0 14px; display: flex; flex-direction: column; gap: 8px; }
+.sg-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  background: var(--color-bg-page);
+}
+.sg-item.high { background: #fef2f2; color: #e74c3c; }
+.sg-item.medium { background: #fef9f0; color: #92400e; }
+.sg-icon {
+  width: 18px; height: 18px;
+  border-radius: var(--radius-full);
+  background: var(--color-text-muted);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.sg-item.high .sg-icon { background: #e74c3c; }
+.sg-item.medium .sg-icon { background: #f0ad4e; }
+
+.potential-box {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-light);
+}
+.pb-label { font-size: var(--text-sm); color: var(--color-text-secondary); display: block; margin-bottom: 6px; }
 </style>
