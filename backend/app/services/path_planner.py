@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 # 
 INITIAL_CONFIRMED_NODES = 4
 
+_CANDIDATE_TEXT_LIMIT = 240
+
 def _graph_node_map(graph_data: dict) -> dict[str, dict]:
     return {
         node.get("id", ""): node
@@ -53,6 +55,34 @@ def _filter_planned_nodes_to_graph(nodes_data: list[dict], graph_data: dict) -> 
         seen.add(node_id)
     return filtered
 
+
+def _trim_candidate_text(value: object, limit: int = _CANDIDATE_TEXT_LIMIT) -> str:
+    text = str(value or "")
+    return text if len(text) <= limit else f"{text[:limit].rstrip()}..."
+
+
+def _candidate_node_snapshot(node: dict, graph_node_map: dict[str, dict]) -> dict:
+    node_id = node.get("knowledge_node_id", "")
+    graph_node = graph_node_map.get(node_id, {})
+    return {
+        "knowledge_node_id": node_id,
+        "name": graph_node.get("name", node.get("name", node_id)),
+        "category": graph_node.get("category", node.get("category", "")),
+        "suggested_duration_minutes": node.get("suggested_duration_minutes", 30),
+        "depth": node.get("depth", "standard"),
+        "reason": _trim_candidate_text(node.get("reason", "")),
+        "personalization_strategy": node.get("personalization_strategy", "standard"),
+        "skip_recommended": node.get("skip_recommended", False),
+        "priority_score": node.get("priority_score", 50),
+    }
+
+
+def _candidate_nodes_json(nodes: list[dict], graph_data: dict) -> str | None:
+    if not nodes:
+        return None
+    graph_node_map = _graph_node_map(graph_data)
+    snapshots = [_candidate_node_snapshot(node, graph_node_map) for node in nodes]
+    return json.dumps(snapshots, ensure_ascii=False)
 
 
 
@@ -362,19 +392,12 @@ def plan_path(db: Session, user_id: int, course_id: int, goal_id: int | None = N
         confirmed = nodes_data[:INITIAL_CONFIRMED_NODES]
         candidate = nodes_data[INITIAL_CONFIRMED_NODES:]
 
-    # ?name/category
-    graph_node_map = _graph_node_map(graph_data)
-    for cn in candidate:
-        gnode = graph_node_map.get(cn.get("knowledge_node_id", ""), {})
-        cn["name"] = gnode.get("name", cn.get("knowledge_node_id", ""))
-        cn["category"] = gnode.get("category", "")
-
     path = LearningPath(
         user_id=user_id,
         course_id=course_id,
         knowledge_base_id=kb.id,
         status="active",
-        candidate_nodes_json=json.dumps(candidate, ensure_ascii=False),
+        candidate_nodes_json=_candidate_nodes_json(candidate, graph_data),
         goal_id=explicit_goal.id if explicit_goal is not None else None,
         goal_contract_json=json.dumps(goal_contract, ensure_ascii=False) if goal_contract else None,
         path_version=1,
@@ -740,33 +763,8 @@ def apply_path_adjustments(
 
     db.flush()
 
-    # 6. 
-    #    ?    path.path_version = new_version
-
-    # Fill candidate display fields from graph metadata.
-    graph_node_map = _graph_node_map(graph_data)
-    enriched_candidates = []
-    for cn in to_keep_candidate:
-        nid = cn.get("knowledge_node_id", "")
-        gnode = graph_node_map.get(nid, {})
-        enriched_candidates.append({
-            "knowledge_node_id": nid,
-            "name": gnode.get("name", cn.get("name", nid)),
-            "category": gnode.get("category", cn.get("category", "")),
-            "suggested_duration_minutes": cn.get("suggested_duration_minutes", 30),
-            "depth": cn.get("depth", "standard"),
-            "reason": cn.get("reason", ""),
-            "personalization_strategy": cn.get("personalization_strategy", "standard"),
-            "resource_plan": cn.get("resource_plan", []),
-            "task_profile": cn.get("task_profile", {}),
-            "skip_recommended": cn.get("skip_recommended", False),
-            "priority_score": cn.get("priority_score", 50),
-            "personalization_reason": cn.get("personalization_reason", ""),
-            "success_criteria": cn.get("success_criteria", ""),
-            "remediation_strategy": cn.get("remediation_strategy", ""),
-        })
-
-    path.candidate_nodes_json = json.dumps(enriched_candidates, ensure_ascii=False) if enriched_candidates else None
+    path.path_version = new_version
+    path.candidate_nodes_json = _candidate_nodes_json(to_keep_candidate, graph_data)
     db.flush()
 
     # 7. 
@@ -803,9 +801,34 @@ def promote_candidate_to_node(db: Session, path_id: int, count: int = 3) -> list
 
     to_promote = candidate_nodes[:count]
     remaining = candidate_nodes[count:]
+    try:
+        from app.services.mastery import get_course_mastery
+
+        profile = db.execute(
+            select(StudentProfile).where(StudentProfile.user_id == path.user_id)
+        ).scalar_one_or_none()
+        profile_data = {}
+        if profile:
+            profile_data = {
+                "major": profile.major,
+                "grade": profile.grade,
+                "knowledge_base": profile.knowledge_base,
+                "learning_goal": profile.learning_goal,
+                "learning_pace": profile.learning_pace,
+                "weak_points": profile.weak_points,
+                "cognitive_style": profile.cognitive_style,
+            }
+        to_promote = build_personalized_node_plan(
+            to_promote,
+            graph_data,
+            profile_data,
+            get_course_mastery(db, path.user_id, path.course_id),
+        )
+    except Exception as exc:
+        logger.warning("Skip candidate personalization during promotion: %s", exc)
 
     # 
-    path.candidate_nodes_json = json.dumps(remaining, ensure_ascii=False) if remaining else None
+    path.candidate_nodes_json = _candidate_nodes_json(remaining, graph_data)
 
     # ?order_index
     existing_nodes = _get_path_nodes(db, path_id)

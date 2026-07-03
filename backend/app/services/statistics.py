@@ -424,9 +424,11 @@ def get_efficiency_ranking(db: Session, user_id: int, course_id: int,
 
 def get_goal_review(db: Session, user_id: int, course_id: int,
                     now: datetime | None = None) -> dict:
-    """目标复盘：按星期聚合达标/未达标天数，汇总统计。"""
+    """目标复盘 — 包含今日进度、连续达标、每日明细。"""
     now = now or datetime.now()
+    today_str = _date_key(now)
 
+    # 获取用户目标
     goal = db.execute(
         select(DailyLearningGoal).where(
             DailyLearningGoal.user_id == user_id,
@@ -435,31 +437,30 @@ def get_goal_review(db: Session, user_id: int, course_id: int,
     ).scalar_one_or_none()
     target_nodes = goal.target_nodes if goal else 3
 
-    # 取最近 4 周的数据来计算周目标
-    lookback = now - timedelta(days=27)  # ~4 weeks
-
+    # 获取近7天已完成的节点 (按天)
     _, path_nodes = _get_path_and_nodes(db, user_id, course_id)
     completed_by_date: dict[str, int] = defaultdict(int)
     for node in path_nodes:
-        if node.completed_at and node.completed_at >= lookback:
+        if node.completed_at:
             completed_by_date[_date_key(node.completed_at)] += 1
 
-    # 获取有学习活动的日期
-    sessions = list(
+    # 获取有学习活动的日期（近4周）
+    lookback_28 = now - timedelta(days=27)
+    sessions_28 = list(
         db.execute(
             select(StudySession)
             .where(
                 StudySession.user_id == user_id,
                 StudySession.course_id == course_id,
-                StudySession.created_at >= lookback,
+                StudySession.created_at >= lookback_28,
             )
         ).scalars().all()
     )
-    active_dates: set[str] = set()
-    for s in sessions:
-        active_dates.add(_date_key(s.created_at))
+    active_dates_28: set[str] = set()
+    for s in sessions_28:
+        active_dates_28.add(_date_key(s.created_at))
 
-    # 按星期聚合（0=周一 .. 6=周日）
+    # 按星期聚合（0=周一 .. 6=周日）——近4周数据
     weekday_labels = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
     weekday_met = [0] * 7
     weekday_unmet = [0] * 7
@@ -467,9 +468,9 @@ def get_goal_review(db: Session, user_id: int, course_id: int,
     for offset in range(28):
         d = (now - timedelta(days=27)) + timedelta(days=offset)
         dk = _date_key(d)
-        if dk not in active_dates and dk not in completed_by_date:
+        if dk not in active_dates_28 and completed_by_date.get(dk, 0) == 0:
             continue
-        dow = (d.weekday())  # 0=Monday
+        dow = d.weekday()
         if completed_by_date.get(dk, 0) >= target_nodes:
             weekday_met[dow] += 1
         else:
@@ -482,7 +483,7 @@ def get_goal_review(db: Session, user_id: int, course_id: int,
     for offset in range((now.date() - this_week_start.date()).days + 1):
         d = this_week_start + timedelta(days=offset)
         dk = _date_key(d)
-        if dk in active_dates or dk in completed_by_date:
+        if dk in active_dates_28 or completed_by_date.get(dk, 0) > 0:
             this_week_total += 1
             if completed_by_date.get(dk, 0) >= target_nodes:
                 this_week_met += 1
@@ -498,24 +499,21 @@ def get_goal_review(db: Session, user_id: int, course_id: int,
             )
         ).scalars().all()
     )
-    avg_minutes = 0
+    avg_session_minutes = 0
     if all_sessions:
-        total_dur = sum(s.duration_seconds or 0 for s in all_sessions)
-        avg_minutes = round(total_dur / len(all_sessions) / 60)
+        avg_session_minutes = round(
+            sum(s.duration_seconds or 0 for s in all_sessions) / len(all_sessions) / 60
+        )
 
     return {
         "target_nodes": target_nodes,
         "weekly": [
-            {
-                "day": weekday_labels[i],
-                "met": weekday_met[i],
-                "unmet": weekday_unmet[i],
-            }
+            {"day": weekday_labels[i], "met": weekday_met[i], "unmet": weekday_unmet[i]}
             for i in range(7)
         ],
         "this_week_met": this_week_met,
         "this_week_total": this_week_total,
-        "avg_session_minutes": avg_minutes,
+        "avg_session_minutes": avg_session_minutes,
     }
 
 

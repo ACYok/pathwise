@@ -29,8 +29,19 @@ def ensure_learning_path_schema(engine: Engine) -> None:
     int_type = "INT" if engine.dialect.name == "mysql" else "INTEGER"
 
     if "learning_path" in table_names:
-        path_columns = {column["name"] for column in inspector.get_columns("learning_path")}
+        inspected_path_columns = inspector.get_columns("learning_path")
+        path_columns = {column["name"] for column in inspected_path_columns}
         path_statements = []
+        candidate_column = next(
+            (column for column in inspected_path_columns if column["name"] == "candidate_nodes_json"),
+            None,
+        )
+        if (
+            engine.dialect.name == "mysql"
+            and candidate_column is not None
+            and str(candidate_column["type"]).lower() == "text"
+        ):
+            path_statements.append("ALTER TABLE learning_path MODIFY COLUMN candidate_nodes_json MEDIUMTEXT")
         if "goal_id" not in path_columns:
             path_statements.append(f"ALTER TABLE learning_path ADD COLUMN goal_id {int_type}")
         if "goal_contract_json" not in path_columns:

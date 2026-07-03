@@ -139,6 +139,7 @@ export interface PathAdjustmentItem {
 export interface PathAdjustment {
   adjusted: boolean;
   reason?: string;
+  adjustment?: PathAdjustment;
   path_version?: number;
   adjustments?: PathAdjustmentItem[];
   summary?: string;

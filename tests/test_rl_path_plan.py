@@ -614,10 +614,87 @@ class RLPathPlanTests(unittest.TestCase):
         refreshed_nodes = session.query(LearningPathNode).filter_by(path_id=path.id).order_by(LearningPathNode.order_index).all()
         self.assertEqual([node.knowledge_node_id for node in refreshed_nodes], ["a", "b", "c", "d"])
         self.assertEqual(refreshed_nodes[2].node_source, "adjusted")
+        self.assertEqual(path.path_version, 2)
 
         log = session.query(PathAdjustmentLog).filter_by(path_id=path.id).one()
         self.assertEqual(log.trigger_event, "rl_node_passed")
         self.assertEqual(log.path_version, 2)
+
+    def test_adjustment_candidate_pool_stores_lightweight_snapshots(self):
+        import json
+
+        from app.models.learning_path import LearningPath, LearningPathNode
+        from app.services.path_planner import apply_path_adjustments
+
+        session = self._sqlite_path_session()
+        self.addCleanup(session.close)
+
+        path = LearningPath(
+            user_id=9,
+            course_id=4,
+            knowledge_base_id=1,
+            status="active",
+            path_version=1,
+            candidate_nodes_json=json.dumps([], ensure_ascii=False),
+        )
+        session.add(path)
+        session.flush()
+        session.add(LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="completed",
+            order_index=0,
+            status="passed",
+            suggested_duration_minutes=30,
+        ))
+        session.commit()
+
+        heavy_task_profile = {
+            "task_type": "diagnostic_review",
+            "action_steps": ["read and annotate the explanation"] * 40,
+            "completion_gate": {"type": "quiz", "evidence": "explain the answer"},
+        }
+        remaining_nodes = [
+            {
+                "knowledge_node_id": f"node-{index}",
+                "name": f"Node {index}",
+                "category": "theory",
+                "suggested_duration_minutes": 45,
+                "depth": "standard",
+                "reason": "RL policy recalculated this node from mastery and prerequisite state.",
+                "personalization_strategy": "diagnostic_review",
+                "resource_plan": ["doc", "quiz", "video"] * 20,
+                "task_profile": heavy_task_profile,
+                "personalization_reason": "Use diagnostic review before advancing. " * 50,
+                "success_criteria": "Score at least 80 and explain the concept. " * 50,
+                "remediation_strategy": "Return to prerequisite resources after a failed check. " * 50,
+                "priority_score": 80,
+            }
+            for index in range(12)
+        ]
+
+        graph_data = {
+            "nodes": [
+                {"id": "completed", "name": "Completed", "category": "concept"},
+                *[
+                    {"id": f"node-{index}", "name": f"Node {index}", "category": "theory"}
+                    for index in range(12)
+                ],
+            ],
+            "edges": [],
+        }
+
+        with self._patch_graph_data(graph_data):
+            apply_path_adjustments(session, path, [], remaining_nodes, new_version=2)
+            session.commit()
+
+        stored_candidates = json.loads(path.candidate_nodes_json)
+        self.assertEqual(len(stored_candidates), 8)
+        self.assertNotIn("resource_plan", stored_candidates[0])
+        self.assertNotIn("task_profile", stored_candidates[0])
+        self.assertNotIn("personalization_reason", stored_candidates[0])
+        self.assertNotIn("success_criteria", stored_candidates[0])
+        self.assertNotIn("remediation_strategy", stored_candidates[0])
+        self.assertLess(len(path.candidate_nodes_json), 8000)
 
 
     def test_planned_nodes_filter_removes_nodes_missing_from_current_graph(self):
@@ -978,6 +1055,11 @@ class RLPathPlanTests(unittest.TestCase):
         )
         session_local = sessionmaker(bind=engine)
         return session_local()
+
+    def _patch_graph_data(self, graph_data):
+        from unittest.mock import patch
+
+        return patch("app.services.path_planner.get_graph_data", return_value=graph_data)
 
     def _run_async(self, coroutine):
         import asyncio

@@ -104,7 +104,7 @@ const diagnosis = ref<DiagnosisData | null>(null);
 const ranking = ref<RankingItem[]>([]);
 
 /* ── 日历常量 ── */
-const weekDays = ["一", "二", "三", "四", "五", "六", "日"];
+const weekdayShortLabels = ["一", "", "三", "", "五", "", "日"];
 const todayStr = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(new Date().getDate()).padStart(2, "0")}`;
 const todayData = computed(() => {
   const td = calendarData.value.find((d) => d.date === todayStr);
@@ -119,18 +119,19 @@ function openDiagnosisDetail() {
   showDiagnosisModal.value = true;
 }
 
-function onCalCellHover(e: MouseEvent, day: { date: number; level: number; dateStr: string }) {
-  if (!day.date) {
-    hoveredDay.value = null;
-    return;
-  }
-  const data = calendarData.value.find((d) => d.date === day.dateStr);
+function openGoalSettings() {
+  // TODO: 后续可接入目标设置面板 / 跳转设置页
+  console.log("打开目标设置");
+}
+
+function onCalCellHover(e: MouseEvent, cell: { dateStr: string; level: number; isEmpty: boolean; completedNodes: number; seconds: number }) {
+  if (cell.isEmpty) { hoveredDay.value = null; return; }
   const rect = (e.target as HTMLElement).getBoundingClientRect();
   hoveredDay.value = {
-    dateStr: day.dateStr,
-    level: day.level,
-    seconds: data?.seconds || 0,
-    completedNodes: data?.completed_nodes || 0,
+    dateStr: cell.dateStr,
+    level: cell.level,
+    seconds: cell.seconds,
+    completedNodes: cell.completedNodes,
     x: rect.left + rect.width / 2,
     y: rect.top - 8,
   };
@@ -157,72 +158,81 @@ const overallScore = computed(() => overview.value?.overall_score ?? 0);
 const wowHoursPct = computed(() => overview.value?.wow_hours_pct ?? 0);
 const wowDays = computed(() => overview.value?.wow_days ?? 0);
 
-/* ── 日历热力图计算 ── */
-const calendarMonths = computed(() => {
+/* ── GitHub 风格热力图：7行(星期) x N列(周) ── */
+const heatmapGrid = computed(() => {
   const data = calendarData.value;
-  if (!data.length) return [];
-  const months: Array<{
-    label: string;
-    year: number;
-    month: number;
-    days: Array<{ date: number; level: number; dateStr: string; isToday: boolean }>;
-  }> = [];
+  const empty = { monthLabels: [] as Array<{label:string;col:number}>, rows: [] as Array<Array<{dateStr:string;level:number;isEmpty:boolean;isToday:boolean;completedNodes:number;seconds:number}>>, totalWeeks: 0 };
+  if (!data.length) return empty;
 
-  // 获取日期范围
   const dates = data.map((d) => d.date).sort();
   const firstDate = new Date(dates[0]);
   const lastDate = new Date(dates[dates.length - 1]);
   const today = new Date();
-  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,"0")}-${String(today.getDate()).padStart(2,"0")}`;
 
-  // 建立日期 -> 数据映射
+  // 扩展至完整周：从周一开始，到周日结束
+  const startDow = firstDate.getDay(); // 0=Sun
+  const adjustedStart = new Date(firstDate);
+  adjustedStart.setDate(adjustedStart.getDate() - (startDow === 0 ? 6 : startDow - 1));
+
+  const endDow = lastDate.getDay();
+  const adjustedEnd = new Date(lastDate);
+  if (endDow !== 0) adjustedEnd.setDate(adjustedEnd.getDate() + (7 - endDow));
+
   const dateMap = new Map<string, CalendarItem>();
   data.forEach((d) => dateMap.set(d.date, d));
-
-  // 计算最大秒数用于分级
   const maxSecs = Math.max(...data.map((d) => d.seconds), 1);
 
-  // 遍历每个月 - 生成完整的42格(6周x7天)日历数组
-  let cur = new Date(firstDate.getFullYear(), firstDate.getMonth(), 1);
-  while (cur <= lastDate) {
-    const y = cur.getFullYear();
-    const m = cur.getMonth();
-    const daysInMonth = new Date(y, m + 1, 0).getDate();
-    const startDow = (cur.getDay() + 6) % 7; // 周一=0
-
-    const label = `${y}年${m + 1}月`;
-    const days: Array<{ date: number; level: number; dateStr: string; isToday: boolean }> = [];
-
-    // 前置空白填充
-    for (let i = 0; i < startDow; i++) {
-      days.push({ date: 0, level: 0, dateStr: "", isToday: false });
-    }
-
-    // 当月每天
-    for (let d = 1; d <= daysInMonth; d++) {
-      const ds = `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-      const item = dateMap.get(ds);
-      let level = 0;
-      if (item && item.seconds > 0) {
-        const ratio = item.seconds / maxSecs;
-        if (ratio >= 0.75) level = 4;
-        else if (ratio >= 0.5) level = 3;
-        else if (ratio >= 0.25) level = 2;
-        else level = 1;
-      }
-      days.push({ date: d, level, dateStr: ds, isToday: ds === todayStr });
-    }
-
-    // 后置空白填满最后一行
-    while (days.length % 7 !== 0) {
-      days.push({ date: 0, level: 0, dateStr: "", isToday: false });
-    }
-
-    months.push({ label, year: y, month: m, days });
-    cur.setMonth(m + 1);
+  function getLevel(ds: string) {
+    const item = dateMap.get(ds);
+    if (!item || item.seconds <= 0) return 0;
+    const r = item.seconds / maxSecs;
+    if (r >= 0.75) return 4;
+    if (r >= 0.5) return 3;
+    if (r >= 0.25) return 2;
+    return 1;
   }
+  function fmt(y:number,m:number,d:number) { return `${y}-${String(m).padStart(2,"0")}-${String(d).padStart(2,"0")}`; }
 
-  return months;
+  type Cell = {dateStr:string;level:number;isEmpty:boolean;isToday:boolean;completedNodes:number;seconds:number};
+  const weeks: Cell[][] = [];
+  let curWeek: Cell[] = [];
+  const monthLabels: Array<{label:string;col:number}> = [];
+  let lastMonth = -1;
+  let colIdx = 0;
+
+  const cur = new Date(adjustedStart);
+  while (cur <= adjustedEnd) {
+    const ds = fmt(cur.getFullYear(), cur.getMonth()+1, cur.getDate());
+    const isBefore = cur < firstDate;
+    const isAfter = cur > lastDate;
+    const item = dateMap.get(ds);
+
+    curWeek.push({
+      dateStr: ds, level: (isBefore||isAfter) ? 0 : getLevel(ds),
+      isEmpty: isBefore||isAfter, isToday: ds===todayStr,
+      completedNodes: item?.completed_nodes||0, seconds: item?.seconds||0,
+    });
+
+    // 记录新月所在的列
+    const mo = cur.getMonth();
+    if (mo !== lastMonth && !isBefore && !isAfter) {
+      monthLabels.push({ label: `${cur.getFullYear()}年${mo+1}月`, col: colIdx });
+      lastMonth = mo;
+    }
+
+    if (curWeek.length === 7) { weeks.push(curWeek); curWeek = []; colIdx++; }
+    cur.setDate(cur.getDate() + 1);
+  }
+  if (curWeek.length > 0) { weeks.push(curWeek); colIdx++; }
+
+  // 转置：weeks[col][dow] → rows[dow][col]
+  const rows: Cell[][] = [[],[],[],[],[],[],[]];
+  for (let ci = 0; ci < weeks.length; ci++)
+    for (let ri = 0; ri < 7; ri++)
+      if (ri < weeks[ci].length) rows[ri].push(weeks[ci][ri]);
+
+  return { monthLabels, rows, totalWeeks: weeks.length };
 });
 
 /* ── ECharts 配置 ── */
@@ -332,8 +342,7 @@ const trendOption = computed(() => {
 
 const goalReviewOption = computed(() => {
   const gd = goalReview.value;
-  if (!gd)
-    return {};
+  if (!gd) return {};
   const days = gd.weekly.map((w) => w.day);
   const met = gd.weekly.map((w) => w.met);
   const unmet = gd.weekly.map((w) => w.unmet);
@@ -341,43 +350,44 @@ const goalReviewOption = computed(() => {
     tooltip: { trigger: "axis" },
     legend: {
       data: ["达标天数", "未达标天数"],
-      bottom: 0,
-      textStyle: { fontSize: 11 },
-      itemWidth: 12,
-      itemHeight: 12,
+      top: 0,
+      right: 0,
+      textStyle: { fontSize: 11, color: "#999" },
+      itemWidth: 10,
+      itemHeight: 10,
+      icon: "roundRect",
     },
-    grid: { top: 15, right: 20, bottom: 35, left: 35 },
+    grid: { top: 28, right: 12, bottom: 24, left: 32 },
     xAxis: {
       type: "category",
       data: days,
-      axisLabel: { fontSize: 11 },
+      axisLine: { lineStyle: { color: "#e8e8e8" } },
+      axisTick: { show: false },
+      axisLabel: { fontSize: 11, color: "#999" },
     },
     yAxis: {
       type: "value",
       name: "天数",
+      nameTextStyle: { fontSize: 11, color: "#999", padding: [0, 0, 0, -20] },
       minInterval: 1,
       splitLine: { lineStyle: { color: "#f5f5f5" } },
+      axisLabel: { fontSize: 11, color: "#999" },
     },
     series: [
       {
         name: "达标天数",
         type: "bar",
-        barMaxWidth: 28,
+        barMaxWidth: 14,
+        barGap: "20%",
         data: met,
-        itemStyle: {
-          color: "#2d8c5e",
-          borderRadius: [4, 4, 0, 0],
-        },
+        itemStyle: { color: "#2d8c5e", borderRadius: [2, 2, 0, 0] },
       },
       {
         name: "未达标天数",
         type: "bar",
-        barMaxWidth: 28,
+        barMaxWidth: 14,
         data: unmet,
-        itemStyle: {
-          color: "#e8e8e8",
-          borderRadius: [4, 4, 0, 0],
-        },
+        itemStyle: { color: "#e8e8e8", borderRadius: [2, 2, 0, 0] },
       },
     ],
   };
@@ -587,48 +597,60 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- ═══ 学习日历 ═══ -->
+      <!-- ═══ 学习日历（GitHub 风格热力图） ═══ -->
       <div class="card calendar-section">
         <h4>学习日历</h4>
-        <div v-if="calendarMonths.length" class="calendar-body" @mouseleave="onCalCellLeave">
-          <!-- 月份横向排列 -->
-          <div class="cal-months-scroll">
-            <div v-for="month in calendarMonths" :key="month.label" class="cal-month-block">
-              <!-- 月份标题 -->
-              <span class="cal-month-title">{{ month.label }}</span>
-              <!-- 星期标题行 -->
-              <div class="cal-week-row">
-                <span v-for="w in weekDays" :key="w" class="cal-weekday">{{ w }}</span>
-              </div>
-              <!-- 日期网格 -->
-              <div class="cal-grid">
-                <div
-                  v-for="(day, idx) in month.days"
-                  :key="idx"
-                  class="cal-cell"
-                  :class="[`lv-${day.level}`, { empty: day.date === 0, today: day.isToday }]"
-                  @mouseenter="(e) => onCalCellHover(e as MouseEvent, day)"
-                >
-                  <span v-if="day.date" class="cal-date-num">{{ day.date }}</span>
-                </div>
-              </div>
+        <div v-if="heatmapGrid.totalWeeks > 0" class="calendar-body" @mouseleave="onCalCellLeave">
+          <!-- 月份标签（顶部） -->
+          <div class="hm-months-row" :style="{ paddingLeft: '30px' }">
+            <span
+              v-for="(ml, i) in heatmapGrid.monthLabels"
+              :key="i"
+              class="hm-month-label"
+              :style="{ left: (ml.col * 14 + ml.col * 3) + 'px' }"
+            >{{ ml.label }}</span>
+          </div>
+
+          <!-- 网格区域 -->
+          <div class="hm-grid-wrap">
+            <!-- 星期标签 -->
+            <div class="hm-weekday-col">
+              <span v-for="(label, ri) in weekdayShortLabels" :key="ri" class="hm-wd-label">{{ label }}</span>
+            </div>
+            <!-- 格子 -->
+            <div
+              class="hm-grid"
+              :style="{ gridTemplateColumns: `repeat(${heatmapGrid.totalWeeks}, 14px)` }"
+            >
+              <div
+                v-for="(cell, idx) in heatmapGrid.rows.flat()"
+                :key="idx"
+                class="hm-cell"
+                :class="[`lv-${cell.level}`, { empty: cell.isEmpty, today: cell.isToday }]"
+                @mouseenter="(e) => onCalCellHover(e as MouseEvent, cell)"
+              />
             </div>
           </div>
-          <!-- 底部图例区 -->
+
+          <!-- 图例 + 今日信息 -->
           <div class="cal-footer">
             <div class="cal-today-info">
               <span class="today-date">{{ todayStr }}</span>
               <span class="today-label">今天</span>
               <span v-if="todayData" class="today-nodes">完成 {{ todayData.completed_nodes || 0 }} 个节点</span>
             </div>
-            <div class="cal-levels">
-              <span class="level-item"><span class="level-dot lv-0"></span><span class="level-label">低</span></span>
-              <span class="level-item"><span class="level-dot lv-2"></span><span class="level-label">中</span></span>
-              <span class="level-item"><span class="level-dot lv-4"></span><span class="level-label">高</span></span>
+            <div class="cal-legend">
+              <span class="leg-text">少</span>
+              <span class="leg-dot lv-0"></span>
+              <span class="leg-dot lv-1"></span>
+              <span class="leg-dot lv-2"></span>
+              <span class="leg-dot lv-3"></span>
+              <span class="leg-dot lv-4"></span>
+              <span class="leg-text">多</span>
             </div>
           </div>
 
-          <!-- 自定义悬浮 Tooltip -->
+          <!-- 悬浮 Tooltip -->
           <Teleport to="body">
             <div
               v-if="hoveredDay"
@@ -644,10 +666,6 @@ onMounted(() => {
                 <div class="tooltip-row">
                   <CalendarOutlined />
                   <span>完成节点：{{ hoveredDay.completedNodes }} 个</span>
-                </div>
-                <div class="tooltip-row">
-                  <FireOutlined />
-                  <span>学习强度：<strong>{{ ['无', '低', '中', '较高', '高'][hoveredDay.level] }}</strong></span>
                 </div>
               </template>
               <div v-else class="tooltip-empty">当日无学习记录</div>
@@ -698,20 +716,22 @@ onMounted(() => {
         <div class="card goal-review-section">
           <h4>目标复盘</h4>
           <div v-if="goalReview" class="goal-content">
-            <div class="chart-wrap">
-              <VChart :option="goalReviewOption" autoresize style="height: 180px" />
-            </div>
-            <div class="goal-stats">
-              <div class="goal-stat-item">
-                <span class="gs-label">本周达标</span>
-                <span class="gs-value highlight">{{ goalReview.this_week_met }}/{{ goalReview.this_week_total }} 天</span>
+            <div class="goal-body">
+              <div class="chart-wrap">
+                <VChart :option="goalReviewOption" autoresize style="height: 180px" />
               </div>
-              <div class="goal-stat-item">
-                <span class="gs-label">平均完成学习</span>
-                <span class="gs-value"><ClockCircleOutlined /> {{ goalReview.avg_session_minutes }} 分钟</span>
+              <div class="goal-side">
+                <div class="goal-stat-item">
+                  <span class="gs-label">本周达标</span>
+                  <span class="gs-value highlight">{{ goalReview.this_week_met }}/{{ goalReview.this_week_total }} 天</span>
+                </div>
+                <div class="goal-stat-item">
+                  <span class="gs-label">平均单次学习</span>
+                  <span class="gs-value"><ClockCircleOutlined /> {{ goalReview.avg_session_minutes }} 分钟</span>
+                </div>
               </div>
             </div>
-            <a class="detail-link">查看目标设置 <RightOutlined /></a>
+            <a class="detail-link" @click="openGoalSettings">查看目标设置 <RightOutlined /></a>
           </div>
           <a-empty v-else description="暂无复盘数据" />
         </div>
@@ -988,92 +1008,92 @@ onMounted(() => {
   text-align: right;
 }
 
-/* ── 学习日历（GitHub风格热力图） ── */
+/* ── 学习日历（GitHub 风格热力图） ── */
 .calendar-section {
   margin-bottom: var(--space-section-gap);
 }
 .calendar-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   overflow-x: auto;
   padding-bottom: 4px;
 }
-.cal-months-scroll {
-  display: flex;
-  gap: 28px;
-  min-width: min-content;
+/* 月份标签行 */
+.hm-months-row {
+  position: relative;
+  height: 18px;
+  min-width: fit-content;
 }
-.cal-month-block {
+.hm-month-label {
+  position: absolute;
+  top: 0;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+/* 网格区域：星期 + 格子 */
+.hm-grid-wrap {
+  display: flex;
+  gap: 4px;
+  min-width: fit-content;
+}
+.hm-weekday-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 1px;
   flex-shrink: 0;
 }
-.cal-month-title {
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-  font-weight: 500;
-  margin-bottom: 6px;
+.hm-wd-label {
+  height: 14px;
+  line-height: 14px;
+  font-size: 10px;
+  color: var(--color-text-muted);
+  text-align: right;
+  width: 24px;
   display: block;
 }
-/* 星期标题行 */
-.cal-week-row {
+/* 格子网格 - N列 x 7行 */
+.hm-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-rows: repeat(7, 14px);
   gap: 3px;
-  margin-bottom: 3px;
+  flex-shrink: 0;
 }
-.cal-weekday {
-  text-align: center;
-  font-size: 11px;
-  color: var(--color-text-muted);
-  line-height: 1;
-  padding-bottom: 2px;
-}
-/* 日期网格 - 标准7列 */
-.cal-grid {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 3px;
-}
-.cal-cell {
-  width: 26px;
-  height: 26px;
-  border-radius: 3px;
+.hm-cell {
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
   box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  position: relative;
-  transition: transform 0.15s ease;
+  transition: transform 0.12s ease;
 }
-.cal-cell:not(.empty):hover {
-  transform: scale(1.2);
+.hm-cell:not(.empty):hover {
+  transform: scale(1.35);
   z-index: 2;
+  outline: 1px solid rgba(0,0,0,.3);
+  outline-offset: -1px;
 }
-.cal-cell.empty { background: transparent; }
+.hm-cell.empty { background: transparent; }
 /* 颜色分级 */
-.cal-cell.lv-0 { background: #e8e8e8; }
-.cal-cell.lv-1 { background: #9be09b; }
-.cal-cell.lv-2 { background: #5cc45c; }
-.cal-cell.lv-3 { background: #2da82d; }
-.cal-cell.lv-4 { background: #186018; }
+.hm-cell.lv-0 { background: #ebedf0; }
+.hm-cell.lv-1 { background: #9be9a8; }
+.hm-cell.lv-2 { background: #40c463; }
+.hm-cell.lv-3 { background: #30a14e; }
+.hm-cell.lv-4 { background: #216e39; }
 /* 今日标记 */
-.cal-cell.today {
+.hm-cell.today {
   outline: 2px solid var(--color-primary-500);
   outline-offset: -1px;
   z-index: 1;
 }
-/* 日期数字 */
-.cal-date-num {
-  font-size: 10px;
-  line-height: 1;
-  color: inherit;
-}
-.cal-cell.lv-3 .cal-date-num,
-.cal-cell.lv-4 .cal-date-num { color: #fff; }
 /* 底部区域 */
 .cal-footer {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-top: 14px;
-  padding-top: 10px;
+  margin-top: 4px;
+  padding-top: 8px;
   border-top: 1px solid var(--color-border-light);
 }
 .cal-today-info {
@@ -1082,40 +1102,28 @@ onMounted(() => {
   gap: 8px;
   font-size: var(--text-xs);
 }
-.today-date {
-  font-weight: 600;
-  color: var(--color-text-primary);
-}
-.today-label {
-  color: var(--color-success);
-  font-weight: 500;
-}
-.today-nodes {
-  color: var(--color-text-muted);
-}
-/* 图例 */
-.cal-levels {
+.today-date { font-weight: 600; color: var(--color-text-primary); }
+.today-label { color: var(--color-success); font-weight: 500; }
+.today-nodes { color: var(--color-text-muted); }
+/* 图例（GitHub 风格：Less [■■■■■] More） */
+.cal-legend {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 3px;
 }
-.level-item {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+.leg-text { font-size: 10px; color: var(--color-text-muted); }
+.leg-dot {
+  width: 10px; height: 10px;
+  border-radius: 2px;
+  flex-shrink: 0;
 }
-.level-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
-}
-.level-dot.lv-0 { background: #e8e8e8; }
-.level-dot.lv-2 { background: #5cc45c; }
-.level-dot.lv-4 { background: #186018; }
+.leg-dot.lv-0 { background: #ebedf0; }
+.leg-dot.lv-1 { background: #9be9a8; }
+.leg-dot.lv-2 { background: #40c463; }
+.leg-dot.lv-3 { background: #30a14e; }
+.leg-dot.lv-4 { background: #216e39; }
 
-/* ── 日历悬浮 Tooltip ── */
+/* ── 日历悬浮 Tooltip（保留） ── */
 .cal-tooltip {
   position: fixed;
   z-index: 9999;
@@ -1149,26 +1157,15 @@ onMounted(() => {
   margin-top: 5px;
   font-size: var(--text-xs);
 }
-.tooltip-row svg {
-  color: var(--color-text-muted);
-  font-size: 12px;
-  flex-shrink: 0;
-}
-.tooltip-row strong {
-  color: var(--color-primary-600);
-}
-.tooltip-empty {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  margin-top: 4px;
-}
+.tooltip-row svg { color: var(--color-text-muted); font-size: 12px; flex-shrink: 0; }
+.tooltip-row strong { color: var(--color-primary-600); }
+.tooltip-empty { color: var(--color-text-muted); font-size: var(--text-xs); margin-top: 4px; }
 .tooltip-arrow {
   position: absolute;
   bottom: -5px;
   left: 50%;
   transform: translateX(-50%) rotate(45deg);
-  width: 9px;
-  height: 9px;
+  width: 9px; height: 9px;
   background: #fff;
   border-right: 1px solid var(--color-border);
   border-bottom: 1px solid var(--color-border);
@@ -1250,21 +1247,26 @@ onMounted(() => {
 }
 .view-all-link:hover { text-decoration: underline; }
 
-.goal-review-section .chart-wrap { margin-bottom: 16px; }
-.goal-stats {
+/* ── 目标复盘（原型图：左侧柱状图 + 右侧汇总） ── */
+.goal-content { display: flex; flex-direction: column; gap: 12px; }
+.goal-body {
   display: flex;
-  gap: 24px;
-  margin-bottom: 12px;
+  gap: 16px;
+  align-items: flex-start;
 }
-.goal-stat-item {
+.goal-body .chart-wrap { flex: 1; min-width: 0; }
+.goal-side {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 16px;
+  padding-top: 8px;
+  min-width: 120px;
 }
+.goal-stat-item { display: flex; flex-direction: column; gap: 4px; }
 .gs-label { font-size: var(--text-xs); color: var(--color-text-muted); }
 .gs-value { font-size: var(--text-md); font-weight: 600; color: var(--color-text-primary); }
-.gs-value.highlight { color: var(--color-primary-600); font-size: var(--text-xl); }
-.gs-value svg { margin-right: 4px; }
+.gs-value.highlight { color: var(--color-primary-600); font-size: 24px; font-weight: 700; }
+.gs-value svg { margin-right: 4px; color: var(--color-text-muted); font-size: 14px; }
 
 /* ── 响应式 — 与 Dashboard 对齐 ── */
 @media (max-width: 1280px) {

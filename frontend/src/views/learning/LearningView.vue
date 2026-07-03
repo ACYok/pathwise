@@ -29,6 +29,7 @@ import {
 import { getCourseAssessment, type CourseAssessmentResult } from "@/api/assessment";
 import { getGraphData, type GraphData } from "@/api/knowledgeGraph";
 import { getLearningGoalProgress } from "@/lib/learningGoalProgress";
+import { getPathAdjustmentSuccessMessage } from "@/lib/pathAdjustment";
 import { buildRecommendedLearningActions, type RecommendedLearningAction } from "@/lib/recommendedLearningActions";
 import { buildLearningPathRoute, type LearningPathRouteNode } from "@/lib/learningPathGraph";
 import { buildNodeStudyLocation, isCompletedLearningNode } from "@/lib/learningNodeMode";
@@ -291,7 +292,7 @@ async function handleAdjust() {
   try {
     const { data } = await adjustPath(path.value.id);
     if (data.code === 0 && data.data?.adjusted) {
-      message.success(data.data.summary || "学习路径已调整");
+      message.success(getPathAdjustmentSuccessMessage(data.data));
       await fetchAll();
     } else message.info(data.data?.reason || "当前路径无需调整");
   } catch {
