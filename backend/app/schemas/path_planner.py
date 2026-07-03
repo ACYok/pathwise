@@ -97,6 +97,11 @@ class GoalCoverageData(BaseModel):
     target_completed_count: int = 0
     target_total_count: int = 0
     coverage_percent: int = 0
+    threshold_percent: int = 80
+    threshold_met: bool = False
+    fully_completed: bool = False
+    remaining_required_count: int = 0
+    completion_decision: str = "pending"
     goal_achieved: bool = False
 
 class PathData(BaseModel):
@@ -110,6 +115,7 @@ class PathData(BaseModel):
     goal_id: int | None = None
     goal_contract: GoalContractData | None = None
     goal_coverage: GoalCoverageData | None = None
+    goal_completion_decision: str = "pending"
     summary: str = ""
     created_at: datetime | None = None
 

@@ -431,6 +431,40 @@ class RLPathPlanTests(unittest.TestCase):
         self.assertEqual([node["knowledge_node_id"] for node in contracted["required_nodes"]], ["foundation", "project"])
         self.assertEqual([node["knowledge_node_id"] for node in contracted["optional_nodes"]], ["exam"])
 
+    def test_goal_coverage_marks_threshold_met_without_full_completion(self):
+        import json
+
+        from app.models.learning_path import LearningPath, LearningPathNode
+        from app.services.path_planner import _goal_coverage_for_nodes
+
+        path = LearningPath(
+            user_id=3,
+            course_id=4,
+            knowledge_base_id=1,
+            status="active",
+            goal_contract_json=json.dumps({
+                "target_node_ids": ["project"],
+                "required_node_ids": ["foundation", "project", "review"],
+                "optional_node_ids": ["exam"],
+                "completion_threshold": 0.66,
+            }),
+        )
+        nodes = [
+            LearningPathNode(path_id=1, knowledge_node_id="foundation", order_index=0, status="passed"),
+            LearningPathNode(path_id=1, knowledge_node_id="project", order_index=1, status="passed"),
+            LearningPathNode(path_id=1, knowledge_node_id="review", order_index=2, status="active"),
+        ]
+
+        coverage = _goal_coverage_for_nodes(path, nodes)
+
+        self.assertEqual(coverage["coverage_percent"], 67)
+        self.assertEqual(coverage["threshold_percent"], 66)
+        self.assertTrue(coverage["threshold_met"])
+        self.assertFalse(coverage["fully_completed"])
+        self.assertEqual(coverage["remaining_required_count"], 1)
+        self.assertFalse(coverage["goal_achieved"])
+        self.assertEqual(coverage["completion_decision"], "pending")
+
     def test_goal_path_completion_does_not_promote_optional_candidates(self):
         import json
         from unittest.mock import patch

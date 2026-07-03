@@ -25,6 +25,15 @@ INITIAL_CONFIRMED_NODES = 4
 
 _CANDIDATE_TEXT_LIMIT = 240
 
+GOAL_DECISION_PENDING = "pending"
+GOAL_DECISION_CONTINUE_TO_FULL = "continue_to_full"
+GOAL_DECISION_FINISH_AT_THRESHOLD = "finish_at_threshold"
+GOAL_COMPLETION_DECISIONS = {
+    GOAL_DECISION_PENDING,
+    GOAL_DECISION_CONTINUE_TO_FULL,
+    GOAL_DECISION_FINISH_AT_THRESHOLD,
+}
+
 def _graph_node_map(graph_data: dict) -> dict[str, dict]:
     return {
         node.get("id", ""): node
@@ -236,13 +245,27 @@ def _goal_coverage_for_nodes(path: LearningPath, nodes: list[LearningPathNode]) 
     target_completed = len(target_ids & completed_ids)
     target_total = len(target_ids)
     coverage_percent = round((required_completed / required_total) * 100) if required_total else 0
-    goal_achieved = bool(required_total and required_completed == required_total and target_completed == target_total)
+    raw_threshold = contract.get("completion_threshold")
+    threshold = float(raw_threshold if raw_threshold is not None else 1)
+    threshold = min(1.0, max(0.0, threshold))
+    threshold_percent = round(threshold * 100)
+    threshold_met = bool(required_total and coverage_percent >= threshold_percent)
+    fully_completed = bool(required_total and required_completed == required_total)
+    decision = getattr(path, "goal_completion_decision", None) or GOAL_DECISION_PENDING
+    if decision not in GOAL_COMPLETION_DECISIONS:
+        decision = GOAL_DECISION_PENDING
+    goal_achieved = fully_completed or (threshold_met and decision == GOAL_DECISION_FINISH_AT_THRESHOLD)
     return {
         "required_completed_count": required_completed,
         "required_total_count": required_total,
         "target_completed_count": target_completed,
         "target_total_count": target_total,
         "coverage_percent": coverage_percent,
+        "threshold_percent": threshold_percent,
+        "threshold_met": threshold_met,
+        "fully_completed": fully_completed,
+        "remaining_required_count": max(0, required_total - required_completed),
+        "completion_decision": decision,
         "goal_achieved": goal_achieved,
     }
 
