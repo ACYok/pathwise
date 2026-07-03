@@ -586,6 +586,56 @@ class RLPathPlanTests(unittest.TestCase):
         self.assertEqual(progress.status, "completed")
         self.assertIsNone(progress.current_node_id)
 
+    def test_passing_node_at_threshold_keeps_path_active_until_student_decides(self):
+        import json
+        from unittest.mock import patch
+
+        from app.models.learning_path import LearningPath, LearningPathNode, StudentCourseProgress
+        from app.services.path_planner import evaluate_node
+
+        session = self._sqlite_path_session()
+        self.addCleanup(session.close)
+
+        path = LearningPath(
+            user_id=3,
+            course_id=4,
+            knowledge_base_id=1,
+            status="active",
+            goal_completion_decision="pending",
+            goal_contract_json=json.dumps({
+                "target_node_ids": ["project"],
+                "required_node_ids": ["foundation", "project", "review"],
+                "completion_threshold": 0.66,
+            }),
+        )
+        session.add(path)
+        session.flush()
+        session.add_all([
+            LearningPathNode(path_id=path.id, knowledge_node_id="foundation", order_index=0, status="passed"),
+            LearningPathNode(path_id=path.id, knowledge_node_id="project", order_index=1, status="active"),
+            LearningPathNode(path_id=path.id, knowledge_node_id="review", order_index=2, status="locked"),
+            StudentCourseProgress(
+                user_id=3,
+                course_id=4,
+                current_node_id=None,
+                completed_nodes_count=1,
+                total_nodes_count=3,
+                status="in_progress",
+            ),
+        ])
+        session.commit()
+
+        active = session.query(LearningPathNode).filter_by(knowledge_node_id="project").one()
+        graph_data = {"nodes": [{"id": "foundation"}, {"id": "project"}, {"id": "review"}], "edges": []}
+        with patch("app.services.path_planner.get_graph_data", return_value=graph_data):
+            response = evaluate_node(session, user_id=3, node_id=active.id, result="passed")
+
+        self.assertEqual(response["status"], "active")
+        self.assertTrue(response["goal_coverage"]["threshold_met"])
+        self.assertFalse(response["goal_coverage"]["fully_completed"])
+        self.assertFalse(response["goal_coverage"]["goal_achieved"])
+        self.assertEqual(response["goal_completion_decision"], "pending")
+
     def test_path_response_exposes_personalized_node_fields(self):
         from app.models.learning_path import LearningPath, LearningPathNode
         from app.services.path_planner import _build_path_response

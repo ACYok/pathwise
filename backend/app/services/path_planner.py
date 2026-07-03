@@ -1171,7 +1171,7 @@ def _pass_node(db: Session, user_id: int, node: LearningPathNode, path) -> dict:
 
     current_nodes = _get_path_nodes(db, path.id)
     coverage = _refresh_goal_coverage(db, path, current_nodes)
-    if _path_has_goal_contract(path) and coverage.get("goal_achieved"):
+    if _path_has_goal_contract(path) and coverage.get("fully_completed"):
         path.status = "completed"
         db.flush()
         _update_progress_counts(db, user_id, path)
