@@ -33,6 +33,7 @@ import { getPathAdjustmentSuccessMessage } from "@/lib/pathAdjustment";
 import { buildRecommendedLearningActions, type RecommendedLearningAction } from "@/lib/recommendedLearningActions";
 import { buildLearningPathRoute, type LearningPathRouteNode } from "@/lib/learningPathGraph";
 import { buildNodeStudyLocation, isCompletedLearningNode } from "@/lib/learningNodeMode";
+import { buildResourcePreferenceRows } from "@/lib/plannedResources";
 import { useCourseStore } from "@/stores/course";
 
 const route = useRoute();
@@ -121,6 +122,18 @@ const currentTaskTypeLabel = computed(() =>
 );
 const currentTaskRequiredLabel = computed(() =>
   currentTaskProfile.value.required === false ? "诊断通过可跳过" : "必学任务",
+);
+const resourcePreferenceStatusLabels: Record<string, string> = {
+  recommended: "推荐展示",
+  weakened: "弱化",
+  skipped: "跳过",
+};
+const currentResourcePreferenceRows = computed(() =>
+  buildResourcePreferenceRows(
+    currentNode.value?.resource_plan || [],
+    currentTaskProfile.value.resource_filter,
+    resourceTypeLabels,
+  ),
 );
 
 const pathNodeMap = computed(() => {
@@ -444,6 +457,19 @@ onMounted(async () => {
                   <b>推荐资源</b>
                   <i v-for="item in currentResourcePlan" :key="item">{{ item }}</i>
                 </div>
+                <div v-if="currentResourcePreferenceRows.length" class="resource-filter-list">
+                  <b>画像偏好过滤</b>
+                  <span
+                    v-for="row in currentResourcePreferenceRows"
+                    :key="`${row.status}-${row.type}`"
+                    :class="['resource-filter-row', row.status]"
+                    :title="row.reason"
+                  >
+                    <strong>{{ row.label }}</strong>
+                    <em>{{ resourcePreferenceStatusLabels[row.status] }}</em>
+                    <small v-if="row.reason">{{ row.reason }}</small>
+                  </span>
+                </div>
                 <small v-if="currentTaskProfile.completion_gate?.min_score">
                   通过线：{{ currentTaskProfile.completion_gate.min_score }} 分
                 </small>
@@ -566,6 +592,14 @@ onMounted(async () => {
 .current-progress { gap: 12px; margin-bottom: 18px; color: #168653; }.current-progress i { flex: 1; height: 6px; background: #e6ece8; border-radius: 6px; overflow: hidden; }.current-progress em { display: block; width: 65%; height: 100%; background: #168653; }
 .task-list { border: 1px solid #e1e8e4; border-radius: 9px; overflow: hidden; }.task-list div { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 8px; min-height: 48px; padding: 0 12px; border-bottom: 1px solid #edf1ef; color: #68766e; }.task-list div:last-child { border: 0; }.task-list b { font-size: 12px; font-weight: 500; }.task-list .done { color: #168653; }.task-list .active { color: #168653; background: #f2faf5; }.task-num { width: 20px; height: 20px; display: grid; place-items: center; color: #fff; background: #168653; border-radius: 50%; font-size: 11px; }
 .current-meta { color: #7c8982; font-size: 12px; }.personal-plan { margin: 12px 0 14px; padding: 12px; background: #f5fbf7; border: 1px solid #dbeae2; border-radius: 8px; }.personal-plan h4 { margin: 8px 0 4px; font-size: 15px; }.personal-plan > span { color: #168653; font-size: 12px; }.personal-plan p { margin: 8px 0; color: #405047; line-height: 1.65; }.personal-plan div { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }.personal-plan .task-identity span { color: #168653; font-size: 12px; }.personal-plan ol { margin: 8px 0; padding-left: 18px; color: #405047; line-height: 1.7; }.personal-plan b { color: #5f6d65; font-size: 12px; }.personal-plan i { padding: 2px 8px; color: #17663f; background: #fff; border: 1px solid #cfe3d7; border-radius: 999px; font-style: normal; font-size: 12px; }.personal-plan small { display: block; margin-top: 8px; color: #627167; }.next-node { gap: 10px; margin-top: 12px; padding: 12px; border: 1px solid #e2e9e5; border-radius: 8px; }.next-node span { color: #7c8982; }.next-node b { flex: 1; }
+.personal-plan .resource-filter-list { align-items: stretch; margin-top: 10px; padding-top: 8px; border-top: 1px solid #dbeae2; }
+.personal-plan .resource-filter-row { flex: 1 1 140px; min-width: 0; display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; padding: 7px 9px; background: #fff; border: 1px solid #dfe9e4; border-radius: 7px; }
+.personal-plan .resource-filter-row strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #27372e; font-size: 12px; }
+.personal-plan .resource-filter-row em { color: #168653; font-style: normal; font-size: 11px; }
+.personal-plan .resource-filter-row small { grid-column: 1 / -1; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #6a776f; }
+.personal-plan .resource-filter-row.weakened em { color: #c57416; }
+.personal-plan .resource-filter-row.skipped { background: #f7f8f7; border-color: #e4e8e6; }
+.personal-plan .resource-filter-row.skipped em { color: #87928c; }
 .goal-achieved-card { margin-top: 26px; display: flex; flex-direction: column; gap: 12px; color: #405047; }.goal-achieved-card > span { color: #168653; font-size: 42px; }.goal-achieved-card h3 { margin: 0; font-size: 24px; }.goal-achieved-card p { margin: 0; line-height: 1.7; color: #526058; }.optional-node-list { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; background: #f5fbf7; border: 1px solid #dbeae2; border-radius: 8px; }.optional-node-list b { flex: 0 0 100%; color: #5f6d65; font-size: 12px; }.optional-node-list i { padding: 3px 9px; color: #17663f; background: #fff; border: 1px solid #cfe3d7; border-radius: 999px; font-style: normal; font-size: 12px; }.diagnosis-card { min-height: 300px; }.diagnosis-body { display: grid; grid-template-columns: 1fr 1.15fr; gap: 26px; }.diagnosis-body h3 { margin: 0 0 14px; font-size: 15px; }.weakness { padding-right: 24px; border-right: 1px solid #e8edea; }.score-row { display: grid; grid-template-columns: 90px 1fr 40px; align-items: center; gap: 10px; margin: 13px 0; color: #59675f; }.score-row i { height: 6px; background: #e8ecea; border-radius: 8px; overflow: hidden; }.score-row em { display: block; height: 100%; background: #ef9b24; border-radius: inherit; }
 .recommendations > div { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 8px; min-height: 42px; border-bottom: 1px solid #edf1ef; }.recommendations button { padding: 4px 12px; color: #168653; background: #fff; border: 1px solid #8bc4a5; border-radius: 6px; cursor: pointer; }.recommendations button:disabled { color: #9aa7a0; border-color: #d7dfdb; cursor: not-allowed; }
 .ai-tip { margin-top: 16px; padding: 11px 14px; color: #815515; background: #fff8e9; border: 1px solid #f2d8a6; border-radius: 8px; }.goal-achieved-tip { color: #17663f; background: #edf8f1; border-color: #cfe6d8; }.ai-tip b { color: #e78512; }

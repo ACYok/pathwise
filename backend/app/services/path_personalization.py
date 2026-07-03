@@ -188,12 +188,16 @@ def _personalize_node(item: dict, graph_node: dict, profile: dict, mastery_item:
 
     priority = max(1, min(100, priority))
     duration = _duration_for_strategy(item.get("suggested_duration_minutes", 30), strategy, pace)
-    resource_plan = _resource_plan_for(strategy, preference, profile.get("resource_blueprint"))
+    resource_blueprint = _normalize_resource_blueprint(
+        profile.get("resource_blueprint")
+    ) or build_profile_resource_blueprint({"resource_preference": preference})
+    resource_plan = _resource_plan_for(strategy, preference, resource_blueprint)
     task_profile = _task_profile_for(
         strategy=strategy,
         name=name,
         depth=depth,
         resource_plan=resource_plan,
+        resource_blueprint=resource_blueprint,
         skip_recommended=skip_recommended,
     )
 
@@ -278,6 +282,59 @@ def _resource_plan_for(strategy: str, preference: str, resource_blueprint: dict 
     return _dedupe(plan)
 
 
+def build_resource_filter_summary(
+    resource_plan: list[str],
+    resource_blueprint: dict | str | None,
+    strategy: str = "standard",
+) -> dict:
+    """Explain how profile preferences affected the resource plan."""
+    blueprint = _normalize_resource_blueprint(resource_blueprint)
+    preferred = [
+        item
+        for item in blueprint.get("preferred_resource_types", [])
+        if item in RESOURCE_TYPE_ORDER
+    ]
+    skipped = [
+        item
+        for item in blueprint.get("excluded_resource_types", [])
+        if item in RESOURCE_TYPE_ORDER
+    ]
+    allowed = [
+        item
+        for item in (blueprint.get("allowed_resource_types") or RESOURCE_TYPE_ORDER)
+        if item in RESOURCE_TYPE_ORDER
+    ]
+    recommended = [item for item in _dedupe(resource_plan) if item in RESOURCE_TYPE_ORDER]
+    weakened = [
+        item
+        for item in allowed
+        if item not in recommended and item not in skipped
+    ]
+
+    type_reasons: dict[str, str] = {}
+    for index, resource_type in enumerate(recommended, start=1):
+        type_reasons[resource_type] = (
+            f"Ranked #{index} by the node resource plan for {strategy}."
+        )
+    for resource_type in weakened:
+        type_reasons[resource_type] = (
+            f"Allowed by profile but not in this node's resource plan for {strategy}."
+        )
+    for resource_type in skipped:
+        type_reasons[resource_type] = (
+            "Skipped by profile preference before resource generation."
+        )
+
+    return {
+        "recommended_resource_types": recommended,
+        "preferred_resource_types": preferred,
+        "weakened_resource_types": weakened,
+        "skipped_resource_types": skipped,
+        "type_reasons": type_reasons,
+        "rationale": blueprint.get("rationale", ""),
+    }
+
+
 def _normalize_resource_blueprint(resource_blueprint: dict | str | None) -> dict:
     if not resource_blueprint:
         return {}
@@ -310,6 +367,7 @@ def _task_profile_for(
     name: str,
     depth: str,
     resource_plan: list[str],
+    resource_blueprint: dict | str | None,
     skip_recommended: bool,
 ) -> dict:
     task_type = {
@@ -337,6 +395,7 @@ def _task_profile_for(
         "required": not skip_recommended,
         "learning_depth": depth,
         "resource_plan": resource_plan,
+        "resource_filter": build_resource_filter_summary(resource_plan, resource_blueprint, strategy),
         "primary_resource": resource_plan[0] if resource_plan else "doc",
         "skip_condition": _skip_condition_for(strategy),
         "entry_criteria": _entry_criteria_for(strategy),

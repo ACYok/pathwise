@@ -1,5 +1,6 @@
 import client from "./client";
 import type { ApiResponse } from "@/types/auth";
+import type { ResourceFilterResult } from "@/lib/plannedResources";
 
 export interface ResourceItem {
   id: number;
@@ -15,6 +16,7 @@ export interface ResourceItem {
   source_model: string;
   created_at: string | null;
   learning_state?: ResourceLearningState;
+  resource_filter?: ResourceFilterResult;
 }
 
 export interface ResourceLearningState {
@@ -49,6 +51,7 @@ export interface ResourceLearningEventResult extends ResourceLearningEventPayloa
 export interface ResourceList {
   knowledge_node_id: string;
   resources: ResourceItem[];
+  resource_filter?: ResourceFilterResult;
 }
 
 export interface PaginatedResources {

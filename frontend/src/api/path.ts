@@ -1,5 +1,6 @@
 import client from "./client";
 import type { ApiResponse } from "@/types/auth";
+import type { ResourceFilterResult } from "@/lib/plannedResources";
 
 export interface LearningTaskProfile {
   task_type?: string;
@@ -22,6 +23,7 @@ export interface LearningTaskProfile {
     resource_types?: string[];
   };
   adaptation_rule?: string;
+  resource_filter?: ResourceFilterResult;
 }
 
 export interface PathNode {

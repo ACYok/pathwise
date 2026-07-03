@@ -624,6 +624,48 @@ def test_trigger_resource_generation_uses_path_node_resource_plan():
         assert thread_cls.call_args.kwargs["args"][-1] == ["video", "mindmap"]
 
 
+def test_node_resource_filter_explains_profile_skipped_and_weakened_types():
+    from app.services.resource import get_node_resource_filter
+
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        db.add(StudentProfile(
+            user_id=9,
+            status="completed",
+            resource_preference="prefer visual resources and no documents",
+            resource_blueprint_json=json.dumps({
+                "preferred_resource_types": ["video", "mindmap"],
+                "excluded_resource_types": ["doc"],
+                "allowed_resource_types": ["video", "mindmap", "quiz", "code"],
+                "rationale": "Profile favors visual learning and avoids documents.",
+            }),
+        ))
+        path = LearningPath(user_id=9, course_id=2, status="active")
+        db.add(path)
+        db.flush()
+        db.add(LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="visual-node",
+            order_index=0,
+            status="active",
+            personalization_strategy="standard",
+            resource_plan_json='["video", "mindmap"]',
+        ))
+        db.commit()
+
+        result = get_node_resource_filter(db, user_id=9, course_id=2, knowledge_node_id="visual-node")
+
+    assert result["recommended_resource_types"] == ["video", "mindmap"]
+    assert result["preferred_resource_types"] == ["video", "mindmap"]
+    assert result["skipped_resource_types"] == ["doc"]
+    assert result["weakened_resource_types"] == ["quiz", "code"]
+    assert result["type_reasons"]["video"].startswith("Ranked #1")
+    assert "profile preference" in result["type_reasons"]["doc"]
+    assert "not in this node" in result["type_reasons"]["quiz"]
+
+
 def test_trigger_resource_generation_restarts_stale_missing_video_resource():
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)

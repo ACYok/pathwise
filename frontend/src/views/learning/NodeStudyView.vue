@@ -51,7 +51,13 @@ import {
   type AssessmentAnswerReviewItem,
 } from "@/lib/assessmentTutoring";
 import { isReviewModeRequested, type NodeStudyStage } from "@/lib/learningNodeMode";
-import { buildPlannedResourceTabs, firstPlannedResourceType, orderResourcesByPlan } from "@/lib/plannedResources";
+import {
+  buildPlannedResourceTabs,
+  buildResourcePreferenceRows,
+  firstPlannedResourceType,
+  orderResourcesByPlan,
+  type ResourceFilterResult,
+} from "@/lib/plannedResources";
 import { getLearningGoalProgress } from "@/lib/learningGoalProgress";
 import { useCourseStore } from "@/stores/course";
 import { useTutorContextStore } from "@/stores/tutor";
@@ -72,6 +78,7 @@ const node = ref<PathNode | null>(null);
 const currentPath = ref<LearningPath | null>(null);
 const branchContent = ref("");
 const resources = ref<ResourceItem[]>([]);
+const resourceFilter = ref<ResourceFilterResult | null>(null);
 const resourcesLoading = ref(false);
 const resourceRetrying = ref(false);
 const resourceStatus = ref<GenerationStatus | null>(null);
@@ -197,6 +204,18 @@ const taskTypeLabel = computed(() =>
 const taskRequiredLabel = computed(() =>
   taskProfile.value.required === false ? "诊断通过可跳过" : "必学任务",
 );
+const resourcePreferenceStatusLabels: Record<string, string> = {
+  recommended: "推荐展示",
+  weakened: "弱化",
+  skipped: "跳过",
+};
+const resourcePreferenceRows = computed(() =>
+  buildResourcePreferenceRows(
+    node.value?.resource_plan || [],
+    resourceFilter.value || taskProfile.value.resource_filter,
+    resourceTypeLabels,
+  ),
+);
 const activeLearningPath = computed(() => evaluation.value?.path || currentPath.value);
 const goalProgress = computed(() => getLearningGoalProgress(activeLearningPath.value));
 const goalAchieved = computed(() => Boolean(evaluation.value?.passed && goalProgress.value.goalAchieved));
@@ -313,6 +332,7 @@ function clearResourcePoll() {
 async function refreshGeneratedResources() {
   if (!node.value || !courseId.value) return [];
   const result = await getNodeResources(node.value.knowledge_node_id, courseId.value);
+  resourceFilter.value = result.data.data?.resource_filter || null;
   resources.value = orderResourcesByPlan(result.data.data?.resources || [], node.value?.resource_plan || []);
   return resources.value;
 }
@@ -417,6 +437,7 @@ async function fetchReviewResources() {
     await refreshGeneratedResources();
   } catch {
     resources.value = [];
+    resourceFilter.value = null;
   } finally {
     resourcesLoading.value = false;
   }
@@ -662,12 +683,14 @@ onBeforeUnmount(() => {
           </div>
           <div class="heading-row">
             <div class="heading-main">
+              <div class="heading-copy">
               <div class="title-row"><h1>{{ node.knowledge_node_name }}</h1><span>{{ nodeStateLabel }}</span></div>
               <p>{{ node.description || "完成概念理解、互动课堂、实践练习与学习评估。" }}</p>
               <div class="meta-tags">
                 <span>{{ categoryLabels[node.category] || node.category || "知识点" }}</span>
                 <span><ClockCircleOutlined />预计 {{ node.suggested_duration_minutes || 45 }} 分钟</span>
                 <span><BookOutlined />个性化学习资源</span>
+              </div>
               </div>
               <div class="personal-node-plan">
                 <div>
@@ -684,6 +707,19 @@ onBeforeUnmount(() => {
                 <div v-if="recommendedResourceLabels.length">
                   <b>推荐资源</b>
                   <i v-for="item in recommendedResourceLabels" :key="item">{{ item }}</i>
+                </div>
+                <div v-if="resourcePreferenceRows.length" class="resource-filter-list">
+                  <b>画像偏好过滤</b>
+                  <span
+                    v-for="row in resourcePreferenceRows"
+                    :key="`${row.status}-${row.type}`"
+                    :class="['resource-filter-row', row.status]"
+                    :title="row.reason"
+                  >
+                    <strong>{{ row.label }}</strong>
+                    <em>{{ resourcePreferenceStatusLabels[row.status] }}</em>
+                    <small v-if="row.reason">{{ row.reason }}</small>
+                  </span>
                 </div>
                 <small v-if="taskProfile.completion_gate?.evidence">
                   达标：{{ taskProfile.completion_gate.evidence }}
@@ -738,6 +774,16 @@ onBeforeUnmount(() => {
                 >
                   <component :is="tab.icon" />{{ tab.label }}
                 </button>
+              </div>
+              <div v-if="resourcePreferenceRows.length" class="resource-filter-strip">
+                <span
+                  v-for="row in resourcePreferenceRows"
+                  :key="`${row.status}-strip-${row.type}`"
+                  :class="row.status"
+                  :title="row.reason"
+                >
+                  {{ row.label }} · {{ resourcePreferenceStatusLabels[row.status] }}
+                </span>
               </div>
               <div class="concept-content">
                 <div v-if="isBranch && branchContent" class="branch-material">
@@ -939,6 +985,14 @@ onBeforeUnmount(() => {
 .heading-main > div:first-child > p { margin: 8px 0 12px; color: #5f6c65; line-height: 1.6; }.meta-tags { gap: 8px; flex-wrap: wrap; }.meta-tags span { padding: 4px 9px; color: #65726b; background: #f7f9f8; border: 1px solid #e1e7e3; border-radius: 5px; font-size: 12px; }
 .personal-node-plan { min-height: 126px; margin: 0; padding: 12px 14px; background: #f5fbf7; border: 1px solid #dbeae2; border-left: 4px solid #168653; border-radius: 8px; box-shadow: 0 6px 18px rgba(31, 71, 49, .055); }
 .personal-node-plan h3 { margin: 6px 0 5px; font-size: 16px; line-height: 1.35; }.personal-node-plan p { margin: 6px 0 8px; color: #405047; line-height: 1.55; font-size: 13px; }.personal-node-plan div { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-bottom: 6px; }.personal-node-plan ol { max-height: 46px; margin: 6px 0; padding-left: 18px; overflow: auto; color: #405047; line-height: 1.5; scrollbar-width: thin; }.personal-node-plan b { color: #5f6d65; font-size: 12px; }.personal-node-plan i { padding: 2px 8px; color: #17663f; background: #fff; border: 1px solid #cfe3d7; border-radius: 999px; font-style: normal; font-size: 12px; }.personal-node-plan small { display: block; color: #627167; line-height: 1.5; font-size: 12px; }
+.personal-node-plan .resource-filter-list { align-items: stretch; margin-top: 8px; padding-top: 8px; border-top: 1px solid #dbeae2; }
+.personal-node-plan .resource-filter-row { flex: 1 1 150px; min-width: 0; display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; padding: 7px 9px; background: #fff; border: 1px solid #dfe9e4; border-radius: 7px; }
+.personal-node-plan .resource-filter-row strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #27372e; font-size: 12px; }
+.personal-node-plan .resource-filter-row em { color: #168653; font-style: normal; font-size: 11px; }
+.personal-node-plan .resource-filter-row small { grid-column: 1 / -1; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #6a776f; }
+.personal-node-plan .resource-filter-row.weakened em { color: #c57416; }
+.personal-node-plan .resource-filter-row.skipped { background: #f7f8f7; border-color: #e4e8e6; }
+.personal-node-plan .resource-filter-row.skipped em { color: #87928c; }
 .session-box { justify-self: end; width: 232px; gap: 12px; padding: 10px 12px; border: 1px solid #dfe6e2; border-radius: 10px; background: #fff; }.session-box > span { font-size: 21px; }.session-box small { display: block; color: #7a8780; }.session-box b { font-size: 18px; }.stage-nav { height: 64px; padding: 0 34px; background: #fff; border-bottom: 1px solid #e2e9e5; }
 .stage-nav button { flex: 1; display: flex; align-items: center; gap: 10px; position: relative; color: #748179; background: transparent; border: 0; cursor: pointer; text-align: left; }
 .stage-nav button:not(:nth-child(4))::after { content: "→"; position: absolute; right: 28px; color: #a9b3ad; }.stage-nav button i { width: 32px; height: 32px; display: grid; place-items: center; font-style: normal; font-weight: 700; background: #f6f8f7; border: 1px solid #cad4ce; border-radius: 50%; }
@@ -947,8 +1001,9 @@ onBeforeUnmount(() => {
 .study-grid { display: grid; grid-template-columns: minmax(0, 1fr) 350px; align-items: start; gap: 18px; padding: 16px 32px; }
 .stage-panel, .side-card { background: #fff; border: 1px solid #e2e9e5; border-radius: 13px; box-shadow: 0 5px 17px rgba(31,71,49,.055); }
 .stage-panel { height: clamp(560px, calc(100vh - 252px), 720px); min-height: 0; padding: 20px; overflow: hidden; }.panel-heading { justify-content: space-between; margin-bottom: 14px; }.panel-heading h2 { margin: 0; font-size: 20px; }.panel-heading p { margin: 4px 0 0; color: #7a8780; font-size: 12px; }
-.resource-tabs { height: 48px; display: flex; gap: 28px; border-bottom: 1px solid #e4e9e6; }.resource-tabs button { height: 48px; display: flex; align-items: center; gap: 7px; position: relative; color: #5d6b63; background: transparent; border: 0; cursor: pointer; }.resource-tabs button.active { color: #168653; font-weight: 700; }.resource-tabs button.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: #168653; border-radius: 3px; }
-.concept-content { height: calc(100% - 86px); min-height: 0; padding: 18px 4px 0; overflow: auto; scrollbar-width: thin; }.resource-loading { width: 100%; padding: 120px 0; }.markdown-content { height: 100%; max-height: none; overflow: auto; padding: 0 12px; line-height: 1.85; }.markdown-content :deep(h1), .markdown-content :deep(h2), .markdown-content :deep(h3) { color: #1d2a23; }.markdown-content :deep(pre) { padding: 16px; color: #dce9e1; background: #17261e; border-radius: 9px; overflow: auto; }.markdown-content :deep(blockquote) { margin-left: 0; padding: 10px 14px; color: #17663f; background: #edf8f1; border-left: 3px solid #168653; }
+.resource-tabs { height: 48px; display: flex; gap: 28px; border-bottom: 1px solid #e4e9e6; }.resource-tabs button { height: 48px; display: flex; align-items: center; gap: 7px; position: relative; color: #5d6b63; background: transparent; border: 0; cursor: pointer; text-align: left; }.resource-tabs button.active { color: #168653; font-weight: 700; }.resource-tabs button.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: #168653; border-radius: 3px; }
+.resource-filter-strip { min-height: 36px; display: flex; align-items: center; gap: 8px; padding: 8px 0 0; overflow-x: auto; scrollbar-width: thin; }.resource-filter-strip span { flex: 0 0 auto; padding: 4px 9px; color: #17663f; background: #f5fbf7; border: 1px solid #cfe3d7; border-radius: 999px; font-size: 12px; }.resource-filter-strip span.weakened { color: #a45f12; background: #fff8ea; border-color: #efd6ad; }.resource-filter-strip span.skipped { color: #78847e; background: #f7f8f7; border-color: #e2e7e4; }
+.concept-content { height: calc(100% - 122px); min-height: 0; padding: 18px 4px 0; overflow: auto; scrollbar-width: thin; }.resource-loading { width: 100%; padding: 120px 0; }.markdown-content { height: 100%; max-height: none; overflow: auto; padding: 0 12px; line-height: 1.85; }.markdown-content :deep(h1), .markdown-content :deep(h2), .markdown-content :deep(h3) { color: #1d2a23; }.markdown-content :deep(pre) { padding: 16px; color: #dce9e1; background: #17261e; border-radius: 9px; overflow: auto; }.markdown-content :deep(blockquote) { margin-left: 0; padding: 10px 14px; color: #17663f; background: #edf8f1; border-left: 3px solid #168653; }
 .branch-material { margin-bottom: 16px; padding: 16px; color: #7b531c; background: #fff8e9; border: 1px solid #f0d6a8; border-radius: 8px; }.branch-material h3 { margin: 0 0 10px; }.video-wrap video { width: 100%; height: 430px; border: 0; border-radius: 10px; background: #0f1c16; }.video-feedback.error > span, .video-feedback.stale > span { color: #d46b08; }.video-feedback .ant-btn { margin-top: 12px; background: #168653; border-color: #168653; }.resource-placeholder, .classroom-empty { min-height: 390px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #859189; text-align: center; }.resource-placeholder > span, .classroom-empty > span { color: #168653; font-size: 50px; }.resource-placeholder h3, .classroom-empty h3 { margin: 18px 0 6px; color: #324138; }
 .classroom-shell { height: calc(100% - 62px); overflow: hidden; background: #f8fbf9; border: 1px solid #dce5e0; border-radius: 10px; }.classroom-shell iframe { width: 100%; height: 100%; border: 0; }
 .assessment-panel { height: calc(100% - 20px); overflow: auto; padding: 8px 6px; }.assessment-intro { display: flex; align-items: center; gap: 14px; padding: 16px; background: #edf8f1; border-radius: 9px; }.assessment-intro > span { color: #168653; font-size: 28px; }.assessment-intro h3, .assessment-intro p { margin: 0; }.assessment-intro p { color: #66736c; }
@@ -958,6 +1013,38 @@ onBeforeUnmount(() => {
 .study-aside { display: flex; flex-direction: column; align-self: start; gap: 15px; }.side-card { padding: 18px; }.side-card h3 { margin: 0 0 16px; font-size: 17px; }.progress-card { min-height: 306px; }.progress-content { gap: 18px; }.stage-list { flex: 1; }.stage-list div { display: grid; grid-template-columns: 20px 1fr auto; gap: 7px; padding: 7px 0; color: #7a8780; }.stage-list .done { color: #168653; }.stage-list .active { color: #ef9518; }.stage-list i { font-style: normal; }.stage-list b { font-size: 11px; font-weight: 500; }.progress-card > .ant-btn { margin-top: 16px; background: #168653; border-color: #168653; }
 .goals-card { flex: 0 0 auto; }.goal-row { display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 9px; min-height: 56px; border-bottom: 1px solid #e7ece9; color: #65726b; }.goal-row i { width: 27px; height: 27px; display: grid; place-items: center; color: #168653; background: #eaf6ef; border-radius: 50%; font-style: normal; }.goal-row b { color: #87918c; font-size: 11px; font-weight: 500; }.goal-row.active b { color: #ef9518; }.goal-row.done { color: #168653; }
 .study-footer { position: fixed; left: 200px; right: 0; bottom: 0; z-index: 20; height: 64px; justify-content: space-between; padding: 0 32px; background: #fff; border-top: 1px solid #dfe6e2; color: #748179; }.study-footer > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.study-footer > div { gap: 12px; }.study-footer :deep(.ant-btn-primary) { min-width: 210px; background: #168653; border-color: #168653; }
+.study-center { background: #f3f6f4; }
+.study-header { padding: 14px 32px 16px; background: linear-gradient(180deg, #fff 0%, #f8fbf9 100%); border-bottom-color: #dfe8e3; }
+.breadcrumb { gap: 8px; min-width: 0; }
+.breadcrumb b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.breadcrumb button { margin-left: 18px; padding: 0; }
+.heading-row { grid-template-columns: minmax(0, 1fr) 232px; align-items: stretch; gap: 18px; margin-top: 12px; }
+.heading-main { grid-template-columns: minmax(320px, .78fr) minmax(420px, 1.22fr); align-items: stretch; gap: 16px; }
+.heading-copy { min-width: 0; align-self: center; }
+.title-row { min-width: 0; }
+.title-row h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 31px; line-height: 1.12; letter-spacing: 0; }
+.heading-copy > p { max-width: 760px; margin: 10px 0 14px; color: #526058; line-height: 1.55; display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.meta-tags span { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 4px 10px; background: #fff; border-color: #dce5e0; border-radius: 6px; }
+.personal-node-plan { min-height: 0; padding: 12px 14px; background: #f3fbf7; border-color: #cfe4d9; box-shadow: 0 8px 22px rgba(31, 71, 49, .06); }
+.personal-node-plan h3 { margin: 5px 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+.personal-node-plan p { margin: 5px 0 7px; line-height: 1.45; display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.personal-node-plan div { margin-bottom: 5px; }
+.personal-node-plan ol { max-height: 38px; line-height: 1.45; }
+.personal-node-plan .resource-filter-list { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.personal-node-plan .resource-filter-list > b { grid-column: 1 / -1; }
+.personal-node-plan .resource-filter-row { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; padding: 6px 8px; }
+.session-box { min-height: 100%; align-items: center; padding: 12px; border-color: #d7e2dc; box-shadow: 0 8px 22px rgba(31,71,49,.045); }
+.session-box > span { color: #1f2b24; font-size: 22px; }
+.session-box b { font-size: 20px; line-height: 1.1; }
+.session-box .ant-btn { margin-left: auto; }
+.stage-nav { height: 58px; padding: 0 32px; border-bottom-color: #dfe8e3; }
+.stage-nav button { min-width: 0; height: 100%; }
+.stage-nav button::before { content: ""; position: absolute; left: 42px; right: 20px; top: 28px; height: 2px; background: #dfe8e3; }
+.stage-nav button:not(:nth-child(4))::after { content: ""; right: 28px; top: 24px; width: 8px; height: 8px; border-top: 1px solid #9cafb6; border-right: 1px solid #9cafb6; transform: rotate(45deg); color: transparent; }
+.stage-nav button i { flex: 0 0 auto; position: relative; z-index: 1; background: #fff; }
+.stage-nav button span { position: relative; z-index: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 8px; background: #fff; }
+.overall-progress { width: 92px; }
+.overall-progress b { font-size: 20px; line-height: 1.1; }
 @media (max-width: 1280px) { .heading-row { grid-template-columns: 1fr; }.heading-main { grid-template-columns: minmax(0, 1fr) minmax(320px, .9fr); }.session-box { justify-self: start; } }
 @media (max-width: 1050px) { .heading-main, .study-grid { grid-template-columns: 1fr; }.stage-panel { height: 640px; }.session-box { width: auto; justify-self: stretch; }.stage-nav button::after { display: none; }.study-footer { left: 0; } }
 @media (max-width: 720px) { .answer-lines, .dimension-grid { grid-template-columns: 1fr; } }

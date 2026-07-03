@@ -62,9 +62,17 @@ def get_node_resources(
     user = auth_service.get_current_user(cred.credentials, db)
 
     resources = resource_service.get_node_resources(db, knowledge_node_id, course_id, user.id)
+    resource_filter = resource_service.get_node_resource_filter(
+        db,
+        user.id,
+        course_id,
+        knowledge_node_id,
+        [item.get("resource_type", "") for item in resources],
+    )
     return ApiResponse(data={
         "knowledge_node_id": knowledge_node_id,
         "resources": resources,
+        "resource_filter": resource_filter,
     })
 
 

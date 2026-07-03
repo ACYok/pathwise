@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPlannedResourceTabs, orderResourcesByPlan } from "./plannedResources";
+import { buildPlannedResourceTabs, buildResourcePreferenceRows, orderResourcesByPlan } from "./plannedResources";
 
 const tabs = [
   { key: "doc", label: "Doc" },
@@ -43,5 +43,35 @@ describe("planned resources", () => {
       "quiz",
       "code",
     ]);
+  });
+
+  it("builds rows that expose recommended, weakened, and skipped resource types", () => {
+    const rows = buildResourcePreferenceRows(["video", "mindmap"], {
+      recommended_resource_types: ["video", "mindmap"],
+      preferred_resource_types: ["video", "mindmap"],
+      weakened_resource_types: ["quiz", "code"],
+      skipped_resource_types: ["doc"],
+      type_reasons: {
+        video: "Ranked #1 by the node resource plan.",
+        doc: "Skipped by profile preference.",
+        quiz: "Available but not in this node resource plan.",
+      },
+    }, {
+      doc: "Doc",
+      mindmap: "Mindmap",
+      video: "Video",
+      quiz: "Quiz",
+      code: "Code",
+    });
+
+    expect(rows.map((row) => [row.type, row.status])).toEqual([
+      ["video", "recommended"],
+      ["mindmap", "recommended"],
+      ["quiz", "weakened"],
+      ["code", "weakened"],
+      ["doc", "skipped"],
+    ]);
+    expect(rows[0].reason).toContain("Ranked #1");
+    expect(rows[4].reason).toContain("Skipped");
   });
 });

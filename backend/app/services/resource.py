@@ -21,6 +21,11 @@ from app.core.database import SessionLocal
 from app.models.resource import ResourceTask, ResourceItem
 from app.models.assessment import FeedbackEvent, ResourceLearningEvent
 from app.services.knowledge import search_knowledge
+from app.services.path_personalization import (
+    RESOURCE_TYPE_ORDER,
+    build_profile_resource_blueprint,
+    build_resource_filter_summary,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -90,18 +95,18 @@ def _normalize_resource_types(resource_types: list[str] | None) -> list[str]:
     return selected
 
 
-def _planned_resource_types(
+def _active_path_node(
     db: Session,
     user_id: int | None,
     course_id: int,
     knowledge_node_id: str,
-) -> list[str]:
+):
     if user_id is None:
-        return list(AGENT_CLASSES.keys())
+        return None
 
     from app.models.learning_path import LearningPath, LearningPathNode
 
-    path_node = db.execute(
+    return db.execute(
         select(LearningPathNode)
         .join(LearningPath, LearningPath.id == LearningPathNode.path_id)
         .where(
@@ -113,6 +118,18 @@ def _planned_resource_types(
         .order_by(LearningPathNode.id.desc())
         .limit(1)
     ).scalar_one_or_none()
+
+
+def _planned_resource_types(
+    db: Session,
+    user_id: int | None,
+    course_id: int,
+    knowledge_node_id: str,
+) -> list[str]:
+    if user_id is None:
+        return list(AGENT_CLASSES.keys())
+
+    path_node = _active_path_node(db, user_id, course_id, knowledge_node_id)
     if not path_node or not path_node.resource_plan_json:
         return list(AGENT_CLASSES.keys())
 
@@ -124,6 +141,58 @@ def _planned_resource_types(
         return list(AGENT_CLASSES.keys())
     planned = _normalize_resource_types([str(item) for item in parsed])
     return planned or list(AGENT_CLASSES.keys())
+
+
+def _profile_resource_blueprint(db: Session, user_id: int | None) -> dict:
+    if user_id is None:
+        return {}
+
+    from app.models.student_profile import StudentProfile
+
+    profile = db.execute(
+        select(StudentProfile).where(StudentProfile.user_id == user_id)
+    ).scalar_one_or_none()
+    if not profile:
+        return {}
+
+    if profile.resource_blueprint_json:
+        try:
+            parsed = json.loads(profile.resource_blueprint_json)
+        except json.JSONDecodeError:
+            parsed = {}
+        if isinstance(parsed, dict):
+            return parsed
+
+    return build_profile_resource_blueprint({
+        "resource_preference": profile.resource_preference,
+        "cognitive_style": profile.cognitive_style,
+        "learning_goal": profile.learning_goal,
+    })
+
+
+def _with_displayed_types(resource_filter: dict, displayed_types: list[str]) -> dict:
+    result = {**resource_filter}
+    result["displayed_resource_types"] = _normalize_resource_types(displayed_types)
+    return result
+
+
+def get_node_resource_filter(
+    db: Session,
+    user_id: int | None,
+    course_id: int,
+    knowledge_node_id: str,
+    displayed_resource_types: list[str] | None = None,
+) -> dict:
+    """Return the profile preference filter result for one path node."""
+    path_node = _active_path_node(db, user_id, course_id, knowledge_node_id)
+    planned = _planned_resource_types(db, user_id, course_id, knowledge_node_id)
+    if planned == list(AGENT_CLASSES.keys()):
+        planned = [item for item in RESOURCE_TYPE_ORDER if item in AGENT_CLASSES]
+
+    blueprint = _profile_resource_blueprint(db, user_id)
+    strategy = path_node.personalization_strategy if path_node else "standard"
+    resource_filter = build_resource_filter_summary(planned, blueprint, strategy or "standard")
+    return _with_displayed_types(resource_filter, displayed_resource_types or [])
 
 
 def _missing_resource_types(
@@ -409,6 +478,13 @@ def get_node_resources(db: Session, knowledge_node_id: str, course_id: int, user
     ).scalars().all()
     order = {resource_type: index for index, resource_type in enumerate(planned_resource_types)}
     items.sort(key=lambda item: (order.get(item.resource_type, len(order)), item.created_at or datetime.min, item.id or 0))
+    resource_filter = get_node_resource_filter(
+        db,
+        user_id,
+        course_id,
+        knowledge_node_id,
+        [item.resource_type for item in items],
+    )
 
     return [
         {
@@ -421,6 +497,7 @@ def get_node_resources(db: Session, knowledge_node_id: str, course_id: int, user
             "metadata_json": item.metadata_json,
             "difficulty": item.difficulty,
             "created_at": item.created_at.isoformat() if item.created_at else None,
+            "resource_filter": resource_filter,
         }
         for item in items
     ]
