@@ -53,6 +53,10 @@ class EvaluateBranchRequest(BaseModel):
     result: str = Field(default="passed", description="评价结果: passed 或 need_reinforce")
 
 
+class GoalCompletionDecisionRequest(BaseModel):
+    decision: str = Field(..., description="continue_to_full or finish_at_threshold")
+
+
 class PathAdjustmentItem(BaseModel):
     """单条调整动作。"""
     action: str  # skip / insert / reorder / deepen / compress

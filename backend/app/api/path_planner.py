@@ -8,7 +8,13 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.schemas.auth import ApiResponse
-from app.schemas.path_planner import PlanPathRequest, EvaluateNodeRequest, EvaluateBranchRequest, PathNodeData
+from app.schemas.path_planner import (
+    EvaluateBranchRequest,
+    EvaluateNodeRequest,
+    GoalCompletionDecisionRequest,
+    PathNodeData,
+    PlanPathRequest,
+)
 from app.services import auth as auth_service
 from app.services import path_planner as path_service
 from app.services import assessment as assessment_service
@@ -66,6 +72,20 @@ def get_path_detail(
     if not result:
         raise HTTPException(status_code=404, detail="学习路径不存在")
 
+    return ApiResponse(data=result)
+
+
+@router.post("/{path_id}/goal-decision", response_model=ApiResponse)
+def set_goal_completion_decision(
+    path_id: int,
+    req: GoalCompletionDecisionRequest,
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    user = auth_service.get_current_user(cred.credentials, db)
+    result = path_service.set_goal_completion_decision(db, user.id, path_id, req.decision)
+    if result.get("error"):
+        return ApiResponse(code=-1, message=result["error"], data=result)
     return ApiResponse(data=result)
 
 

@@ -530,6 +530,62 @@ class RLPathPlanTests(unittest.TestCase):
         self.assertEqual(progress.completed_nodes_count, 2)
         self.assertEqual(progress.total_nodes_count, 2)
         self.assertEqual(progress.status, "completed")
+
+    def test_finish_at_threshold_marks_goal_complete_without_full_completion(self):
+        import json
+
+        from app.models.learning_path import LearningPath, LearningPathNode, StudentCourseProgress
+        from app.services.path_planner import set_goal_completion_decision
+
+        session = self._sqlite_path_session()
+        self.addCleanup(session.close)
+
+        path = LearningPath(
+            user_id=3,
+            course_id=4,
+            knowledge_base_id=1,
+            status="active",
+            goal_completion_decision="pending",
+            goal_contract_json=json.dumps({
+                "target_node_ids": ["project"],
+                "required_node_ids": ["foundation", "project", "review"],
+                "optional_node_ids": [],
+                "completion_threshold": 0.66,
+            }),
+        )
+        session.add(path)
+        session.flush()
+        session.add_all([
+            LearningPathNode(path_id=path.id, knowledge_node_id="foundation", order_index=0, status="passed"),
+            LearningPathNode(path_id=path.id, knowledge_node_id="project", order_index=1, status="passed"),
+            LearningPathNode(path_id=path.id, knowledge_node_id="review", order_index=2, status="active"),
+            StudentCourseProgress(
+                user_id=3,
+                course_id=4,
+                current_node_id=None,
+                completed_nodes_count=2,
+                total_nodes_count=3,
+                status="in_progress",
+            ),
+        ])
+        session.commit()
+
+        response = set_goal_completion_decision(
+            session,
+            user_id=3,
+            path_id=path.id,
+            decision="finish_at_threshold",
+        )
+        progress = session.query(StudentCourseProgress).filter_by(user_id=3, course_id=4).one()
+
+        self.assertEqual(response["goal_completion_decision"], "finish_at_threshold")
+        self.assertTrue(response["goal_coverage"]["threshold_met"])
+        self.assertFalse(response["goal_coverage"]["fully_completed"])
+        self.assertTrue(response["goal_coverage"]["goal_achieved"])
+        self.assertEqual(response["status"], "completed")
+        self.assertEqual(progress.status, "completed")
+        self.assertIsNone(progress.current_node_id)
+
     def test_path_response_exposes_personalized_node_fields(self):
         from app.models.learning_path import LearningPath, LearningPathNode
         from app.services.path_planner import _build_path_response

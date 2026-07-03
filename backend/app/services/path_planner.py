@@ -1086,6 +1086,33 @@ def evaluate_branch(db: Session, user_id: int, branch_id: int, result: str) -> d
     return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
 
 
+def set_goal_completion_decision(db: Session, user_id: int, path_id: int, decision: str) -> dict:
+    """Persist the student's threshold completion decision for a goal path."""
+    path = db.get(LearningPath, path_id)
+    if not path or path.user_id != user_id:
+        return {"error": "Path not found", "status": "not_found"}
+    if decision not in {GOAL_DECISION_CONTINUE_TO_FULL, GOAL_DECISION_FINISH_AT_THRESHOLD}:
+        return {"error": f"Invalid decision: {decision}", "status": "invalid_decision"}
+    if not _path_has_goal_contract(path):
+        return {"error": "Path has no learning goal contract", "status": "missing_goal_contract"}
+
+    nodes = _get_path_nodes(db, path.id)
+    current_coverage = _goal_coverage_for_nodes(path, nodes)
+    if not current_coverage.get("threshold_met"):
+        return {"error": "Learning goal threshold has not been met", "status": "threshold_not_met"}
+
+    path.goal_completion_decision = decision
+    if decision == GOAL_DECISION_FINISH_AT_THRESHOLD or current_coverage.get("fully_completed"):
+        path.status = "completed"
+    else:
+        path.status = "active"
+
+    _refresh_goal_coverage(db, path, nodes)
+    _update_progress_counts(db, user_id, path)
+    db.commit()
+    return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
+
+
 def get_course_progress(db: Session, user_id: int, course_id: int) -> dict:
     """Return course progress."""
     progress = db.execute(
@@ -1349,6 +1376,7 @@ def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPa
         "goal_id": path.goal_id,
         "goal_contract": goal_contract,
         "goal_coverage": goal_coverage,
+        "goal_completion_decision": getattr(path, "goal_completion_decision", None) or GOAL_DECISION_PENDING,
         "summary": summary,
         "created_at": path.created_at.isoformat() if path.created_at else None,
     }
@@ -1472,6 +1500,16 @@ def _update_progress_counts(db: Session, user_id: int, path):
         completed_nodes = [node for node in counted_nodes if node.status in ("passed", "completed", "branch_passed")]
         progress.completed_nodes_count = len(completed_nodes)
         progress.total_nodes_count = len(counted_nodes)
+
+        finished_at_threshold = (
+            _path_has_goal_contract(path)
+            and getattr(path, "goal_completion_decision", None) == GOAL_DECISION_FINISH_AT_THRESHOLD
+        )
+        if finished_at_threshold:
+            progress.current_node_id = None
+            progress.status = "completed"
+            progress.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            return
 
         active = [node for node in counted_nodes if node.status == "active"]
         progress.current_node_id = active[0].id if active else None
