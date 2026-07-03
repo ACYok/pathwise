@@ -22,6 +22,7 @@ import {
   getCourseProgress,
   getCurrentPath,
   planPath,
+  setGoalCompletionDecision,
   type CourseProgress,
   type LearningPath,
   type PathNode,
@@ -52,7 +53,8 @@ const completedNodes = computed(() =>
   path.value?.nodes.filter((node) => isCompletedLearningNode(node)) || [],
 );
 const currentNode = computed(() => {
-  if (path.value?.goal_coverage?.goal_achieved) return null;
+  if (path.value?.goal_coverage?.fully_completed) return null;
+  if (path.value?.goal_completion_decision === "finish_at_threshold") return null;
   return path.value?.nodes.find((node) => node.status === "active" || node.status === "branching")
     || path.value?.nodes.find((node) => node.status !== "locked" && !isCompletedLearningNode(node))
     || null;
@@ -63,6 +65,11 @@ const requiredCompletedCount = computed(() => goalProgress.value.requiredComplet
 const goalPendingCount = computed(() => goalProgress.value.pendingRequired);
 const optionalSupplementCount = computed(() => goalProgress.value.optionalCount);
 const goalAchieved = computed(() => goalProgress.value.goalAchieved);
+const thresholdPercent = computed(() => goalProgress.value.thresholdPercent);
+const thresholdMet = computed(() => goalProgress.value.thresholdMet);
+const fullyCompleted = computed(() => goalProgress.value.fullyCompleted);
+const remainingRequiredCount = computed(() => goalProgress.value.remainingRequiredCount);
+const needsCompletionDecision = computed(() => goalProgress.value.needsCompletionDecision);
 const optionalNodeNames = computed(() => goalProgress.value.optionalNodeNames);
 const optionalNodesNotice = computed(() => {
   if (!optionalNodeNames.value.length) return "本次目标内没有剩余必学节点，后续内容可按兴趣自主拓展。";
@@ -71,6 +78,14 @@ const optionalNodesNotice = computed(() => {
 const goalAchievedDescription = computed(() => {
   const goal = goalProgress.value.goalText ? `「${goalProgress.value.goalText}」` : "本次学习目标";
   return `你已满足${goal}，目标内必学节点已经完成。${optionalNodesNotice.value}`;
+});
+const goalProgressHint = computed(() => {
+  if (fullyCompleted.value) return "目标内任务已全部完成，后续内容可作为拓展或复习。";
+  if (needsCompletionDecision.value) {
+    return `已达到本次目标阈值 ${thresholdPercent.value}%，还剩 ${remainingRequiredCount.value} 个目标内任务可冲刺 100%。`;
+  }
+  if (thresholdMet.value) return `已达到本次目标阈值 ${thresholdPercent.value}%，正在继续完成 100%。`;
+  return `距离本次目标阈值 ${thresholdPercent.value}% 还差 ${goalPendingCount.value} 个目标内任务。`;
 });
 const primaryActionText = computed(() => goalAchieved.value ? "回顾达成节点" : currentNode.value ? "继续学习" : "回顾已学");
 const currentPanelTitle = computed(() => goalAchieved.value ? "目标达成" : "当前学习");
@@ -315,6 +330,25 @@ async function handleAdjust() {
   }
 }
 
+async function handleGoalDecision(decision: "continue_to_full" | "finish_at_threshold") {
+  if (!path.value) return;
+  loading.value = true;
+  try {
+    const { data } = await setGoalCompletionDecision(path.value.id, decision);
+    if (data.code === 0 && data.data) {
+      path.value = data.data;
+      message.success(decision === "continue_to_full" ? "已继续冲刺 100%" : "已按当前达标状态结束目标");
+      await fetchAll();
+    } else {
+      message.error(data.message || "目标状态更新失败");
+    }
+  } catch {
+    message.error("目标状态更新失败");
+  } finally {
+    loading.value = false;
+  }
+}
+
 watch(courseId, async (value) => {
   if (!value) return;
   courseStore.setActiveCourse(value);
@@ -360,7 +394,15 @@ onMounted(async () => {
         <section class="stats-card surface">
           <div class="stat progress-stat">
             <div class="stat-icon green"><ApartmentOutlined /></div>
-            <div><span>目标达成度</span><strong>{{ progressPercent }}%</strong></div>
+            <div>
+              <span>目标达成度</span>
+              <strong>{{ progressPercent }}%</strong>
+              <small class="goal-progress-hint">{{ goalProgressHint }}</small>
+              <div v-if="needsCompletionDecision" class="goal-decision-actions">
+                <a-button size="small" type="primary" @click="handleGoalDecision('continue_to_full')">继续完成 100%</a-button>
+                <a-button size="small" @click="handleGoalDecision('finish_at_threshold')">按当前达标结束</a-button>
+              </div>
+            </div>
             <div class="mini-progress"><i :style="{ width: `${progressPercent}%` }" /></div>
           </div>
           <div class="stat"><div class="stat-icon green"><CheckCircleFilled /></div><div><span>已达成</span><strong>{{ requiredCompletedCount }}</strong></div></div>
@@ -564,6 +606,8 @@ onMounted(async () => {
 .progress-stat { padding-bottom: 10px; }
 .mini-progress { position: absolute; left: 24px; right: 24px; bottom: 0; height: 5px; border-radius: 5px; background: #e7ece9; overflow: hidden; }
 .mini-progress i { display: block; height: 100%; background: #168653; border-radius: inherit; }
+.goal-progress-hint { display: block; max-width: 280px; margin-top: 4px; color: #5f6d65; font-size: 12px; line-height: 1.45; }
+.goal-decision-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .dashboard-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; }
 .graph-card, .diagnosis-card { padding: 20px; }.current-card, .milestone-card { padding: 20px; }
 .section-head { justify-content: space-between; margin-bottom: 12px; }
