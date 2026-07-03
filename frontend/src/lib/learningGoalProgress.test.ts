@@ -83,6 +83,12 @@ describe("getLearningGoalProgress", () => {
       optionalCount: 1,
       goalAchieved: false,
       goalText: "finish project",
+      thresholdPercent: 100,
+      thresholdMet: false,
+      fullyCompleted: false,
+      remainingRequiredCount: 1,
+      completionDecision: "pending",
+      needsCompletionDecision: false,
       optionalNodeNames: ["期末冲刺"],
     });
   });
@@ -101,6 +107,46 @@ describe("getLearningGoalProgress", () => {
       optionalCount: 0,
       goalAchieved: false,
       optionalNodeNames: [],
+    });
+  });
+
+  it("reports threshold-met progress separately from full completion", () => {
+    const learningPath = path({
+      status: "active",
+      nodes: [node("passed"), node("passed"), node("active")],
+      goal_completion_decision: "pending",
+      goal_contract: {
+        goal_id: 7,
+        goal_text: "完成项目目标",
+        target_node_ids: ["project"],
+        required_node_ids: ["foundation", "project", "review"],
+        optional_node_ids: [],
+        evidence: "threshold test",
+        completion_threshold: 0.66,
+      },
+      goal_coverage: {
+        required_completed_count: 2,
+        required_total_count: 3,
+        target_completed_count: 1,
+        target_total_count: 1,
+        coverage_percent: 67,
+        threshold_percent: 66,
+        threshold_met: true,
+        fully_completed: false,
+        remaining_required_count: 1,
+        completion_decision: "pending",
+        goal_achieved: false,
+      },
+    });
+
+    expect(getLearningGoalProgress(learningPath)).toMatchObject({
+      progressPercent: 67,
+      thresholdPercent: 66,
+      thresholdMet: true,
+      fullyCompleted: false,
+      remainingRequiredCount: 1,
+      needsCompletionDecision: true,
+      goalAchieved: false,
     });
   });
 
@@ -139,6 +185,12 @@ describe("getLearningGoalProgress", () => {
       pendingRequired: 0,
       optionalCount: 2,
       goalAchieved: true,
+      thresholdPercent: 100,
+      thresholdMet: true,
+      fullyCompleted: true,
+      remainingRequiredCount: 0,
+      completionDecision: "pending",
+      needsCompletionDecision: false,
       goalText: "完成项目入门目标",
       optionalNodeNames: ["期末刷题", "拓展项目"],
     });
