@@ -18,6 +18,7 @@ class LearningPath(Base):
     goal_id = Column(Integer, nullable=True, index=True)
     goal_contract_json = Column(Text, nullable=True)
     goal_coverage_json = Column(Text, nullable=True)
+    goal_completion_decision = Column(String(30), default="pending")
     path_version = Column(Integer, default=1)  # 路径版本号，每次调整递增
     created_at = Column(DateTime, server_default=func.now())
 
@@ -48,6 +49,8 @@ def ensure_learning_path_schema(engine: Engine) -> None:
             path_statements.append("ALTER TABLE learning_path ADD COLUMN goal_contract_json TEXT")
         if "goal_coverage_json" not in path_columns:
             path_statements.append("ALTER TABLE learning_path ADD COLUMN goal_coverage_json TEXT")
+        if "goal_completion_decision" not in path_columns:
+            path_statements.append("ALTER TABLE learning_path ADD COLUMN goal_completion_decision VARCHAR(30) DEFAULT 'pending'")
         with engine.begin() as conn:
             for statement in path_statements:
                 conn.execute(text(statement))

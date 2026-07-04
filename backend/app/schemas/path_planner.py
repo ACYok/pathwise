@@ -53,6 +53,10 @@ class EvaluateBranchRequest(BaseModel):
     result: str = Field(default="passed", description="评价结果: passed 或 need_reinforce")
 
 
+class GoalCompletionDecisionRequest(BaseModel):
+    decision: str = Field(..., description="continue_to_full or finish_at_threshold")
+
+
 class PathAdjustmentItem(BaseModel):
     """单条调整动作。"""
     action: str  # skip / insert / reorder / deepen / compress
@@ -97,6 +101,11 @@ class GoalCoverageData(BaseModel):
     target_completed_count: int = 0
     target_total_count: int = 0
     coverage_percent: int = 0
+    threshold_percent: int = 80
+    threshold_met: bool = False
+    fully_completed: bool = False
+    remaining_required_count: int = 0
+    completion_decision: str = "pending"
     goal_achieved: bool = False
 
 class PathData(BaseModel):
@@ -110,6 +119,7 @@ class PathData(BaseModel):
     goal_id: int | None = None
     goal_contract: GoalContractData | None = None
     goal_coverage: GoalCoverageData | None = None
+    goal_completion_decision: str = "pending"
     summary: str = ""
     created_at: datetime | None = None
 

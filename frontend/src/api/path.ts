@@ -93,6 +93,11 @@ export interface GoalCoverage {
   target_completed_count: number;
   target_total_count: number;
   coverage_percent: number;
+  threshold_percent?: number;
+  threshold_met?: boolean;
+  fully_completed?: boolean;
+  remaining_required_count?: number;
+  completion_decision?: "pending" | "continue_to_full" | "finish_at_threshold" | string;
   goal_achieved: boolean;
 }
 export interface LearningPath {
@@ -106,6 +111,7 @@ export interface LearningPath {
   goal_id?: number | null;
   goal_contract?: GoalContract | null;
   goal_coverage?: GoalCoverage | null;
+  goal_completion_decision?: "pending" | "continue_to_full" | "finish_at_threshold" | string;
   path_version: number;
   summary: string;
   created_at: string | null;
@@ -173,6 +179,13 @@ export function getCurrentPath(courseId: number) {
 
 export function getPathDetail(pathId: number) {
   return client.get<ApiResponse<LearningPath>>(`/api/path/${pathId}`);
+}
+
+export function setGoalCompletionDecision(
+  pathId: number,
+  decision: "continue_to_full" | "finish_at_threshold",
+) {
+  return client.post<ApiResponse<LearningPath>>(`/api/path/${pathId}/goal-decision`, { decision });
 }
 
 export function completeNode(nodeId: number) {

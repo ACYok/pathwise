@@ -25,6 +25,15 @@ INITIAL_CONFIRMED_NODES = 4
 
 _CANDIDATE_TEXT_LIMIT = 240
 
+GOAL_DECISION_PENDING = "pending"
+GOAL_DECISION_CONTINUE_TO_FULL = "continue_to_full"
+GOAL_DECISION_FINISH_AT_THRESHOLD = "finish_at_threshold"
+GOAL_COMPLETION_DECISIONS = {
+    GOAL_DECISION_PENDING,
+    GOAL_DECISION_CONTINUE_TO_FULL,
+    GOAL_DECISION_FINISH_AT_THRESHOLD,
+}
+
 def _graph_node_map(graph_data: dict) -> dict[str, dict]:
     return {
         node.get("id", ""): node
@@ -236,13 +245,27 @@ def _goal_coverage_for_nodes(path: LearningPath, nodes: list[LearningPathNode]) 
     target_completed = len(target_ids & completed_ids)
     target_total = len(target_ids)
     coverage_percent = round((required_completed / required_total) * 100) if required_total else 0
-    goal_achieved = bool(required_total and required_completed == required_total and target_completed == target_total)
+    raw_threshold = contract.get("completion_threshold")
+    threshold = float(raw_threshold if raw_threshold is not None else 1)
+    threshold = min(1.0, max(0.0, threshold))
+    threshold_percent = round(threshold * 100)
+    threshold_met = bool(required_total and coverage_percent >= threshold_percent)
+    fully_completed = bool(required_total and required_completed == required_total)
+    decision = getattr(path, "goal_completion_decision", None) or GOAL_DECISION_PENDING
+    if decision not in GOAL_COMPLETION_DECISIONS:
+        decision = GOAL_DECISION_PENDING
+    goal_achieved = fully_completed or (threshold_met and decision == GOAL_DECISION_FINISH_AT_THRESHOLD)
     return {
         "required_completed_count": required_completed,
         "required_total_count": required_total,
         "target_completed_count": target_completed,
         "target_total_count": target_total,
         "coverage_percent": coverage_percent,
+        "threshold_percent": threshold_percent,
+        "threshold_met": threshold_met,
+        "fully_completed": fully_completed,
+        "remaining_required_count": max(0, required_total - required_completed),
+        "completion_decision": decision,
         "goal_achieved": goal_achieved,
     }
 
@@ -1063,6 +1086,33 @@ def evaluate_branch(db: Session, user_id: int, branch_id: int, result: str) -> d
     return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
 
 
+def set_goal_completion_decision(db: Session, user_id: int, path_id: int, decision: str) -> dict:
+    """Persist the student's threshold completion decision for a goal path."""
+    path = db.get(LearningPath, path_id)
+    if not path or path.user_id != user_id:
+        return {"error": "Path not found", "status": "not_found"}
+    if decision not in {GOAL_DECISION_CONTINUE_TO_FULL, GOAL_DECISION_FINISH_AT_THRESHOLD}:
+        return {"error": f"Invalid decision: {decision}", "status": "invalid_decision"}
+    if not _path_has_goal_contract(path):
+        return {"error": "Path has no learning goal contract", "status": "missing_goal_contract"}
+
+    nodes = _get_path_nodes(db, path.id)
+    current_coverage = _goal_coverage_for_nodes(path, nodes)
+    if not current_coverage.get("threshold_met"):
+        return {"error": "Learning goal threshold has not been met", "status": "threshold_not_met"}
+
+    path.goal_completion_decision = decision
+    if decision == GOAL_DECISION_FINISH_AT_THRESHOLD or current_coverage.get("fully_completed"):
+        path.status = "completed"
+    else:
+        path.status = "active"
+
+    _refresh_goal_coverage(db, path, nodes)
+    _update_progress_counts(db, user_id, path)
+    db.commit()
+    return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
+
+
 def get_course_progress(db: Session, user_id: int, course_id: int) -> dict:
     """Return course progress."""
     progress = db.execute(
@@ -1121,7 +1171,7 @@ def _pass_node(db: Session, user_id: int, node: LearningPathNode, path) -> dict:
 
     current_nodes = _get_path_nodes(db, path.id)
     coverage = _refresh_goal_coverage(db, path, current_nodes)
-    if _path_has_goal_contract(path) and coverage.get("goal_achieved"):
+    if _path_has_goal_contract(path) and coverage.get("fully_completed"):
         path.status = "completed"
         db.flush()
         _update_progress_counts(db, user_id, path)
@@ -1326,6 +1376,7 @@ def _build_path_response(db: Session, path: LearningPath, nodes: list[LearningPa
         "goal_id": path.goal_id,
         "goal_contract": goal_contract,
         "goal_coverage": goal_coverage,
+        "goal_completion_decision": getattr(path, "goal_completion_decision", None) or GOAL_DECISION_PENDING,
         "summary": summary,
         "created_at": path.created_at.isoformat() if path.created_at else None,
     }
@@ -1449,6 +1500,16 @@ def _update_progress_counts(db: Session, user_id: int, path):
         completed_nodes = [node for node in counted_nodes if node.status in ("passed", "completed", "branch_passed")]
         progress.completed_nodes_count = len(completed_nodes)
         progress.total_nodes_count = len(counted_nodes)
+
+        finished_at_threshold = (
+            _path_has_goal_contract(path)
+            and getattr(path, "goal_completion_decision", None) == GOAL_DECISION_FINISH_AT_THRESHOLD
+        )
+        if finished_at_threshold:
+            progress.current_node_id = None
+            progress.status = "completed"
+            progress.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            return
 
         active = [node for node in counted_nodes if node.status == "active"]
         progress.current_node_id = active[0].id if active else None

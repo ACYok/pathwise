@@ -10,6 +10,12 @@ export interface LearningGoalProgressSummary {
   goalAchieved: boolean;
   goalText?: string;
   optionalNodeNames: string[];
+  thresholdPercent: number;
+  thresholdMet: boolean;
+  fullyCompleted: boolean;
+  remainingRequiredCount: number;
+  completionDecision: string;
+  needsCompletionDecision: boolean;
 }
 
 const emptyProgress: LearningGoalProgressSummary = {
@@ -20,6 +26,12 @@ const emptyProgress: LearningGoalProgressSummary = {
   optionalCount: 0,
   goalAchieved: false,
   optionalNodeNames: [],
+  thresholdPercent: 100,
+  thresholdMet: false,
+  fullyCompleted: false,
+  remainingRequiredCount: 0,
+  completionDecision: "pending",
+  needsCompletionDecision: false,
 };
 
 function candidateName(candidate: CandidateNode): string {
@@ -61,6 +73,12 @@ export function getLearningGoalProgress(path: LearningPath | null | undefined): 
       : 0;
   const optionalNodeNames = getOptionalNodeNames(path);
   const optionalCount = path.goal_contract?.optional_node_ids?.length ?? path.candidate_nodes?.length ?? 0;
+  const thresholdPercent = path.goal_coverage?.threshold_percent ?? Math.round((path.goal_contract?.completion_threshold ?? 1) * 100);
+  const thresholdMet = path.goal_coverage?.threshold_met ?? (requiredTotal > 0 && progressPercent >= thresholdPercent);
+  const fullyCompleted = path.goal_coverage?.fully_completed ?? (requiredTotal > 0 && requiredCompleted >= requiredTotal);
+  const remainingRequiredCount = path.goal_coverage?.remaining_required_count ?? Math.max(0, requiredTotal - requiredCompleted);
+  const completionDecision = path.goal_coverage?.completion_decision || path.goal_completion_decision || "pending";
+  const needsCompletionDecision = thresholdMet && !fullyCompleted && completionDecision === "pending";
 
   return {
     progressPercent,
@@ -71,5 +89,11 @@ export function getLearningGoalProgress(path: LearningPath | null | undefined): 
     goalAchieved: Boolean(path.goal_coverage?.goal_achieved),
     goalText: path.goal_contract?.goal_text || undefined,
     optionalNodeNames,
+    thresholdPercent,
+    thresholdMet,
+    fullyCompleted,
+    remainingRequiredCount,
+    completionDecision,
+    needsCompletionDecision,
   };
 }
