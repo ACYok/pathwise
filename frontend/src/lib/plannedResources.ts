@@ -42,6 +42,19 @@ export function buildPlannedResourceTabs<T extends PlannedResourceTab>(tabs: T[]
   return plannedTabs.length ? plannedTabs : tabs;
 }
 
+export function buildNodeResourceTabs<T extends PlannedResourceTab>(
+  tabs: T[],
+  resourcePlan?: string[] | null,
+  reinforcementTab?: T | null,
+): T[] {
+  const plannedTabs = buildPlannedResourceTabs(tabs, resourcePlan);
+  if (!reinforcementTab) return plannedTabs;
+  return [
+    reinforcementTab,
+    ...plannedTabs.filter((tab) => tab.key !== reinforcementTab.key),
+  ];
+}
+
 export function orderResourcesByPlan<T extends PlannedResourceItem>(items: T[], resourcePlan?: string[] | null): T[] {
   const plan = normalizedPlan(resourcePlan);
   if (!plan.length) return items;
@@ -55,6 +68,14 @@ export function orderResourcesByPlan<T extends PlannedResourceItem>(items: T[], 
 
 export function firstPlannedResourceType(tabs: PlannedResourceTab[], resourcePlan?: string[] | null): string {
   return buildPlannedResourceTabs(tabs, resourcePlan)[0]?.key || "doc";
+}
+
+export function firstNodeResourceTab(
+  tabs: PlannedResourceTab[],
+  resourcePlan?: string[] | null,
+  reinforcementTab?: PlannedResourceTab | null,
+): string {
+  return buildNodeResourceTabs(tabs, resourcePlan, reinforcementTab)[0]?.key || "doc";
 }
 
 function appendResourceRows(

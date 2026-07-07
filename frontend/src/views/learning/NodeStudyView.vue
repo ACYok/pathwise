@@ -15,6 +15,7 @@ import {
   ReadOutlined,
   SafetyCertificateOutlined,
   SyncOutlined,
+  ThunderboltOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons-vue";
 import { message } from "ant-design-vue";
@@ -52,9 +53,9 @@ import {
 } from "@/lib/assessmentTutoring";
 import { isReviewModeRequested, type NodeStudyStage } from "@/lib/learningNodeMode";
 import {
-  buildPlannedResourceTabs,
+  buildNodeResourceTabs,
   buildResourcePreferenceRows,
-  firstPlannedResourceType,
+  firstNodeResourceTab,
   orderResourcesByPlan,
   type ResourceFilterResult,
 } from "@/lib/plannedResources";
@@ -116,7 +117,12 @@ const allResourceTabs = [
   { key: "quiz", label: "练习题", icon: FormOutlined },
   { key: "code", label: "代码案例", icon: CodeOutlined },
 ];
-const resourceTabs = computed(() => buildPlannedResourceTabs(allResourceTabs, node.value?.resource_plan || []));
+const reinforcementResourceTab = { key: "reinforcement", label: "个性化巩固材料", icon: ThunderboltOutlined };
+const resourceTabs = computed(() => buildNodeResourceTabs(
+  allResourceTabs,
+  node.value?.resource_plan || [],
+  isBranch.value ? reinforcementResourceTab : null,
+));
 
 const categoryLabels: Record<string, string> = {
   concept: "概念",
@@ -648,7 +654,11 @@ onMounted(async () => {
         nodeId: found.id,
         nodeName: found.knowledge_node_name,
       });
-      activeResource.value = firstPlannedResourceType(allResourceTabs, found.resource_plan || []);
+      activeResource.value = firstNodeResourceTab(
+        allResourceTabs,
+        found.resource_plan || [],
+        isBranch.value ? reinforcementResourceTab : null,
+      );
       await Promise.all([
         isReviewMode.value ? fetchReviewResources() : fetchResources(),
         !isReviewMode.value && isBranch.value ? loadBranchContent() : Promise.resolve(),
@@ -786,11 +796,12 @@ onBeforeUnmount(() => {
                 </span>
               </div>
               <div class="concept-content">
-                <div v-if="isBranch && branchContent" class="branch-material">
+                <div v-if="activeResource === 'reinforcement'" class="branch-material branch-material-tab">
                   <h3>个性化巩固材料</h3>
-                  <div v-html="renderMarkdown(branchContent)" />
+                  <div v-if="branchContent" v-html="renderMarkdown(branchContent)" />
+                  <p v-else>个性化巩固材料正在准备中，请稍后刷新或继续查看其他资源。</p>
                 </div>
-                <a-spin v-if="resourcesLoading" tip="正在生成个性化学习资源..." class="resource-loading" />
+                <a-spin v-else-if="resourcesLoading" tip="正在生成个性化学习资源..." class="resource-loading" />
                 <div v-else-if="showVideoGenerationFeedback" :class="['resource-placeholder', 'video-feedback', videoGenerationFeedback.kind]">
                   <VideoCameraOutlined />
                   <h3>{{ videoGenerationFeedback.title }}</h3>

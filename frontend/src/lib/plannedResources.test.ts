@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildPlannedResourceTabs, buildResourcePreferenceRows, orderResourcesByPlan } from "./plannedResources";
+import {
+  buildNodeResourceTabs,
+  buildPlannedResourceTabs,
+  buildResourcePreferenceRows,
+  firstNodeResourceTab,
+  orderResourcesByPlan,
+} from "./plannedResources";
 
 const tabs = [
   { key: "doc", label: "Doc" },
@@ -43,6 +49,25 @@ describe("planned resources", () => {
       "quiz",
       "code",
     ]);
+  });
+
+  it("promotes reinforcement material to its own resource tab", () => {
+    const reinforcementTab = { key: "reinforcement", label: "Reinforcement" };
+
+    expect(buildNodeResourceTabs(tabs, ["video", "doc"], reinforcementTab).map((tab) => tab.key)).toEqual([
+      "reinforcement",
+      "video",
+      "doc",
+    ]);
+    expect(firstNodeResourceTab(tabs, ["video", "doc"], reinforcementTab)).toBe("reinforcement");
+  });
+
+  it("does not add a reinforcement tab for normal resources", () => {
+    expect(buildNodeResourceTabs(tabs, ["video", "doc"]).map((tab) => tab.key)).toEqual([
+      "video",
+      "doc",
+    ]);
+    expect(firstNodeResourceTab(tabs, ["video", "doc"])).toBe("video");
   });
 
   it("builds rows that expose recommended, weakened, and skipped resource types", () => {
