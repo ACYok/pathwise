@@ -28,7 +28,7 @@ import {
   type NodeEvaluationResult,
   type QuizResult,
 } from "@/api/assessment";
-import { generateClassroom, getClassroomUrl, pollClassroomJob } from "@/api/openmaic";
+import { generateClassroom, pollClassroomJob, resolveClassroomUrl } from "@/api/openmaic";
 import {
   generateResources,
   getGenerationStatus,
@@ -523,7 +523,7 @@ async function ensureClassroom() {
         if (!job.done) return;
         clearClassroomPoll();
         if (job.status === "succeeded" && job.result) {
-          classroomUrl.value = job.result.url || getClassroomUrl(job.result.classroomId);
+          classroomUrl.value = resolveClassroomUrl(job.result);
           await saveOpenmaicClassroomResource({
             knowledge_node_id: currentNode.knowledge_node_id,
             course_id: courseId.value,

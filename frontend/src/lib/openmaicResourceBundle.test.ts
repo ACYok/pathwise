@@ -34,6 +34,22 @@ describe("openmaic resource bundle", () => {
     expect(findOpenmaicClassroomResource([resource])?.id).toBe(10);
   });
 
+  it("does not treat a normal resource URL as a reusable OpenMAIC classroom", () => {
+    const resource = {
+      ...baseResource,
+      id: 11,
+      resource_type: "doc",
+      title: "Doc with URL metadata",
+      content: "http://localhost:3000/classroom/class-1",
+      metadata_json: {
+        classroom_url: "http://localhost:3000/classroom/class-1",
+      },
+    };
+
+    expect(getOpenmaicClassroomUrl(resource)).toBe("");
+    expect(findOpenmaicClassroomResource([resource])).toBeNull();
+  });
+
   it("packages existing agent resources for OpenMAIC without feeding the classroom resource back into itself", () => {
     const bundle = buildOpenmaicResourceBundle({
       nodeName: "Binary Search",

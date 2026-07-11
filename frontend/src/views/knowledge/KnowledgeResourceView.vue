@@ -11,6 +11,7 @@ import {
 import { getResourceById, recordResourceLearningEvent, type ResourceItem } from "@/api/resource";
 import { renderMarkdown } from "@/utils/markdown";
 import { getResourceVideoUrl } from "@/utils/resourceMedia";
+import { getOpenmaicClassroomUrl } from "@/lib/openmaicResourceBundle";
 import MindMapViewer from "@/components/resource/MindMapViewer.vue";
 import QuizViewer from "@/components/resource/QuizViewer.vue";
 
@@ -29,6 +30,7 @@ const TYPE_CONFIG: Record<string, { label: string; color: string }> = {
   quiz:     { label: "题库",     color: "#7c5cbf" },
   code:     { label: "代码",     color: "#e07b39" },
   video:    { label: "视频",     color: "#2e9e9e" },
+  openmaic_classroom: { label: "AI 课堂", color: "#168653" },
 };
 
 const DIFFICULTY_CONFIG: Record<string, { label: string; color: string }> = {
@@ -40,6 +42,7 @@ const DIFFICULTY_CONFIG: Record<string, { label: string; color: string }> = {
 const AGENT_NAME_MAP: Record<string, string> = {
   doc: "文档Agent", mindmap: "思维导图Agent",
   quiz: "题库Agent", code: "代码Agent", video: "视频Agent",
+  openmaic_classroom: "OpenMAIC",
 };
 
 function getTypeConfig(type: string) {
@@ -152,6 +155,19 @@ onMounted(() => fetchResource());
               <p>视频正在生成中</p>
             </template>
           </div>
+          <div v-else-if="resource.resource_type === 'openmaic_classroom'" class="rdr-classroom">
+            <iframe
+              v-if="getOpenmaicClassroomUrl(resource)"
+              :src="getOpenmaicClassroomUrl(resource)"
+              title="AI 课堂"
+              allow="microphone; camera"
+              allowfullscreen
+            />
+            <div v-else class="rdr-classroom-empty">
+              <PlayCircleOutlined style="font-size: 56px; color: #168653; margin-bottom: 16px;" />
+              <p>AI 课堂链接不可用</p>
+            </div>
+          </div>
           <div v-else class="rdr-markdown" v-html="renderMarkdown(resource.content || '')" />
         </div>
 
@@ -208,6 +224,9 @@ onMounted(() => fetchResource());
 .rdr-video { text-align:center; padding:18px; }
 .rdr-video video { width:100%; max-height:520px; border-radius:12px; background:#0f1c16; }
 .rdr-video p { color:#6b5e4a; font-size:16px; margin:0 0 20px; font-weight:600; }
+.rdr-classroom { min-height:560px; overflow:hidden; border:1px solid #dce5e0; border-radius:12px; background:#f8fbf9; }
+.rdr-classroom iframe { width:100%; height:560px; border:0; display:block; }
+.rdr-classroom-empty { min-height:560px; display:flex; flex-direction:column; align-items:center; justify-content:center; color:#168653; text-align:center; }
 
 .rdr-markdown { line-height:1.95; font-size:15.5px; color:#2c2416; }
 .rdr-markdown :deep(h1),.rdr-markdown :deep(h2),.rdr-markdown :deep(h3) { margin-top:28px; margin-bottom:14px; color:#2c2416; }

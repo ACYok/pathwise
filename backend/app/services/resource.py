@@ -685,10 +685,6 @@ def save_openmaic_classroom_resource(
     resource = existing_items[0] if existing_items else None
     for stale_resource in existing_items[1:]:
         stale_resource.status = "archived"
-    if resource is not None:
-        db.commit()
-        db.refresh(resource)
-        return _serialize_resource_item(resource)
 
     metadata = {
         "classroom_id": classroom_id,
@@ -702,18 +698,21 @@ def save_openmaic_classroom_resource(
     }
 
     title = f"{node_name or knowledge_node_id} AI 互动课堂"
-    resource = ResourceItem(
-        knowledge_node_id=knowledge_node_id,
-        course_id=course_id,
-        resource_type=OPENMAIC_CLASSROOM_RESOURCE_TYPE,
-        title=title,
-        content=classroom_url,
-        metadata_json=metadata,
-        status="published",
-        version=1,
-        source_model="OpenMAIC",
-    )
-    db.add(resource)
+    if resource is None:
+        resource = ResourceItem(
+            knowledge_node_id=knowledge_node_id,
+            course_id=course_id,
+            resource_type=OPENMAIC_CLASSROOM_RESOURCE_TYPE,
+            status="published",
+        )
+        db.add(resource)
+
+    resource.title = title
+    resource.content = classroom_url
+    resource.metadata_json = metadata
+    resource.status = "published"
+    resource.source_model = "OpenMAIC"
+    resource.version = (resource.version or 0) + 1
 
     db.commit()
     db.refresh(resource)

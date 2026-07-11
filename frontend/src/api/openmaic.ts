@@ -99,3 +99,10 @@ export async function pollClassroomJob(jobId: string): Promise<ClassroomJob> {
 export function getClassroomUrl(classroomId: string): string {
   return `${OPENMAIC_BASE}/classroom/${classroomId}`;
 }
+
+export function resolveClassroomUrl(result: Pick<ClassroomJobResult, "classroomId" | "url">): string {
+  const url = result.url?.trim();
+  if (!url) return getClassroomUrl(result.classroomId);
+  if (url.startsWith("http://") || url.startsWith("https://")) return url;
+  return new URL(url, OPENMAIC_BASE).toString();
+}

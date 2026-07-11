@@ -31,9 +31,10 @@ const TYPE_CONFIG: Record<string, { label: string; color: string }> = {
   quiz:     { label: "题库",     color: "#7c5cbf" },
   code:     { label: "代码",     color: "#e07b39" },
   video:    { label: "视频",     color: "#2e9e9e" },
+  openmaic_classroom: { label: "AI 课堂", color: "#168653" },
 };
 
-const TYPE_ORDER = ["doc", "mindmap", "quiz", "code", "video"];
+const TYPE_ORDER = ["doc", "mindmap", "quiz", "code", "video", "openmaic_classroom"];
 
 const filterTabs = computed(() => {
   const counts: Record<string, number> = {};
@@ -72,6 +73,7 @@ const totalPages = computed(() => Math.max(1, Math.ceil(props.total / props.page
 const AGENT_NAME_MAP: Record<string, string> = {
   doc: "文档Agent", mindmap: "思维导图Agent",
   quiz: "题库Agent", code: "代码Agent", video: "视频Agent",
+  openmaic_classroom: "OpenMAIC",
 };
 const DIFFICULTY_CONFIG: Record<string, { label: string; color: string }> = {
   easy: { label: "简单", color: "#3d8c6e" },
@@ -168,6 +170,9 @@ function getCodePreview(c: string): string { return (c||"").split("\n").slice(0,
               </div>
               <div v-else-if="item.resource_type==='video'" class="pv-icon" :style="{ color: itemColor(item) }">
                 <PlayCircleOutlined /><span>教学视频</span>
+              </div>
+              <div v-else-if="item.resource_type==='openmaic_classroom'" class="pv-icon" :style="{ color: itemColor(item) }">
+                <PlayCircleOutlined /><span>AI 课堂</span>
               </div>
               <div v-else class="pv-icon" :style="{ color: itemColor(item) }">
                 <FileTextOutlined /><span>{{ itemLabel(item) }}</span>

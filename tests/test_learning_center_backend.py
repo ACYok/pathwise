@@ -165,7 +165,7 @@ def test_node_resources_backfill_openmaic_classroom_from_storage(tmp_path, monke
     assert row.content == "http://localhost:3000/classroom/J7h-iwOiFX"
 
 
-def test_save_openmaic_classroom_resource_reuses_existing_node_resource():
+def test_save_openmaic_classroom_resource_updates_existing_node_resource():
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
 
@@ -201,9 +201,12 @@ def test_save_openmaic_classroom_resource_reuses_existing_node_resource():
 
     assert first["id"] == second["id"]
     assert len(rows) == 1
-    assert second["content"] == "http://localhost:3000/classroom/class-1"
-    assert second["metadata_json"]["job_id"] == "job-1"
-    assert second["metadata_json"]["scenes_count"] == 5
+    assert second["content"] == "http://localhost:3000/classroom/class-2"
+    assert second["metadata_json"]["classroom_id"] == "class-2"
+    assert second["metadata_json"]["job_id"] == "job-2"
+    assert second["metadata_json"]["scenes_count"] == 6
+    assert second["metadata_json"]["source_resource_ids"] == [11, 12, 13]
+    assert rows[0].content == "http://localhost:3000/classroom/class-2"
 
 
 def test_generation_status_is_scoped_by_course():
