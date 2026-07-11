@@ -33,6 +33,7 @@ import {
   generateResources,
   getGenerationStatus,
   getNodeResources,
+  saveOpenmaicClassroomResource,
   type GenerationStatus,
   type ResourceItem,
 } from "@/api/resource";
@@ -59,6 +60,12 @@ import {
   orderResourcesByPlan,
   type ResourceFilterResult,
 } from "@/lib/plannedResources";
+import {
+  buildOpenmaicResourceBundle,
+  canStartOpenmaicClassroom,
+  findOpenmaicClassroomResource,
+  getOpenmaicClassroomUrl,
+} from "@/lib/openmaicResourceBundle";
 import { getLearningGoalProgress } from "@/lib/learningGoalProgress";
 import { useCourseStore } from "@/stores/course";
 import { useTutorContextStore } from "@/stores/tutor";
@@ -157,7 +164,14 @@ const progressPercent = computed(() => isReviewMode.value
     : Math.round(((stageIndex.value + 0.35) / stages.length) * 100),
 );
 const nextStageLabel = computed(() => stages[stageIndex.value + 1]?.label || "完成学习");
-const visibleStages = computed(() => isReviewMode.value ? stages.filter((stage) => stage.key === "concept") : stages);
+const classroomResource = computed(() => findOpenmaicClassroomResource(resources.value));
+const hasSavedClassroom = computed(() => Boolean(classroomResource.value || classroomUrl.value));
+const visibleStages = computed(() => {
+  if (!isReviewMode.value) return stages;
+  return hasSavedClassroom.value
+    ? stages.filter((stage) => stage.key === "concept" || stage.key === "classroom")
+    : stages.filter((stage) => stage.key === "concept");
+});
 const nodeStateLabel = computed(() => isReviewMode.value ? "\u56de\u987e\u4e2d" : "\u5b66\u4e60\u4e2d");
 const panelTitle = computed(() => isReviewMode.value ? "\u77e5\u8bc6\u5185\u5bb9\u56de\u987e" : stages[stageIndex.value]?.label || "\u6982\u5ff5\u5b66\u4e60");
 const panelDescription = computed(() => {
@@ -276,6 +290,11 @@ function getResource(type: string) {
   return resources.value.find((resource) => resource.resource_type === type);
 }
 
+function syncSavedClassroomUrl() {
+  const url = getOpenmaicClassroomUrl(classroomResource.value);
+  if (url) classroomUrl.value = url;
+}
+
 function renderedResource(resource?: ResourceItem) {
   if (!resource?.content) return "";
   return renderMarkdown(resource.content);
@@ -337,9 +356,14 @@ function clearResourcePoll() {
 
 async function refreshGeneratedResources() {
   if (!node.value || !courseId.value) return [];
-  const result = await getNodeResources(node.value.knowledge_node_id, courseId.value);
+  const result = await getNodeResources(
+    node.value.knowledge_node_id,
+    courseId.value,
+    node.value.knowledge_node_name,
+  );
   resourceFilter.value = result.data.data?.resource_filter || null;
   resources.value = orderResourcesByPlan(result.data.data?.resources || [], node.value?.resource_plan || []);
+  syncSavedClassroomUrl();
   return resources.value;
 }
 
@@ -465,13 +489,32 @@ function clearClassroomPoll() {
 }
 
 async function ensureClassroom() {
-  if (isReviewMode.value) return;
-  if (!node.value || classroomUrl.value || classroomLoading.value || isBranch.value) return;
+  syncSavedClassroomUrl();
+  if (classroomUrl.value) return;
+  const currentNode = node.value;
+  if (!canStartOpenmaicClassroom({
+    hasNode: Boolean(currentNode),
+    hasClassroomUrl: Boolean(classroomUrl.value),
+    classroomLoading: classroomLoading.value,
+    isReviewMode: isReviewMode.value,
+    isBranch: isBranch.value,
+  })) return;
+  if (!currentNode) return;
   classroomLoading.value = true;
   classroomError.value = false;
   classroomStatus.value = "正在创建个性化课堂...";
   try {
-    const { jobId } = await generateClassroom({ requirement: node.value.knowledge_node_name });
+    const bundle = buildOpenmaicResourceBundle({
+      nodeName: currentNode.knowledge_node_name,
+      resources: resources.value,
+      branchContent: branchContent.value,
+    });
+    const { jobId } = await generateClassroom({
+      requirement: currentNode.knowledge_node_name,
+      pdfContent: { text: bundle.text, images: [] },
+      language: "zh-CN",
+      agentMode: "generate",
+    });
     classroomStatus.value = "AI 正在准备演示内容...";
     classroomPoll = setInterval(async () => {
       try {
@@ -480,7 +523,18 @@ async function ensureClassroom() {
         if (!job.done) return;
         clearClassroomPoll();
         if (job.status === "succeeded" && job.result) {
-          classroomUrl.value = getClassroomUrl(job.result.classroomId);
+          classroomUrl.value = job.result.url || getClassroomUrl(job.result.classroomId);
+          await saveOpenmaicClassroomResource({
+            knowledge_node_id: currentNode.knowledge_node_id,
+            course_id: courseId.value,
+            node_name: currentNode.knowledge_node_name,
+            classroom_id: job.result.classroomId,
+            classroom_url: classroomUrl.value,
+            job_id: jobId,
+            scenes_count: job.result.scenesCount,
+            source_resource_ids: bundle.sourceResourceIds,
+          });
+          await refreshGeneratedResources();
         } else {
           classroomError.value = true;
         }
@@ -523,7 +577,7 @@ function applyRequestedStage() {
 }
 
 function enterStage(stage: StudyStage) {
-  if (isReviewMode.value && stage !== "concept") return;
+  if (isReviewMode.value && stage !== "concept" && !(stage === "classroom" && hasSavedClassroom.value)) return;
   const requestedIndex = stages.findIndex((item) => item.key === stage);
   const maxReachable = completedStages.value.size + 1;
   if (requestedIndex > maxReachable) {
@@ -838,12 +892,7 @@ onBeforeUnmount(() => {
 
             <template v-else-if="activeStage === 'classroom'">
               <div class="classroom-shell">
-                <div v-if="isBranch" class="classroom-empty">
-                  <ApartmentOutlined />
-                  <h3>巩固分支不需要重复进入 AI 课堂</h3>
-                  <p>完成个性化材料后可直接进入实践练习。</p>
-                </div>
-                <div v-else-if="classroomLoading" class="classroom-empty">
+                <div v-if="classroomLoading" class="classroom-empty">
                   <a-spin size="large" />
                   <h3>{{ classroomStatus }}</h3>
                   <p>AI 正在根据当前知识点生成互动演示。</p>

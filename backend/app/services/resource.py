@@ -5,6 +5,7 @@ import json
 import logging
 import threading
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
@@ -36,6 +37,11 @@ AGENT_CLASSES = {
     "code": CodeGeneratorAgent,
     "video": VideoGeneratorAgent,
 }
+
+OPENMAIC_CLASSROOM_RESOURCE_TYPE = "openmaic_classroom"
+AUXILIARY_RESOURCE_TYPES = {OPENMAIC_CLASSROOM_RESOURCE_TYPE}
+OPENMAIC_CLASSROOM_BASE_URL = "http://localhost:3000"
+OPENMAIC_CLASSROOM_DATA_DIR = Path(__file__).resolve().parents[3] / "OpenMAIC" / "data" / "classrooms"
 
 STALE_PENDING_RESOURCE_TASK_AFTER = timedelta(minutes=1)
 STALE_RUNNING_RESOURCE_TASK_AFTER = timedelta(minutes=10)
@@ -465,18 +471,183 @@ def trigger_resource_generation(
     }
 
 
-def get_node_resources(db: Session, knowledge_node_id: str, course_id: int, user_id: int | None = None) -> list[dict]:
+def _serialize_resource_item(item: ResourceItem, resource_filter: dict | None = None) -> dict:
+    data = {
+        "id": item.id,
+        "knowledge_node_id": item.knowledge_node_id,
+        "resource_type": item.resource_type,
+        "title": item.title,
+        "content": item.content,
+        "file_path": item.file_path,
+        "metadata_json": item.metadata_json,
+        "difficulty": item.difficulty,
+        "source_model": item.source_model,
+        "created_at": item.created_at.isoformat() if item.created_at else None,
+    }
+    if resource_filter is not None:
+        data["resource_filter"] = resource_filter
+    return data
+
+
+def _normalize_openmaic_match_text(value: str | None) -> str:
+    return "".join((value or "").lower().split())
+
+
+def _openmaic_classroom_text(data: dict) -> str:
+    text_parts: list[str] = []
+    stage = data.get("stage")
+    if isinstance(stage, dict):
+        for key in ("name", "title", "topic", "description", "languageDirective"):
+            value = stage.get(key)
+            if isinstance(value, str):
+                text_parts.append(value)
+
+    scenes = data.get("scenes")
+    if isinstance(scenes, list):
+        for scene in scenes:
+            if not isinstance(scene, dict):
+                continue
+            for key in ("title", "name", "description"):
+                value = scene.get(key)
+                if isinstance(value, str):
+                    text_parts.append(value)
+
+    return "\n".join(text_parts)
+
+
+def _parse_openmaic_datetime_value(value) -> datetime:
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        except ValueError:
+            pass
+    return datetime.max.replace(tzinfo=timezone.utc)
+
+
+def _parse_openmaic_created_at(data: dict) -> datetime:
+    return _parse_openmaic_datetime_value(data.get("createdAt") or data.get("created_at"))
+
+
+def _find_openmaic_classroom_in_storage(
+    node_name: str | None,
+    knowledge_node_id: str,
+) -> dict | None:
+    data_dir = OPENMAIC_CLASSROOM_DATA_DIR
+    if not data_dir.exists():
+        return None
+
+    match_terms = [
+        _normalize_openmaic_match_text(term)
+        for term in (node_name, knowledge_node_id)
+        if _normalize_openmaic_match_text(term)
+    ]
+    if not match_terms:
+        return None
+
+    candidates: list[tuple[datetime, Path, dict]] = []
+    for path in data_dir.glob("*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        classroom_id = str(data.get("id") or path.stem).strip()
+        if not classroom_id:
+            continue
+
+        searchable_text = _normalize_openmaic_match_text(_openmaic_classroom_text(data))
+        if not any(term in searchable_text for term in match_terms):
+            continue
+
+        data["id"] = classroom_id
+        created_at = _parse_openmaic_created_at(data)
+        candidates.append((created_at, path, data))
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1].stat().st_mtime), reverse=True)
+    return candidates[0][2]
+
+
+def _ensure_openmaic_classroom_resource_from_storage(
+    db: Session,
+    knowledge_node_id: str,
+    course_id: int,
+    node_name: str | None = None,
+) -> ResourceItem | None:
+    existing = db.execute(
+        select(ResourceItem)
+        .where(
+            ResourceItem.knowledge_node_id == knowledge_node_id,
+            ResourceItem.course_id == course_id,
+            ResourceItem.resource_type == OPENMAIC_CLASSROOM_RESOURCE_TYPE,
+            ResourceItem.status == "published",
+        )
+        .order_by(ResourceItem.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if existing:
+        return existing
+
+    classroom = _find_openmaic_classroom_in_storage(node_name, knowledge_node_id)
+    if not classroom:
+        return None
+
+    classroom_id = classroom["id"]
+    classroom_url = f"{OPENMAIC_CLASSROOM_BASE_URL}/classroom/{classroom_id}"
+    scenes = classroom.get("scenes") if isinstance(classroom.get("scenes"), list) else []
+    resource = ResourceItem(
+        knowledge_node_id=knowledge_node_id,
+        course_id=course_id,
+        resource_type=OPENMAIC_CLASSROOM_RESOURCE_TYPE,
+        title=f"{node_name or knowledge_node_id} AI 互动课堂",
+        content=classroom_url,
+        metadata_json={
+            "classroom_id": classroom_id,
+            "classroom_url": classroom_url,
+            "job_id": None,
+            "scenes_count": len(scenes),
+            "source_resource_ids": [],
+            "storage": "openmaic:data/classrooms",
+            "status": "succeeded",
+            "generated_at": classroom.get("createdAt"),
+            "recovered_from_storage": True,
+        },
+        status="published",
+        version=1,
+        source_model="OpenMAIC",
+    )
+    db.add(resource)
+    db.commit()
+    db.refresh(resource)
+    return resource
+
+
+def get_node_resources(
+    db: Session,
+    knowledge_node_id: str,
+    course_id: int,
+    user_id: int | None = None,
+    node_name: str | None = None,
+) -> list[dict]:
     """Return generated resources for a node."""
+    _ensure_openmaic_classroom_resource_from_storage(db, knowledge_node_id, course_id, node_name)
     planned_resource_types = _planned_resource_types(db, user_id, course_id, knowledge_node_id)
+    visible_resource_types = [
+        *planned_resource_types,
+        *[resource_type for resource_type in AUXILIARY_RESOURCE_TYPES if resource_type not in planned_resource_types],
+    ]
     items = db.execute(
         select(ResourceItem).where(
             ResourceItem.knowledge_node_id == knowledge_node_id,
             ResourceItem.course_id == course_id,
             ResourceItem.status == "published",
-            ResourceItem.resource_type.in_(planned_resource_types),
+            ResourceItem.resource_type.in_(visible_resource_types),
         )
     ).scalars().all()
-    order = {resource_type: index for index, resource_type in enumerate(planned_resource_types)}
+    order = {resource_type: index for index, resource_type in enumerate(visible_resource_types)}
     items.sort(key=lambda item: (order.get(item.resource_type, len(order)), item.created_at or datetime.min, item.id or 0))
     resource_filter = get_node_resource_filter(
         db,
@@ -486,21 +657,67 @@ def get_node_resources(db: Session, knowledge_node_id: str, course_id: int, user
         [item.resource_type for item in items],
     )
 
-    return [
-        {
-            "id": item.id,
-            "knowledge_node_id": item.knowledge_node_id,
-            "resource_type": item.resource_type,
-            "title": item.title,
-            "content": item.content,
-            "file_path": item.file_path,
-            "metadata_json": item.metadata_json,
-            "difficulty": item.difficulty,
-            "created_at": item.created_at.isoformat() if item.created_at else None,
-            "resource_filter": resource_filter,
-        }
-        for item in items
-    ]
+    return [_serialize_resource_item(item, resource_filter) for item in items]
+
+
+def save_openmaic_classroom_resource(
+    db: Session,
+    knowledge_node_id: str,
+    course_id: int,
+    node_name: str,
+    classroom_id: str,
+    classroom_url: str,
+    job_id: str | None = None,
+    scenes_count: int | None = None,
+    source_resource_ids: list[int] | None = None,
+) -> dict:
+    """Persist the OpenMAIC classroom index as a normal node resource."""
+    existing_items = db.execute(
+        select(ResourceItem)
+        .where(
+            ResourceItem.knowledge_node_id == knowledge_node_id,
+            ResourceItem.course_id == course_id,
+            ResourceItem.resource_type == OPENMAIC_CLASSROOM_RESOURCE_TYPE,
+            ResourceItem.status == "published",
+        )
+        .order_by(ResourceItem.id.asc())
+    ).scalars().all()
+    resource = existing_items[0] if existing_items else None
+    for stale_resource in existing_items[1:]:
+        stale_resource.status = "archived"
+    if resource is not None:
+        db.commit()
+        db.refresh(resource)
+        return _serialize_resource_item(resource)
+
+    metadata = {
+        "classroom_id": classroom_id,
+        "classroom_url": classroom_url,
+        "job_id": job_id,
+        "scenes_count": scenes_count,
+        "source_resource_ids": source_resource_ids or [],
+        "storage": "openmaic:data/classrooms",
+        "status": "succeeded",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    title = f"{node_name or knowledge_node_id} AI 互动课堂"
+    resource = ResourceItem(
+        knowledge_node_id=knowledge_node_id,
+        course_id=course_id,
+        resource_type=OPENMAIC_CLASSROOM_RESOURCE_TYPE,
+        title=title,
+        content=classroom_url,
+        metadata_json=metadata,
+        status="published",
+        version=1,
+        source_model="OpenMAIC",
+    )
+    db.add(resource)
+
+    db.commit()
+    db.refresh(resource)
+    return _serialize_resource_item(resource)
 
 
 def build_resource_profile_context(
@@ -646,7 +863,11 @@ def list_user_path_resources(
     filtered_rows = []
     for item, point_name in rows:
         allowed = allowed_by_node.get(item.knowledge_node_id)
-        if allowed is not None and item.resource_type not in allowed:
+        if (
+            allowed is not None
+            and item.resource_type not in allowed
+            and item.resource_type not in AUXILIARY_RESOURCE_TYPES
+        ):
             continue
         filtered_rows.append((item, point_name))
 

@@ -18,12 +18,14 @@ from app.models.knowledge_point import CourseKnowledgePoint  # noqa: F401
 from app.models.resource import ResourceItem, ResourceTask
 from app.models.student_profile import Course, StudentProfile
 from app.services.assessment import assess_course, evaluate_branch_with_llm
+from app.services import resource as resource_service
 from app.services.resource import (
     build_resource_profile_context,
     generate_resources_background,
     get_generation_status,
     get_node_resources,
     list_user_path_resources,
+    save_openmaic_classroom_resource,
     trigger_resource_generation,
 )
 from app.services.remotion_video import (
@@ -61,6 +63,147 @@ def test_node_resources_are_scoped_by_course():
         resources = get_node_resources(db, "shared-node", course_id=2)
 
     assert [item["title"] for item in resources] == ["Course B doc"]
+
+
+def test_node_resources_include_saved_openmaic_classroom_outside_resource_plan():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        path = LearningPath(user_id=9, course_id=2, status="active")
+        db.add(path)
+        db.flush()
+        db.add(LearningPathNode(
+            path_id=path.id,
+            knowledge_node_id="classroom-node",
+            order_index=0,
+            status="completed",
+            resource_plan_json='["video"]',
+        ))
+        db.add_all([
+            ResourceItem(
+                knowledge_node_id="classroom-node",
+                course_id=2,
+                resource_type="doc",
+                title="Filtered doc",
+                content="not planned",
+                status="published",
+            ),
+            ResourceItem(
+                knowledge_node_id="classroom-node",
+                course_id=2,
+                resource_type="video",
+                title="Planned video",
+                content="/media/videos/planned.mp4",
+                status="published",
+            ),
+            ResourceItem(
+                knowledge_node_id="classroom-node",
+                course_id=2,
+                resource_type="openmaic_classroom",
+                title="AI classroom",
+                content="http://localhost:3000/classroom/class-1",
+                metadata_json={"classroom_id": "class-1"},
+                status="published",
+            ),
+        ])
+        db.commit()
+
+        resources = get_node_resources(db, "classroom-node", course_id=2, user_id=9)
+
+    assert [item["resource_type"] for item in resources] == ["video", "openmaic_classroom"]
+    assert resources[1]["metadata_json"]["classroom_id"] == "class-1"
+
+
+def test_node_resources_backfill_openmaic_classroom_from_storage(tmp_path, monkeypatch):
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    classroom_dir = tmp_path / "classrooms"
+    classroom_dir.mkdir()
+    (classroom_dir / "J7h-iwOiFX.json").write_text(json.dumps({
+        "id": "J7h-iwOiFX",
+        "createdAt": "2026-07-11T09:17:23.611Z",
+        "stage": {"name": "课程引入：如何度量函数族的复杂度？"},
+        "scenes": [
+            {"title": "覆盖数的定义与公式"},
+            {"title": "覆盖数的核心关联：VC维"},
+        ],
+    }), encoding="utf-8")
+    (classroom_dir / "VIuJkSM0De.json").write_text(json.dumps({
+        "id": "VIuJkSM0De",
+        "createdAt": "2026-07-03T11:39:46.510Z",
+        "stage": {"name": "历史课堂：覆盖数"},
+        "scenes": [{"title": "覆盖数历史讲解"}],
+    }), encoding="utf-8")
+    (classroom_dir / "other.json").write_text(json.dumps({
+        "id": "other",
+        "createdAt": "2026-07-11T09:10:00.000Z",
+        "stage": {"name": "不相关课堂"},
+        "scenes": [{"title": "支持向量机"}],
+    }), encoding="utf-8")
+    monkeypatch.setattr(resource_service, "OPENMAIC_CLASSROOM_DATA_DIR", classroom_dir)
+
+    with Session(engine) as db:
+        resources = get_node_resources(
+            db,
+            "covering-number",
+            course_id=4,
+            node_name="覆盖数",
+        )
+        row = db.query(ResourceItem).filter_by(
+            knowledge_node_id="covering-number",
+            course_id=4,
+            resource_type="openmaic_classroom",
+            status="published",
+        ).one()
+
+    assert len(resources) == 1
+    assert resources[0]["content"] == "http://localhost:3000/classroom/J7h-iwOiFX"
+    assert resources[0]["metadata_json"]["classroom_id"] == "J7h-iwOiFX"
+    assert resources[0]["metadata_json"]["scenes_count"] == 2
+    assert resources[0]["metadata_json"]["recovered_from_storage"] is True
+    assert row.content == "http://localhost:3000/classroom/J7h-iwOiFX"
+
+
+def test_save_openmaic_classroom_resource_reuses_existing_node_resource():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        first = save_openmaic_classroom_resource(
+            db,
+            knowledge_node_id="classroom-node",
+            course_id=2,
+            node_name="Classroom Node",
+            classroom_id="class-1",
+            classroom_url="http://localhost:3000/classroom/class-1",
+            job_id="job-1",
+            scenes_count=5,
+            source_resource_ids=[11, 12],
+        )
+        second = save_openmaic_classroom_resource(
+            db,
+            knowledge_node_id="classroom-node",
+            course_id=2,
+            node_name="Classroom Node",
+            classroom_id="class-2",
+            classroom_url="http://localhost:3000/classroom/class-2",
+            job_id="job-2",
+            scenes_count=6,
+            source_resource_ids=[11, 12, 13],
+        )
+        rows = db.query(ResourceItem).filter_by(
+            knowledge_node_id="classroom-node",
+            course_id=2,
+            resource_type="openmaic_classroom",
+            status="published",
+        ).all()
+
+    assert first["id"] == second["id"]
+    assert len(rows) == 1
+    assert second["content"] == "http://localhost:3000/classroom/class-1"
+    assert second["metadata_json"]["job_id"] == "job-1"
+    assert second["metadata_json"]["scenes_count"] == 5
 
 
 def test_generation_status_is_scoped_by_course():
@@ -900,13 +1043,21 @@ def test_user_path_resource_list_filters_unplanned_resource_types():
                 content="/media/videos/demo.mp4",
                 status="published",
             ),
+            ResourceItem(
+                knowledge_node_id="video-only-node",
+                course_id=2,
+                resource_type="openmaic_classroom",
+                title="Saved classroom",
+                content="http://localhost:3000/classroom/class-1",
+                status="published",
+            ),
         ])
         db.commit()
 
         result = list_user_path_resources(db, user_id=9, course_id=2, page=1, page_size=20)
 
-    assert result["total"] == 1
-    assert [item["resource_type"] for item in result["items"]] == ["video"]
+    assert result["total"] == 2
+    assert {item["resource_type"] for item in result["items"]} == {"video", "openmaic_classroom"}
 
 
 def test_profile_resource_blueprint_excludes_every_disliked_resource_type():

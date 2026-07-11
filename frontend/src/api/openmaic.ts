@@ -10,6 +10,12 @@ const OPENMAIC_API = "/openmaic-api";
 
 export interface GenerateClassroomInput {
   requirement: string;
+  pdfContent?: {
+    text: string;
+    images?: string[];
+  };
+  language?: string;
+  agentMode?: string;
   enableWebSearch?: boolean;
   enableImageGeneration?: boolean;
   enableVideoGeneration?: boolean;
@@ -71,6 +77,9 @@ export async function generateClassroom(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         requirement: input.requirement,
+        pdfContent: input.pdfContent,
+        language: input.language,
+        agentMode: input.agentMode,
         enableWebSearch: input.enableWebSearch ?? true,
         enableImageGeneration: input.enableImageGeneration ?? false,
         enableVideoGeneration: input.enableVideoGeneration ?? false,

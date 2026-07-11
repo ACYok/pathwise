@@ -48,6 +48,17 @@ export interface ResourceLearningEventResult extends ResourceLearningEventPayloa
   occurred_at: string | null;
 }
 
+export interface SaveOpenmaicClassroomPayload {
+  knowledge_node_id: string;
+  course_id: number;
+  node_name?: string;
+  classroom_id: string;
+  classroom_url: string;
+  job_id?: string | null;
+  scenes_count?: number | null;
+  source_resource_ids?: number[];
+}
+
 export interface ResourceList {
   knowledge_node_id: string;
   resources: ResourceItem[];
@@ -79,10 +90,10 @@ export function generateResources(knowledgeNodeId: string, courseId: number) {
 }
 
 /** 获取知识点已生成的资源列表 */
-export function getNodeResources(knowledgeNodeId: string, courseId: number) {
+export function getNodeResources(knowledgeNodeId: string, courseId: number, nodeName?: string) {
   return client.get<ApiResponse<ResourceList>>(
     `/api/resource/node/${encodeURIComponent(knowledgeNodeId)}`,
-    { params: { course_id: courseId } },
+    { params: { course_id: courseId, node_name: nodeName || undefined } },
   );
 }
 
@@ -104,6 +115,10 @@ export function listResources(courseId: number, page = 1, pageSize = 20) {
 /** 按 ID 获取单个资源详情 */
 export function getResourceById(resourceId: number) {
   return client.get<ApiResponse<ResourceItem>>(`/api/resource/item/${resourceId}`);
+}
+
+export function saveOpenmaicClassroomResource(payload: SaveOpenmaicClassroomPayload) {
+  return client.post<ApiResponse<ResourceItem>>("/api/resource/openmaic-classroom", payload);
 }
 
 /** Record resource view, completion, or feedback events. */

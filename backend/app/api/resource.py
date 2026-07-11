@@ -8,7 +8,11 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.schemas.auth import ApiResponse
-from app.schemas.resource import GenerateResourceRequest, ResourceLearningEventRequest
+from app.schemas.resource import (
+    GenerateResourceRequest,
+    ResourceLearningEventRequest,
+    SaveOpenmaicClassroomRequest,
+)
 from app.services import auth as auth_service
 from app.services import resource as resource_service
 from app.core.graph import query_node_detail, get_session as get_graph_session
@@ -55,13 +59,14 @@ def generate_resources(
 def get_node_resources(
     knowledge_node_id: str,
     course_id: int = Query(..., ge=1, description="课程ID"),
+    node_name: str | None = Query(None, description="知识点名称"),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
     """获取知识点已生成的资源列表。"""
     user = auth_service.get_current_user(cred.credentials, db)
 
-    resources = resource_service.get_node_resources(db, knowledge_node_id, course_id, user.id)
+    resources = resource_service.get_node_resources(db, knowledge_node_id, course_id, user.id, node_name)
     resource_filter = resource_service.get_node_resource_filter(
         db,
         user.id,
@@ -74,6 +79,28 @@ def get_node_resources(
         "resources": resources,
         "resource_filter": resource_filter,
     })
+
+
+@router.post("/openmaic-classroom", response_model=ApiResponse)
+def save_openmaic_classroom(
+    req: SaveOpenmaicClassroomRequest,
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """Save a generated OpenMAIC classroom as a reviewable node resource index."""
+    auth_service.get_current_user(cred.credentials, db)
+    result = resource_service.save_openmaic_classroom_resource(
+        db,
+        knowledge_node_id=req.knowledge_node_id,
+        course_id=req.course_id,
+        node_name=req.node_name,
+        classroom_id=req.classroom_id,
+        classroom_url=req.classroom_url,
+        job_id=req.job_id,
+        scenes_count=req.scenes_count,
+        source_resource_ids=req.source_resource_ids,
+    )
+    return ApiResponse(data=result)
 
 
 @router.get("/list", response_model=ApiResponse)

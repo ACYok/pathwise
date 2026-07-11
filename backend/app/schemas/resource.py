@@ -9,6 +9,17 @@ class GenerateResourceRequest(BaseModel):
     course_id: int = Field(..., ge=1)
 
 
+class SaveOpenmaicClassroomRequest(BaseModel):
+    knowledge_node_id: str
+    course_id: int = Field(..., ge=1)
+    node_name: str = ""
+    classroom_id: str
+    classroom_url: str
+    job_id: str | None = None
+    scenes_count: int | None = Field(default=None, ge=0)
+    source_resource_ids: list[int] = Field(default_factory=list)
+
+
 class ResourceItemData(BaseModel):
     id: int
     knowledge_node_id: str
