@@ -266,9 +266,18 @@ function handleUserMenuClick({ key }: { key: string }) {
       <main class="app-content">
         <router-view v-slot="{ Component }">
           <transition name="slide-up" mode="out-in">
-            <keep-alive :include="['ProfileChatView']">
-              <component :is="Component" />
-            </keep-alive>
+            <Suspense>
+              <template #default>
+                <keep-alive :include="['ProfileChatView']">
+                  <component :is="Component" />
+                </keep-alive>
+              </template>
+              <template #fallback>
+                <div class="route-loading">
+                  <a-spin size="large" tip="页面加载中..." />
+                </div>
+              </template>
+            </Suspense>
           </transition>
         </router-view>
       </main>
@@ -588,6 +597,13 @@ function handleUserMenuClick({ key }: { key: string }) {
   padding: 0;
   background: var(--color-bg-page);
   overflow-y: auto;
+}
+
+.route-loading {
+  min-height: calc(100vh - var(--header-height));
+  display: grid;
+  place-items: center;
+  background: var(--color-bg-page);
 }
 
 @media (max-width: 1180px) {

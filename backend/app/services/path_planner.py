@@ -237,7 +237,7 @@ def _required_node_ids_for_path(path: LearningPath, nodes: list[LearningPathNode
 
 def _goal_coverage_for_nodes(path: LearningPath, nodes: list[LearningPathNode]) -> dict:
     contract = _goal_contract(path)
-    required_ids = set(contract.get("required_node_ids") or [node.knowledge_node_id for node in nodes])
+    required_ids = set(contract.get("required_node_ids") or [])
     target_ids = set(contract.get("target_node_ids") or required_ids)
     completed_ids = {node.knowledge_node_id for node in nodes if node.status in ("passed", "completed", "branch_passed")}
     required_completed = len(required_ids & completed_ids)

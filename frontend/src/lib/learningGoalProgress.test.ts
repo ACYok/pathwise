@@ -89,6 +89,7 @@ describe("getLearningGoalProgress", () => {
       remainingRequiredCount: 1,
       completionDecision: "pending",
       needsCompletionDecision: false,
+      hasGoalContract: true,
       optionalNodeNames: ["期末冲刺"],
     });
   });
@@ -107,6 +108,7 @@ describe("getLearningGoalProgress", () => {
       optionalCount: 0,
       goalAchieved: false,
       optionalNodeNames: [],
+      hasGoalContract: false,
     });
   });
 
@@ -147,6 +149,7 @@ describe("getLearningGoalProgress", () => {
       remainingRequiredCount: 1,
       needsCompletionDecision: true,
       goalAchieved: false,
+      hasGoalContract: true,
     });
   });
 
@@ -193,6 +196,7 @@ describe("getLearningGoalProgress", () => {
       needsCompletionDecision: false,
       goalText: "完成项目入门目标",
       optionalNodeNames: ["期末刷题", "拓展项目"],
+      hasGoalContract: true,
     });
   });
 });

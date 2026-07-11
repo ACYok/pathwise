@@ -217,13 +217,14 @@ const recommendedResourceLabels = computed(() =>
   (node.value?.resource_plan || []).map((item) => resourceTypeLabels[item] || item),
 );
 const taskProfile = computed(() => node.value?.task_profile || {});
-const taskSteps = computed(() => taskProfile.value.action_steps || []);
 const taskTypeLabel = computed(() =>
   taskTypeLabels[taskProfile.value.task_type || ""] || "个性化任务",
 );
 const taskRequiredLabel = computed(() =>
   taskProfile.value.required === false ? "诊断通过可跳过" : "必学任务",
 );
+const taskResourcePreviewLabels = computed(() => recommendedResourceLabels.value.slice(0, 4));
+const hiddenResourceCount = computed(() => Math.max(0, recommendedResourceLabels.value.length - taskResourcePreviewLabels.value.length));
 const resourcePreferenceStatusLabels: Record<string, string> = {
   recommended: "推荐展示",
   weakened: "弱化",
@@ -745,63 +746,50 @@ onBeforeUnmount(() => {
             <span>{{ courseName }}</span><i>/</i><span>{{ node.chapter_name || "个性化课程" }}</span><i>/</i><b>{{ node.knowledge_node_name }}</b>
             <button @click="goBack"><ArrowLeftOutlined />返回课程路径</button>
           </div>
-          <div class="heading-row">
-            <div class="heading-main">
-              <div class="heading-copy">
-              <div class="title-row"><h1>{{ node.knowledge_node_name }}</h1><span>{{ nodeStateLabel }}</span></div>
+          <div :class="['heading-row', { 'review-mode': isReviewMode }]">
+            <section class="heading-copy">
+              <div class="title-row">
+                <h1>{{ node.knowledge_node_name }}</h1>
+                <span>{{ nodeStateLabel }}</span>
+              </div>
               <p>{{ node.description || "完成概念理解、互动课堂、实践练习与学习评估。" }}</p>
               <div class="meta-tags">
                 <span>{{ categoryLabels[node.category] || node.category || "知识点" }}</span>
                 <span><ClockCircleOutlined />预计 {{ node.suggested_duration_minutes || 45 }} 分钟</span>
                 <span><BookOutlined />个性化学习资源</span>
               </div>
-              </div>
-              <div class="personal-node-plan">
-                <div>
+            </section>
+
+            <section class="personal-node-plan">
+              <div class="task-card-heading">
+                <span>个性化策略</span>
+                <div class="task-tags">
                   <a-tag color="green">{{ taskTypeLabel }}</a-tag>
                   <i>{{ taskRequiredLabel }}</i>
                   <i>{{ strategyLabels[node.personalization_strategy] || "标准学习" }}</i>
                 </div>
-                <h3>{{ taskProfile.task_title || node.knowledge_node_name }}</h3>
-                <p>{{ node.personalization_reason || "系统将根据你的画像和掌握度安排本节学习。" }}</p>
-                <small v-if="taskProfile.entry_criteria">入口：{{ taskProfile.entry_criteria }}</small>
-                <ol v-if="taskSteps.length">
-                  <li v-for="step in taskSteps" :key="step">{{ step }}</li>
-                </ol>
-                <div v-if="recommendedResourceLabels.length">
-                  <b>推荐资源</b>
-                  <i v-for="item in recommendedResourceLabels" :key="item">{{ item }}</i>
-                </div>
-                <div v-if="resourcePreferenceRows.length" class="resource-filter-list">
-                  <b>画像偏好过滤</b>
-                  <span
-                    v-for="row in resourcePreferenceRows"
-                    :key="`${row.status}-${row.type}`"
-                    :class="['resource-filter-row', row.status]"
-                    :title="row.reason"
-                  >
-                    <strong>{{ row.label }}</strong>
-                    <em>{{ resourcePreferenceStatusLabels[row.status] }}</em>
-                    <small v-if="row.reason">{{ row.reason }}</small>
-                  </span>
-                </div>
-                <small v-if="taskProfile.completion_gate?.evidence">
-                  达标：{{ taskProfile.completion_gate.evidence }}
-                  <template v-if="taskProfile.completion_gate.min_score">（{{ taskProfile.completion_gate.min_score }} 分）</template>
-                </small>
-                <small v-else-if="node.success_criteria">达标：{{ node.success_criteria }}</small>
-                <small v-if="taskProfile.failure_policy?.next_action">补救：{{ taskProfile.failure_policy.next_action }}</small>
-                <small v-else-if="node.remediation_strategy">补救：{{ node.remediation_strategy }}</small>
               </div>
-            </div>
-            <div v-if="!isReviewMode" class="session-box">
+              <h3>{{ taskProfile.task_title || node.knowledge_node_name }}</h3>
+              <p>{{ node.personalization_reason || "系统将根据你的画像和掌握度安排本节学习。" }}</p>
+
+              <div v-if="recommendedResourceLabels.length" class="task-resource-row">
+                <b>推荐资源</b>
+                <i v-for="item in taskResourcePreviewLabels" :key="item">{{ item }}</i>
+                <i v-if="hiddenResourceCount">+{{ hiddenResourceCount }}</i>
+              </div>
+            </section>
+
+            <section v-if="!isReviewMode" class="session-box">
               <ClockCircleOutlined />
-              <div><small>本次学习</small><b>{{ formattedTime }}</b></div>
+              <div class="session-copy">
+                <small>本次学习</small>
+                <b>{{ formattedTime }}</b>
+              </div>
               <a-button @click="sessionPaused = !sessionPaused">
                 <PlayCircleFilled v-if="sessionPaused" /><PauseCircleOutlined v-else />
                 {{ sessionPaused ? "继续计时" : "暂停计时" }}
               </a-button>
-            </div>
+            </section>
           </div>
         </header>
 
@@ -1074,29 +1062,38 @@ onBeforeUnmount(() => {
 .goals-card { flex: 0 0 auto; }.goal-row { display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 9px; min-height: 56px; border-bottom: 1px solid #e7ece9; color: #65726b; }.goal-row i { width: 27px; height: 27px; display: grid; place-items: center; color: #168653; background: #eaf6ef; border-radius: 50%; font-style: normal; }.goal-row b { color: #87918c; font-size: 11px; font-weight: 500; }.goal-row.active b { color: #ef9518; }.goal-row.done { color: #168653; }
 .study-footer { position: fixed; left: 200px; right: 0; bottom: 0; z-index: 20; height: 64px; justify-content: space-between; padding: 0 32px; background: #fff; border-top: 1px solid #dfe6e2; color: #748179; }.study-footer > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.study-footer > div { gap: 12px; }.study-footer :deep(.ant-btn-primary) { min-width: 210px; background: #168653; border-color: #168653; }
 .study-center { background: #f3f6f4; }
-.study-header { padding: 14px 32px 16px; background: linear-gradient(180deg, #fff 0%, #f8fbf9 100%); border-bottom-color: #dfe8e3; }
+.study-header { padding: 12px 32px 14px; background: linear-gradient(180deg, #ffffff 0%, #f7faf8 100%); border-bottom-color: #dfe8e3; }
 .breadcrumb { gap: 8px; min-width: 0; }
 .breadcrumb b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .breadcrumb button { margin-left: 18px; padding: 0; }
-.heading-row { grid-template-columns: minmax(0, 1fr) 232px; align-items: stretch; gap: 18px; margin-top: 12px; }
-.heading-main { grid-template-columns: minmax(320px, .78fr) minmax(420px, 1.22fr); align-items: stretch; gap: 16px; }
-.heading-copy { min-width: 0; align-self: center; }
-.title-row { min-width: 0; }
-.title-row h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 31px; line-height: 1.12; letter-spacing: 0; }
-.heading-copy > p { max-width: 760px; margin: 10px 0 14px; color: #526058; line-height: 1.55; display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.meta-tags span { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 4px 10px; background: #fff; border-color: #dce5e0; border-radius: 6px; }
-.personal-node-plan { min-height: 0; padding: 12px 14px; background: #f3fbf7; border-color: #cfe4d9; box-shadow: 0 8px 22px rgba(31, 71, 49, .06); }
-.personal-node-plan h3 { margin: 5px 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
-.personal-node-plan p { margin: 5px 0 7px; line-height: 1.45; display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.personal-node-plan div { margin-bottom: 5px; }
-.personal-node-plan ol { max-height: 38px; line-height: 1.45; }
-.personal-node-plan .resource-filter-list { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
-.personal-node-plan .resource-filter-list > b { grid-column: 1 / -1; }
-.personal-node-plan .resource-filter-row { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; padding: 6px 8px; }
-.session-box { min-height: 100%; align-items: center; padding: 12px; border-color: #d7e2dc; box-shadow: 0 8px 22px rgba(31,71,49,.045); }
-.session-box > span { color: #1f2b24; font-size: 22px; }
-.session-box b { font-size: 20px; line-height: 1.1; }
-.session-box .ant-btn { margin-left: auto; }
+.heading-row { grid-template-columns: minmax(320px, .9fr) minmax(520px, 1.5fr) 178px; align-items: stretch; gap: 12px; margin-top: 10px; }
+.heading-row.review-mode { grid-template-columns: minmax(320px, .9fr) minmax(520px, 1.5fr); }
+.heading-copy,
+.personal-node-plan,
+.session-box { min-width: 0; border-radius: 8px; }
+.heading-copy { display: flex; flex-direction: column; justify-content: center; min-height: 126px; padding: 16px 20px; background: #fff; border: 1px solid #dfe8e3; box-shadow: 0 8px 22px rgba(31, 71, 49, .04); }
+.title-row { min-width: 0; align-items: flex-start; gap: 10px; }
+.title-row h1 { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 28px; line-height: 1.12; letter-spacing: 0; }
+.title-row span { margin-top: 1px; padding: 3px 10px; color: #147a4c; background: #edf8f2; border-color: #b9ddc8; }
+.heading-copy > p { max-width: 760px; margin: 10px 0 14px; color: #526058; line-height: 1.55; display: -webkit-box; overflow: hidden; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
+.meta-tags { gap: 7px; }
+.meta-tags span { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 4px 10px; background: #f8faf9; border-color: #dce5e0; border-radius: 6px; }
+.personal-node-plan { display: flex; flex-direction: column; justify-content: center; min-height: 126px; overflow: hidden; padding: 14px 16px; background: #f6fbf8; border-color: #c9e1d5; border-left-width: 1px; box-shadow: inset 3px 0 0 #168653, 0 8px 22px rgba(31, 71, 49, .045); }
+.personal-node-plan .task-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; margin-bottom: 7px; }
+.personal-node-plan .task-card-heading > span { flex: 0 0 auto; color: #178754; font-size: 12px; font-weight: 700; }
+.personal-node-plan h3 { margin: 0 0 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }
+.personal-node-plan p { margin: 0 0 10px; color: #415149; line-height: 1.45; display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.personal-node-plan .task-tags,
+.personal-node-plan .task-resource-row { display: flex; align-items: center; flex-wrap: nowrap; gap: 7px; min-width: 0; margin-bottom: 6px; overflow: hidden; }
+.personal-node-plan .task-tags { margin-bottom: 0; }
+.personal-node-plan .task-resource-row { margin-bottom: 0; }
+.personal-node-plan .task-resource-row b { flex: 0 0 auto; }
+.personal-node-plan .task-resource-row i { flex: 0 0 auto; }
+.session-box { width: auto; min-height: 126px; align-items: center; justify-content: center; flex-direction: column; gap: 10px; padding: 12px; border-color: #d7e2dc; text-align: center; box-shadow: 0 8px 22px rgba(31,71,49,.04); }
+.session-box > span { width: 32px; height: 32px; display: grid; place-items: center; color: #0f6f45; background: #edf8f2; border-radius: 50%; font-size: 19px; }
+.session-copy small { display: block; color: #77847d; }
+.session-box b { display: block; margin-top: 2px; color: #17211c; font-size: 24px; line-height: 1.05; }
+.session-box .ant-btn { width: 100%; height: 32px; margin-left: 0; padding: 0 10px; }
 .stage-nav { height: 58px; padding: 0 32px; border-bottom-color: #dfe8e3; }
 .stage-nav button { min-width: 0; height: 100%; }
 .stage-nav button::before { content: ""; position: absolute; left: 42px; right: 20px; top: 28px; height: 2px; background: #dfe8e3; }
@@ -1105,7 +1102,7 @@ onBeforeUnmount(() => {
 .stage-nav button span { position: relative; z-index: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 8px; background: #fff; }
 .overall-progress { width: 92px; }
 .overall-progress b { font-size: 20px; line-height: 1.1; }
-@media (max-width: 1280px) { .heading-row { grid-template-columns: 1fr; }.heading-main { grid-template-columns: minmax(0, 1fr) minmax(320px, .9fr); }.session-box { justify-self: start; } }
-@media (max-width: 1050px) { .heading-main, .study-grid { grid-template-columns: 1fr; }.stage-panel { height: 640px; }.session-box { width: auto; justify-self: stretch; }.stage-nav button::after { display: none; }.study-footer { left: 0; } }
+@media (max-width: 1360px) { .heading-row { grid-template-columns: minmax(280px, .9fr) minmax(360px, 1.1fr); }.session-box { grid-column: 1 / -1; min-height: 58px; flex-direction: row; align-items: center; justify-content: flex-start; text-align: left; }.session-box .ant-btn { width: auto; margin-left: auto; } }
+@media (max-width: 1050px) { .heading-row, .heading-row.review-mode, .study-grid { grid-template-columns: 1fr; }.stage-panel { height: 640px; }.session-box { width: auto; justify-self: stretch; }.stage-nav button::after { display: none; }.study-footer { left: 0; } }
 @media (max-width: 720px) { .answer-lines, .dimension-grid { grid-template-columns: 1fr; } }
 </style>

@@ -16,6 +16,7 @@ export interface LearningGoalProgressSummary {
   remainingRequiredCount: number;
   completionDecision: string;
   needsCompletionDecision: boolean;
+  hasGoalContract: boolean;
 }
 
 const emptyProgress: LearningGoalProgressSummary = {
@@ -32,6 +33,7 @@ const emptyProgress: LearningGoalProgressSummary = {
   remainingRequiredCount: 0,
   completionDecision: "pending",
   needsCompletionDecision: false,
+  hasGoalContract: false,
 };
 
 function candidateName(candidate: CandidateNode): string {
@@ -59,7 +61,8 @@ export function getLearningGoalProgress(path: LearningPath | null | undefined): 
   if (!path) return emptyProgress;
 
   const completedPathNodes = path.nodes.filter((node) => isCompletedLearningNode(node)).length;
-  const hasGoalCoverage = Boolean(path.goal_coverage);
+  const hasGoalContract = Boolean(path.goal_contract?.required_node_ids?.length);
+  const hasGoalCoverage = hasGoalContract && Boolean(path.goal_coverage);
   const requiredTotal = hasGoalCoverage
     ? path.goal_coverage?.required_total_count ?? 0
     : path.nodes.length;
@@ -73,12 +76,22 @@ export function getLearningGoalProgress(path: LearningPath | null | undefined): 
       : 0;
   const optionalNodeNames = getOptionalNodeNames(path);
   const optionalCount = path.goal_contract?.optional_node_ids?.length ?? path.candidate_nodes?.length ?? 0;
-  const thresholdPercent = path.goal_coverage?.threshold_percent ?? Math.round((path.goal_contract?.completion_threshold ?? 1) * 100);
-  const thresholdMet = path.goal_coverage?.threshold_met ?? (requiredTotal > 0 && progressPercent >= thresholdPercent);
-  const fullyCompleted = path.goal_coverage?.fully_completed ?? (requiredTotal > 0 && requiredCompleted >= requiredTotal);
-  const remainingRequiredCount = path.goal_coverage?.remaining_required_count ?? Math.max(0, requiredTotal - requiredCompleted);
-  const completionDecision = path.goal_coverage?.completion_decision || path.goal_completion_decision || "pending";
-  const needsCompletionDecision = thresholdMet && !fullyCompleted && completionDecision === "pending";
+  const thresholdPercent = hasGoalContract
+    ? path.goal_coverage?.threshold_percent ?? Math.round((path.goal_contract?.completion_threshold ?? 1) * 100)
+    : 100;
+  const thresholdMet = hasGoalContract
+    ? path.goal_coverage?.threshold_met ?? (requiredTotal > 0 && progressPercent >= thresholdPercent)
+    : false;
+  const fullyCompleted = hasGoalContract
+    ? path.goal_coverage?.fully_completed ?? (requiredTotal > 0 && requiredCompleted >= requiredTotal)
+    : requiredTotal > 0 && requiredCompleted >= requiredTotal;
+  const remainingRequiredCount = hasGoalContract
+    ? path.goal_coverage?.remaining_required_count ?? Math.max(0, requiredTotal - requiredCompleted)
+    : 0;
+  const completionDecision = hasGoalContract
+    ? path.goal_coverage?.completion_decision || path.goal_completion_decision || "pending"
+    : "pending";
+  const needsCompletionDecision = hasGoalContract && thresholdMet && !fullyCompleted && completionDecision === "pending";
 
   return {
     progressPercent,
@@ -95,5 +108,6 @@ export function getLearningGoalProgress(path: LearningPath | null | undefined): 
     remainingRequiredCount,
     completionDecision,
     needsCompletionDecision,
+    hasGoalContract,
   };
 }

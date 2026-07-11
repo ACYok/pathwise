@@ -3,13 +3,16 @@ import { onMounted } from "vue";
 import { useAuthStore } from "@/stores/auth";
 import { useCourseStore } from "@/stores/course";
 import { getAntdThemeTokens } from "@/styles/antdTokens";
+import { getToken } from "@/utils/token";
 
 const authStore = useAuthStore();
 const courseStore = useCourseStore();
 
 onMounted(() => {
   authStore.fetchUser();
-  courseStore.fetchCourses();
+  if (getToken()) {
+    courseStore.fetchCourses();
+  }
 });
 </script>
 

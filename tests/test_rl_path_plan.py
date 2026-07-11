@@ -465,6 +465,30 @@ class RLPathPlanTests(unittest.TestCase):
         self.assertFalse(coverage["goal_achieved"])
         self.assertEqual(coverage["completion_decision"], "pending")
 
+    def test_goal_coverage_does_not_treat_legacy_path_nodes_as_goal_required(self):
+        from app.models.learning_path import LearningPath, LearningPathNode
+        from app.services.path_planner import _goal_coverage_for_nodes
+
+        path = LearningPath(
+            user_id=3,
+            course_id=4,
+            knowledge_base_id=1,
+            status="active",
+        )
+        nodes = [
+            LearningPathNode(knowledge_node_id="foundation", status="passed"),
+            LearningPathNode(knowledge_node_id="project", status="active"),
+        ]
+
+        coverage = _goal_coverage_for_nodes(path, nodes)
+
+        self.assertEqual(coverage["required_total_count"], 0)
+        self.assertEqual(coverage["required_completed_count"], 0)
+        self.assertEqual(coverage["coverage_percent"], 0)
+        self.assertFalse(coverage["threshold_met"])
+        self.assertFalse(coverage["fully_completed"])
+        self.assertFalse(coverage["goal_achieved"])
+
     def test_goal_path_completion_does_not_promote_optional_candidates(self):
         import json
         from unittest.mock import patch

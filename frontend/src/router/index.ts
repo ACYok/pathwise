@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { getToken } from "@/utils/token";
+import { clearRouteLoadRecoveryMarker, recoverFromRouteLoadError } from "@/lib/routeLoadRecovery";
 
 const router = createRouter({
   history: createWebHistory(),
@@ -105,6 +106,15 @@ router.beforeEach((to, _from, next) => {
   } else {
     next();
   }
+});
+
+router.afterEach(() => {
+  clearRouteLoadRecoveryMarker();
+});
+
+router.onError((error, to) => {
+  if (recoverFromRouteLoadError(error, window, to.fullPath)) return;
+  console.error("[router] navigation failed", error);
 });
 
 export default router;
