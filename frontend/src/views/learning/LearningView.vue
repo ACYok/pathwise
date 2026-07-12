@@ -149,7 +149,7 @@ const currentLearningTasks = computed(() => {
       status: passed || status === "active" || branching ? "done" : "active",
     },
     {
-      label: branching ? "完成个性化补强学习" : "完成资源学习、AI 课堂与练习",
+      label: branching ? "完成个性化补强学习" : "完成资源学习、智径互动课堂与练习",
       status: passed ? "done" : "active",
     },
     {

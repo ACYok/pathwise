@@ -98,7 +98,7 @@ interface TopNavItem {
 
 const topNavItems: TopNavItem[] = [
   { key: "home", label: "首页", path: "/dashboard" },
-  { key: "learning", label: "学习中心", path: "/study-center" },
+  { key: "learning", label: "智径课堂", path: "/study-center" },
   { key: "knowledge", label: "课程知识库", path: "/knowledge" },
   { key: "profile", label: "个人中心", path: "/profile/card" },
 ];
@@ -170,7 +170,7 @@ function handleUserMenuClick({ key }: { key: string }) {
         <div class="logo-icon">
           <CrownOutlined />
         </div>
-        <span class="logo-text">智学</span>
+        <span class="logo-text">智径课堂</span>
       </div>
 
       <nav class="top-nav" aria-label="主导航">

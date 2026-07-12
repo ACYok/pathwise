@@ -29,8 +29,8 @@ export interface VideoSpec {
 
 const fallbackScene: VideoScene = {
   heading: "先看学习目标",
-  narration: "智学学习中心会把当前知识点拆成目标、概念、例题和练习方向。",
-  visual: "学习中心知识卡片，突出本节目标与关键路径",
+  narration: "智径课堂会把当前知识点拆成目标、概念、例题和练习方向。",
+  visual: "智径课堂知识卡片，突出本节目标与关键路径",
   bullets: ["明确目标", "理解概念", "完成自测"],
   duration_seconds: 10,
 };
@@ -75,7 +75,7 @@ export const ResourceVideo: React.FC<{ spec: VideoSpec }> = ({ spec }) => {
         <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
           <div style={{ width: 42, height: 42, borderRadius: 8, background: "#e4f2e9", color: "#17663f", display: "grid", placeItems: "center", fontSize: 22, fontWeight: 900 }}>学</div>
           <div>
-            <div style={{ fontSize: 22, fontWeight: 800, color: "#f6fbf8" }}>智学 · 学习中心</div>
+            <div style={{ fontSize: 22, fontWeight: 800, color: "#f6fbf8" }}>智径课堂</div>
             <div style={{ marginTop: 4, fontSize: 15, color: "#b8c9be" }}>{spec.node_name || "当前知识点"}</div>
           </div>
         </div>
@@ -102,7 +102,7 @@ export const ResourceVideo: React.FC<{ spec: VideoSpec }> = ({ spec }) => {
         <aside style={{ borderRadius: 8, background: "#fff", border: "1px solid #dfe9e3", boxShadow: "0 18px 42px rgba(28, 53, 38, .12)", padding: 30, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
           <div>
             <div style={{ width: 62, height: 62, borderRadius: 8, background: accent, color: "#fff", display: "grid", placeItems: "center", fontSize: 28, fontWeight: 900 }}>智</div>
-            <h2 style={{ margin: "26px 0 12px", fontSize: 32, lineHeight: 1.22, letterSpacing: 0 }}>{spec.title || "智学学习中心教学视频"}</h2>
+            <h2 style={{ margin: "26px 0 12px", fontSize: 32, lineHeight: 1.22, letterSpacing: 0 }}>{spec.title || "智径课堂教学视频"}</h2>
             <p style={{ margin: 0, fontSize: 19, lineHeight: 1.6, color: "#66746b" }}>{spec.subtitle || "围绕当前知识点生成的个性化学习资源"}</p>
           </div>
           <div style={{ minHeight: 146, borderRadius: 8, background: "#f7faf8", border: "1px solid #e1eee6", padding: 22 }}>

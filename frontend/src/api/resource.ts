@@ -4,6 +4,7 @@ import type { ResourceFilterResult } from "@/lib/plannedResources";
 
 export interface ResourceItem {
   id: number;
+  user_id?: number | null;
   knowledge_node_id: string;
   knowledge_point_name: string;
   course_id: number;

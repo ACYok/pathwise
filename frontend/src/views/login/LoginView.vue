@@ -61,8 +61,8 @@ async function handleRegister() {
             <line x1="16" y1="36" x2="32" y2="36" stroke="#2d8c5e" stroke-width="2" stroke-linecap="round" opacity="0.5"/>
           </svg>
         </div>
-        <h1 class="sys-name">智学</h1>
-        <p class="sys-desc">多智能体协同学习平台</p>
+        <h1 class="sys-name">智径课堂</h1>
+        <p class="sys-desc">基于知识图谱与强化学习的自适应学习系统</p>
       </div>
 
       <!-- 登入 -->
@@ -143,7 +143,7 @@ async function handleRegister() {
   margin: 0 0 6px; letter-spacing: 4px;
 }
 .sys-desc {
-  font-size: 13px; color: #999; margin: 0;
+  font-size: 13px; color: #999; margin: 0 auto; line-height: 1.6; max-width: 260px;
 }
 
 /* 表单 */

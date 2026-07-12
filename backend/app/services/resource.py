@@ -64,11 +64,23 @@ def _is_playable_video_content(content: str | None) -> bool:
     )
 
 
-def _legacy_video_items(db: Session, knowledge_node_id: str, course_id: int) -> list[ResourceItem]:
+def _resource_owner_filters(model, user_id: int | None):
+    if user_id is None:
+        return []
+    return [model.user_id == user_id]
+
+
+def _legacy_video_items(
+    db: Session,
+    knowledge_node_id: str,
+    course_id: int,
+    user_id: int | None = None,
+) -> list[ResourceItem]:
     items = db.execute(
         select(ResourceItem).where(
             ResourceItem.knowledge_node_id == knowledge_node_id,
             ResourceItem.course_id == course_id,
+            *_resource_owner_filters(ResourceItem, user_id),
             ResourceItem.resource_type == "video",
             ResourceItem.status == "published",
         )
@@ -76,11 +88,17 @@ def _legacy_video_items(db: Session, knowledge_node_id: str, course_id: int) -> 
     return [item for item in items if not _is_playable_video_content(item.content)]
 
 
-def _published_resource_types(db: Session, knowledge_node_id: str, course_id: int) -> set[str]:
+def _published_resource_types(
+    db: Session,
+    knowledge_node_id: str,
+    course_id: int,
+    user_id: int | None = None,
+) -> set[str]:
     items = db.execute(
         select(ResourceItem).where(
             ResourceItem.knowledge_node_id == knowledge_node_id,
             ResourceItem.course_id == course_id,
+            *_resource_owner_filters(ResourceItem, user_id),
             ResourceItem.status == "published",
         )
     ).scalars().all()
@@ -205,9 +223,10 @@ def _missing_resource_types(
     db: Session,
     knowledge_node_id: str,
     course_id: int,
+    user_id: int | None = None,
     allowed_resource_types: list[str] | None = None,
 ) -> list[str]:
-    published = _published_resource_types(db, knowledge_node_id, course_id)
+    published = _published_resource_types(db, knowledge_node_id, course_id, user_id)
     candidates = _normalize_resource_types(allowed_resource_types) or list(AGENT_CLASSES.keys())
     return [resource_type for resource_type in candidates if resource_type not in published]
 
@@ -230,6 +249,7 @@ def _queue_resource_tasks(
     db: Session,
     knowledge_node_id: str,
     course_id: int,
+    user_id: int | None,
     resource_types: list[str],
 ) -> None:
     now = datetime.now()
@@ -239,6 +259,7 @@ def _queue_resource_tasks(
             .where(
                 ResourceTask.knowledge_node_id == knowledge_node_id,
                 ResourceTask.course_id == course_id,
+                *_resource_owner_filters(ResourceTask, user_id),
                 ResourceTask.resource_type == res_type,
             )
             .order_by(ResourceTask.id.desc())
@@ -248,6 +269,7 @@ def _queue_resource_tasks(
             task = ResourceTask(
                 knowledge_node_id=knowledge_node_id,
                 course_id=course_id,
+                user_id=user_id,
                 resource_type=res_type,
                 status="pending",
                 created_at=now,
@@ -263,7 +285,8 @@ def _queue_resource_tasks(
 def generate_resources_background(knowledge_node_id: str, course_id: int,
                                    node_name: str, category: str, description: str,
                                    profile_context: str = "",
-                                   resource_types: list[str] | None = None):
+                                   resource_types: list[str] | None = None,
+                                   user_id: int | None = None):
     """Generate learning resources in a background thread."""
     db = SessionLocal()
     selected_resource_types = resource_types or list(AGENT_CLASSES.keys())
@@ -275,6 +298,7 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
                 select(ResourceTask).where(
                     ResourceTask.knowledge_node_id == knowledge_node_id,
                     ResourceTask.course_id == course_id,
+                    *_resource_owner_filters(ResourceTask, user_id),
                     ResourceTask.resource_type == res_type,
                     ResourceTask.status == "pending",
                 )
@@ -286,6 +310,7 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
                 task = ResourceTask(
                     knowledge_node_id=knowledge_node_id,
                     course_id=course_id,
+                    user_id=user_id,
                     resource_type=res_type,
                     status="running",
                 )
@@ -338,11 +363,12 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
             metadata = data.get("metadata")
 
             if res_type == "video":
-                for stale_item in _legacy_video_items(db, knowledge_node_id, course_id):
+                for stale_item in _legacy_video_items(db, knowledge_node_id, course_id, user_id):
                     stale_item.status = "archived"
 
             item_obj = ResourceItem(
                 task_id=task.id,
+                user_id=user_id,
                 knowledge_node_id=knowledge_node_id,
                 course_id=course_id,
                 resource_type=res_type,
@@ -402,11 +428,18 @@ def trigger_resource_generation(
         select(ResourceTask).where(
             ResourceTask.knowledge_node_id == knowledge_node_id,
             ResourceTask.course_id == course_id,
+            *_resource_owner_filters(ResourceTask, user_id),
             ResourceTask.resource_type.in_(planned_resource_types),
         )
     ).scalars().all()
-    missing_resource_types = _missing_resource_types(db, knowledge_node_id, course_id, planned_resource_types)
-    legacy_video_items = _legacy_video_items(db, knowledge_node_id, course_id) if "video" in planned_resource_types else []
+    missing_resource_types = _missing_resource_types(
+        db, knowledge_node_id, course_id, user_id, planned_resource_types
+    )
+    legacy_video_items = (
+        _legacy_video_items(db, knowledge_node_id, course_id, user_id)
+        if "video" in planned_resource_types
+        else []
+    )
 
     if all_tasks:
         if not missing_resource_types and not legacy_video_items:
@@ -436,13 +469,22 @@ def trigger_resource_generation(
 
         for item in legacy_video_items:
             item.status = "archived"
-        _queue_resource_tasks(db, knowledge_node_id, course_id, resource_types_to_start)
+        _queue_resource_tasks(db, knowledge_node_id, course_id, user_id, resource_types_to_start)
         db.commit()
 
         profile_context = build_resource_profile_context(db, user_id, course_id, knowledge_node_id) if user_id else ""
         thread = threading.Thread(
             target=generate_resources_background,
-            args=(knowledge_node_id, course_id, node_name, category, description, profile_context, resource_types_to_start),
+            args=(
+                knowledge_node_id,
+                course_id,
+                node_name,
+                category,
+                description,
+                profile_context,
+                resource_types_to_start,
+            ),
+            kwargs={"user_id": user_id},
             daemon=True,
         )
         thread.start()
@@ -453,13 +495,22 @@ def trigger_resource_generation(
         }
 
     resource_types_to_start = planned_resource_types
-    _queue_resource_tasks(db, knowledge_node_id, course_id, resource_types_to_start)
+    _queue_resource_tasks(db, knowledge_node_id, course_id, user_id, resource_types_to_start)
     db.commit()
 
     profile_context = build_resource_profile_context(db, user_id, course_id, knowledge_node_id) if user_id else ""
     thread = threading.Thread(
         target=generate_resources_background,
-        args=(knowledge_node_id, course_id, node_name, category, description, profile_context, resource_types_to_start),
+        args=(
+            knowledge_node_id,
+            course_id,
+            node_name,
+            category,
+            description,
+            profile_context,
+            resource_types_to_start,
+        ),
+        kwargs={"user_id": user_id},
         daemon=True,
     )
     thread.start()
@@ -474,6 +525,7 @@ def trigger_resource_generation(
 def _serialize_resource_item(item: ResourceItem, resource_filter: dict | None = None) -> dict:
     data = {
         "id": item.id,
+        "user_id": item.user_id,
         "knowledge_node_id": item.knowledge_node_id,
         "resource_type": item.resource_type,
         "title": item.title,
@@ -515,6 +567,168 @@ def _openmaic_classroom_text(data: dict) -> str:
     return "\n".join(text_parts)
 
 
+def _openmaic_classroom_stage_title_text(data: dict) -> str:
+    text_parts: list[str] = []
+    stage = data.get("stage")
+    if isinstance(stage, dict):
+        for key in ("name", "title", "topic"):
+            value = stage.get(key)
+            if isinstance(value, str):
+                text_parts.append(value)
+    return "\n".join(text_parts)
+
+
+def _score_openmaic_classroom_match(data: dict, match_terms: list[str]) -> int:
+    score = 0
+    stage_title_text = _normalize_openmaic_match_text(_openmaic_classroom_stage_title_text(data))
+    if any(term in stage_title_text for term in match_terms):
+        score += 2
+
+    scenes = data.get("scenes")
+    if isinstance(scenes, list):
+        for scene in scenes:
+            if not isinstance(scene, dict):
+                continue
+            scene_title_text = _normalize_openmaic_match_text(
+                "\n".join(str(scene.get(key) or "") for key in ("title", "name"))
+            )
+            if any(term in scene_title_text for term in match_terms):
+                score += 2
+
+    if score > 0:
+        return score
+
+    searchable_text = _normalize_openmaic_match_text(_openmaic_classroom_text(data))
+    if any(term in searchable_text for term in match_terms):
+        return 1
+
+    return 0
+
+
+def _openmaic_resource_classroom_id(resource: ResourceItem) -> str:
+    metadata = resource.metadata_json if isinstance(resource.metadata_json, dict) else {}
+    classroom_id = str(metadata.get("classroom_id") or "").strip()
+    if classroom_id:
+        return classroom_id
+    content = (resource.content or "").rstrip("/")
+    if "/classroom/" in content:
+        return content.rsplit("/classroom/", 1)[-1]
+    return ""
+
+
+def _openmaic_resource_match_score(
+    resource: ResourceItem,
+    node_name: str | None,
+    knowledge_node_id: str,
+) -> int:
+    match_terms = [
+        _normalize_openmaic_match_text(term)
+        for term in (node_name, knowledge_node_id)
+        if _normalize_openmaic_match_text(term)
+    ]
+    if not match_terms:
+        return 0
+
+    score = 0
+    if resource.knowledge_node_id == knowledge_node_id:
+        score += 8
+
+    metadata = resource.metadata_json if isinstance(resource.metadata_json, dict) else {}
+    strong_text = _normalize_openmaic_match_text(
+        "\n".join([
+            resource.title or "",
+            str(metadata.get("node_name") or ""),
+            str(metadata.get("knowledge_node_id") or ""),
+        ])
+    )
+    if any(term in strong_text for term in match_terms):
+        score += 4
+
+    weak_text = _normalize_openmaic_match_text(
+        "\n".join([
+            resource.content or "",
+            str(metadata.get("classroom_id") or ""),
+            str(metadata.get("classroom_url") or ""),
+        ])
+    )
+    if any(term in weak_text for term in match_terms):
+        score += 1
+
+    return score
+
+
+def _clone_openmaic_classroom_resource_for_node(
+    db: Session,
+    source: ResourceItem,
+    knowledge_node_id: str,
+    course_id: int,
+    user_id: int | None,
+    node_name: str | None,
+) -> ResourceItem:
+    metadata = dict(source.metadata_json or {})
+    metadata.update({
+        "user_id": user_id,
+        "node_name": node_name or metadata.get("node_name") or knowledge_node_id,
+        "knowledge_node_id": knowledge_node_id,
+        "reused_from_resource_id": source.id,
+    })
+    resource = ResourceItem(
+        task_id=source.task_id,
+        user_id=user_id,
+        knowledge_node_id=knowledge_node_id,
+        course_id=course_id,
+        resource_type=OPENMAIC_CLASSROOM_RESOURCE_TYPE,
+        title=f"{node_name or knowledge_node_id} 智径互动课堂",
+        content=source.content,
+        file_path=source.file_path,
+        metadata_json=metadata,
+        difficulty=source.difficulty,
+        status="published",
+        version=1,
+        source_model=source.source_model or "OpenMAIC",
+    )
+    db.add(resource)
+    db.commit()
+    db.refresh(resource)
+    return resource
+
+
+def _find_user_openmaic_classroom_resource(
+    db: Session,
+    knowledge_node_id: str,
+    course_id: int,
+    user_id: int,
+    node_name: str | None,
+) -> ResourceItem | None:
+    candidates = db.execute(
+        select(ResourceItem).where(
+            ResourceItem.user_id == user_id,
+            ResourceItem.course_id == course_id,
+            ResourceItem.resource_type == OPENMAIC_CLASSROOM_RESOURCE_TYPE,
+            ResourceItem.status == "published",
+        )
+    ).scalars().all()
+    scored = [
+        (_openmaic_resource_match_score(item, node_name, knowledge_node_id), item)
+        for item in candidates
+    ]
+    scored = [(score, item) for score, item in scored if score > 0]
+    if not scored:
+        return None
+    scored.sort(key=lambda entry: (entry[0], entry[1].created_at or datetime.min, entry[1].id or 0), reverse=True)
+    match = scored[0][1]
+    if match.knowledge_node_id == knowledge_node_id:
+        return match
+    return _clone_openmaic_classroom_resource_for_node(
+        db,
+        match,
+        knowledge_node_id,
+        course_id,
+        user_id,
+        node_name,
+    )
+
+
 def _parse_openmaic_datetime_value(value) -> datetime:
     if isinstance(value, str):
         try:
@@ -545,7 +759,7 @@ def _find_openmaic_classroom_in_storage(
     if not match_terms:
         return None
 
-    candidates: list[tuple[datetime, Path, dict]] = []
+    candidates: list[tuple[int, datetime, Path, dict]] = []
     for path in data_dir.glob("*.json"):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -557,26 +771,36 @@ def _find_openmaic_classroom_in_storage(
         if not classroom_id:
             continue
 
-        searchable_text = _normalize_openmaic_match_text(_openmaic_classroom_text(data))
-        if not any(term in searchable_text for term in match_terms):
+        match_score = _score_openmaic_classroom_match(data, match_terms)
+        if match_score <= 0:
             continue
 
         data["id"] = classroom_id
         created_at = _parse_openmaic_created_at(data)
-        candidates.append((created_at, path, data))
+        candidates.append((match_score, created_at, path, data))
 
     if not candidates:
         return None
-    candidates.sort(key=lambda item: (item[0], item[1].stat().st_mtime), reverse=True)
-    return candidates[0][2]
+    candidates.sort(key=lambda item: (item[0], item[1], item[2].stat().st_mtime), reverse=True)
+    return candidates[0][3]
 
 
 def _ensure_openmaic_classroom_resource_from_storage(
     db: Session,
     knowledge_node_id: str,
     course_id: int,
+    user_id: int | None = None,
     node_name: str | None = None,
 ) -> ResourceItem | None:
+    if user_id is not None:
+        return _find_user_openmaic_classroom_resource(
+            db,
+            knowledge_node_id,
+            course_id,
+            user_id,
+            node_name,
+        )
+
     existing = db.execute(
         select(ResourceItem)
         .where(
@@ -588,21 +812,28 @@ def _ensure_openmaic_classroom_resource_from_storage(
         .order_by(ResourceItem.id.desc())
         .limit(1)
     ).scalar_one_or_none()
-    if existing:
-        return existing
 
     classroom = _find_openmaic_classroom_in_storage(node_name, knowledge_node_id)
     if not classroom:
-        return None
+        return existing
 
     classroom_id = classroom["id"]
+    if existing:
+        if _openmaic_resource_classroom_id(existing) == classroom_id:
+            return existing
+        metadata = existing.metadata_json if isinstance(existing.metadata_json, dict) else {}
+        if not metadata.get("recovered_from_storage"):
+            return existing
+        existing.status = "archived"
+
     classroom_url = f"{OPENMAIC_CLASSROOM_BASE_URL}/classroom/{classroom_id}"
     scenes = classroom.get("scenes") if isinstance(classroom.get("scenes"), list) else []
     resource = ResourceItem(
         knowledge_node_id=knowledge_node_id,
         course_id=course_id,
+        user_id=user_id,
         resource_type=OPENMAIC_CLASSROOM_RESOURCE_TYPE,
-        title=f"{node_name or knowledge_node_id} AI 互动课堂",
+        title=f"{node_name or knowledge_node_id} 智径互动课堂",
         content=classroom_url,
         metadata_json={
             "classroom_id": classroom_id,
@@ -633,7 +864,7 @@ def get_node_resources(
     node_name: str | None = None,
 ) -> list[dict]:
     """Return generated resources for a node."""
-    _ensure_openmaic_classroom_resource_from_storage(db, knowledge_node_id, course_id, node_name)
+    _ensure_openmaic_classroom_resource_from_storage(db, knowledge_node_id, course_id, user_id, node_name)
     planned_resource_types = _planned_resource_types(db, user_id, course_id, knowledge_node_id)
     visible_resource_types = [
         *planned_resource_types,
@@ -643,6 +874,7 @@ def get_node_resources(
         select(ResourceItem).where(
             ResourceItem.knowledge_node_id == knowledge_node_id,
             ResourceItem.course_id == course_id,
+            *_resource_owner_filters(ResourceItem, user_id),
             ResourceItem.status == "published",
             ResourceItem.resource_type.in_(visible_resource_types),
         )
@@ -664,6 +896,7 @@ def save_openmaic_classroom_resource(
     db: Session,
     knowledge_node_id: str,
     course_id: int,
+    user_id: int | None,
     node_name: str,
     classroom_id: str,
     classroom_url: str,
@@ -677,6 +910,7 @@ def save_openmaic_classroom_resource(
         .where(
             ResourceItem.knowledge_node_id == knowledge_node_id,
             ResourceItem.course_id == course_id,
+            *_resource_owner_filters(ResourceItem, user_id),
             ResourceItem.resource_type == OPENMAIC_CLASSROOM_RESOURCE_TYPE,
             ResourceItem.status == "published",
         )
@@ -689,6 +923,9 @@ def save_openmaic_classroom_resource(
     metadata = {
         "classroom_id": classroom_id,
         "classroom_url": classroom_url,
+        "user_id": user_id,
+        "node_name": node_name,
+        "knowledge_node_id": knowledge_node_id,
         "job_id": job_id,
         "scenes_count": scenes_count,
         "source_resource_ids": source_resource_ids or [],
@@ -697,9 +934,10 @@ def save_openmaic_classroom_resource(
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
 
-    title = f"{node_name or knowledge_node_id} AI 互动课堂"
+    title = f"{node_name or knowledge_node_id} 智径互动课堂"
     if resource is None:
         resource = ResourceItem(
+            user_id=user_id,
             knowledge_node_id=knowledge_node_id,
             course_id=course_id,
             resource_type=OPENMAIC_CLASSROOM_RESOURCE_TYPE,
@@ -708,6 +946,7 @@ def save_openmaic_classroom_resource(
         db.add(resource)
 
     resource.title = title
+    resource.user_id = user_id
     resource.content = classroom_url
     resource.metadata_json = metadata
     resource.status = "published"
@@ -855,6 +1094,7 @@ def list_user_path_resources(
         ).where(
             ResourceItem.knowledge_node_id.in_(node_ids),
             ResourceItem.course_id == course_id,
+            ResourceItem.user_id == user_id,
             ResourceItem.status == "published",
         ).order_by(ResourceItem.created_at.desc())
     ).all()
@@ -878,6 +1118,7 @@ def list_user_path_resources(
     for item, point_name in rows:
         items.append({
             "id": item.id,
+            "user_id": item.user_id,
             "knowledge_node_id": item.knowledge_node_id,
             "knowledge_point_name": point_name or item.knowledge_node_id,
             "course_id": item.course_id,
@@ -914,6 +1155,7 @@ def get_resource_by_id(db: Session, resource_id: int) -> dict | None:
     item, point_name = row
     return {
         "id": item.id,
+        "user_id": item.user_id,
         "knowledge_node_id": item.knowledge_node_id,
         "knowledge_point_name": point_name or item.knowledge_node_id,
         "course_id": item.course_id,
@@ -935,6 +1177,7 @@ def get_generation_status(db: Session, knowledge_node_id: str, course_id: int, u
         select(ResourceTask).where(
             ResourceTask.knowledge_node_id == knowledge_node_id,
             ResourceTask.course_id == course_id,
+            *_resource_owner_filters(ResourceTask, user_id),
             ResourceTask.resource_type.in_(planned_resource_types),
         )
     ).scalars().all()

@@ -67,8 +67,8 @@ def _default_scenes(node_name: str, description: str) -> list[dict[str, Any]]:
     return [
         {
             "heading": f"{node_name}：先看学习目标",
-            "narration": description or f"在智学学习中心，我们先抓住 {node_name} 的核心问题，再用例子把关键步骤串起来。",
-            "visual": "智学学习中心知识卡片，突出本节目标与关键路径",
+            "narration": description or f"在智径课堂，我们先抓住 {node_name} 的核心问题，再用例子把关键步骤串起来。",
+            "visual": "智径课堂知识卡片，突出本节目标与关键路径",
             "bullets": [node_name, "核心概念", "应用场景"],
             "duration_seconds": 10,
         },
@@ -89,7 +89,7 @@ def _default_scenes(node_name: str, description: str) -> list[dict[str, Any]]:
         {
             "heading": "本节收束",
             "narration": "最后回到学习目标，确认你需要带走的结论和下一步练习方向。",
-            "visual": "学习中心总结面板，勾选本节要点",
+            "visual": "智径课堂总结面板，勾选本节要点",
             "bullets": ["记住结论", "完成练习", "更新掌握度"],
             "duration_seconds": 10,
         },
@@ -114,9 +114,9 @@ def build_video_spec(llm_text: str, node_name: str, description: str = "") -> di
             "heading": _coerce_text(raw_scene.get("heading"), f"{node_name}：先看学习目标"),
             "narration": _coerce_text(
                 raw_scene.get("narration"),
-                description or f"在智学学习中心，我们先抓住 {node_name} 的核心问题，再用例子把关键步骤串起来。",
+                description or f"在智径课堂，我们先抓住 {node_name} 的核心问题，再用例子把关键步骤串起来。",
             ),
-            "visual": _coerce_text(raw_scene.get("visual"), "智学学习中心知识卡片，突出本节目标与关键路径"),
+            "visual": _coerce_text(raw_scene.get("visual"), "智径课堂知识卡片，突出本节目标与关键路径"),
             "bullets": clean_bullets,
             "duration_seconds": _coerce_duration(raw_scene.get("duration_seconds"), 8),
         })
@@ -126,8 +126,8 @@ def build_video_spec(llm_text: str, node_name: str, description: str = "") -> di
 
     duration_seconds = sum(scene["duration_seconds"] for scene in normalized_scenes)
     return {
-        "title": _coerce_text(parsed.get("title"), f"智学学习中心：{node_name} 教学视频"),
-        "subtitle": _coerce_text(parsed.get("subtitle"), f"智学学习中心 · {description or f'用一段短视频梳理 {node_name} 的核心脉络'}"),
+        "title": _coerce_text(parsed.get("title"), f"智径课堂：{node_name} 教学视频"),
+        "subtitle": _coerce_text(parsed.get("subtitle"), f"基于知识图谱与强化学习的自适应学习系统 · {description or f'用一段短视频梳理 {node_name} 的核心脉络'}"),
         "node_name": node_name,
         "description": description,
         "fps": 30,

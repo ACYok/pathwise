@@ -113,7 +113,7 @@ let resourcePoll: ReturnType<typeof setInterval> | null = null;
 
 const stages: Array<{ key: StudyStage; label: string }> = [
   { key: "concept", label: "概念学习" },
-  { key: "classroom", label: "AI 互动课堂" },
+  { key: "classroom", label: "智径互动课堂" },
   { key: "practice", label: "实践练习" },
   { key: "assessment", label: "学习评估" },
 ];
@@ -503,7 +503,7 @@ async function ensureClassroom() {
   if (!currentNode) return;
   classroomLoading.value = true;
   classroomError.value = false;
-  classroomStatus.value = "正在创建个性化课堂...";
+  classroomStatus.value = "正在创建智径互动课堂...";
   try {
     const bundle = buildOpenmaicResourceBundle({
       nodeName: currentNode.knowledge_node_name,
@@ -883,15 +883,15 @@ onBeforeUnmount(() => {
                 <div v-if="classroomLoading" class="classroom-empty">
                   <a-spin size="large" />
                   <h3>{{ classroomStatus }}</h3>
-                  <p>AI 正在根据当前知识点生成互动演示。</p>
+                  <p>智径课堂正在根据当前知识点生成互动演示。</p>
                 </div>
                 <div v-else-if="classroomError" class="classroom-empty">
                   <ApartmentOutlined />
-                  <h3>AI 课堂生成失败</h3>
+                  <h3>智径互动课堂生成失败</h3>
                   <p>你可以重试，或先进入实践练习。</p>
                   <a-button type="primary" @click="ensureClassroom">重新生成</a-button>
                 </div>
-                <iframe v-else-if="classroomUrl" :src="classroomUrl" title="AI 互动课堂" allow="microphone; camera" allowfullscreen />
+                <iframe v-else-if="classroomUrl" :src="classroomUrl" title="智径互动课堂" allow="microphone; camera" allowfullscreen />
               </div>
             </template>
 
@@ -987,7 +987,7 @@ onBeforeUnmount(() => {
                 </div>
               </div>
               <a-button v-if="!isReviewMode && activeStage !== 'practice' && activeStage !== 'assessment'" type="primary" size="large" block @click="advanceStage">
-                {{ activeStage === "concept" ? "进入 AI 互动课堂" : "进入实践练习" }}
+                {{ activeStage === "concept" ? "进入智径互动课堂" : "进入实践练习" }}
               </a-button>
             </section>
 

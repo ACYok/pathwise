@@ -522,7 +522,7 @@ onBeforeUnmount(() => {
                 </article>
                 <article class="asset-card action-card">
                   <div class="asset-title"><RightOutlined /> 推荐下一步</div>
-                  <p>建议进入 AI 互动课堂，通过追问和练习完成迁移。</p>
+                  <p>建议进入智径互动课堂，通过追问和练习完成迁移。</p>
                   <button type="button" @click="useSuggestedPrompt('请给我下一步学习建议')">立即进入</button>
                 </article>
                 <article class="asset-card action-card">

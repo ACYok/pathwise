@@ -31,7 +31,7 @@ const TYPE_CONFIG: Record<string, { label: string; color: string }> = {
   quiz:     { label: "题库",     color: "#7c5cbf" },
   code:     { label: "代码",     color: "#e07b39" },
   video:    { label: "视频",     color: "#2e9e9e" },
-  openmaic_classroom: { label: "AI 课堂", color: "#168653" },
+  openmaic_classroom: { label: "智径互动课堂", color: "#168653" },
 };
 
 const TYPE_ORDER = ["doc", "mindmap", "quiz", "code", "video", "openmaic_classroom"];
@@ -172,7 +172,7 @@ function getCodePreview(c: string): string { return (c||"").split("\n").slice(0,
                 <PlayCircleOutlined /><span>教学视频</span>
               </div>
               <div v-else-if="item.resource_type==='openmaic_classroom'" class="pv-icon" :style="{ color: itemColor(item) }">
-                <PlayCircleOutlined /><span>AI 课堂</span>
+                <PlayCircleOutlined /><span>智径互动课堂</span>
               </div>
               <div v-else class="pv-icon" :style="{ color: itemColor(item) }">
                 <FileTextOutlined /><span>{{ itemLabel(item) }}</span>

@@ -88,11 +88,12 @@ def save_openmaic_classroom(
     db: Session = Depends(get_db),
 ):
     """Save a generated OpenMAIC classroom as a reviewable node resource index."""
-    auth_service.get_current_user(cred.credentials, db)
+    user = auth_service.get_current_user(cred.credentials, db)
     result = resource_service.save_openmaic_classroom_resource(
         db,
         knowledge_node_id=req.knowledge_node_id,
         course_id=req.course_id,
+        user_id=user.id,
         node_name=req.node_name,
         classroom_id=req.classroom_id,
         classroom_url=req.classroom_url,
@@ -127,6 +128,8 @@ def get_resource_item(
     user = auth_service.get_current_user(cred.credentials, db)
     item = resource_service.get_resource_by_id(db, resource_id)
     if not item:
+        raise HTTPException(status_code=404, detail="\u8d44\u6e90\u4e0d\u5b58\u5728")
+    if item.get("user_id") is not None and item.get("user_id") != user.id:
         raise HTTPException(status_code=404, detail="\u8d44\u6e90\u4e0d\u5b58\u5728")
     item["learning_state"] = resource_service.get_resource_learning_state(db, user.id, resource_id)
     return ApiResponse(data=item)

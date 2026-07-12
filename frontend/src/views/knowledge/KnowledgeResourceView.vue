@@ -30,7 +30,7 @@ const TYPE_CONFIG: Record<string, { label: string; color: string }> = {
   quiz:     { label: "题库",     color: "#7c5cbf" },
   code:     { label: "代码",     color: "#e07b39" },
   video:    { label: "视频",     color: "#2e9e9e" },
-  openmaic_classroom: { label: "AI 课堂", color: "#168653" },
+  openmaic_classroom: { label: "智径互动课堂", color: "#168653" },
 };
 
 const DIFFICULTY_CONFIG: Record<string, { label: string; color: string }> = {
@@ -159,13 +159,13 @@ onMounted(() => fetchResource());
             <iframe
               v-if="getOpenmaicClassroomUrl(resource)"
               :src="getOpenmaicClassroomUrl(resource)"
-              title="AI 课堂"
+              title="智径互动课堂"
               allow="microphone; camera"
               allowfullscreen
             />
             <div v-else class="rdr-classroom-empty">
               <PlayCircleOutlined style="font-size: 56px; color: #168653; margin-bottom: 16px;" />
-              <p>AI 课堂链接不可用</p>
+              <p>智径互动课堂链接不可用</p>
             </div>
           </div>
           <div v-else class="rdr-markdown" v-html="renderMarkdown(resource.content || '')" />

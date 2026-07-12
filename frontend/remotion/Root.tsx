@@ -3,10 +3,10 @@ import { Composition, registerRoot } from "remotion";
 import { ResourceVideo, type VideoSpec } from "./VideoResource";
 
 const defaultSpec: VideoSpec = {
-  title: "智学学习中心：学习节点导学视频",
+  title: "智径课堂：学习节点导学视频",
   subtitle: "用一段短视频梳理目标、概念、例题和自测方向",
   node_name: "当前知识点",
-  description: "智学根据学习路径生成的个性化教学视频。",
+  description: "智径课堂根据知识图谱与学习路径生成的个性化教学视频。",
   fps: 30,
   width: 1280,
   height: 720,
@@ -15,7 +15,7 @@ const defaultSpec: VideoSpec = {
     {
       heading: "先看学习目标",
       narration: "这一节我们先明确要解决的问题，再把关键概念放进学习路径里理解。",
-      visual: "学习中心目标卡片，显示本节任务、前置知识和完成标准",
+      visual: "智径课堂目标卡片，显示本节任务、前置知识和完成标准",
       bullets: ["明确目标", "连接前置", "锁定重点"],
       duration_seconds: 10,
     },
@@ -36,7 +36,7 @@ const defaultSpec: VideoSpec = {
     {
       heading: "收束到下一步",
       narration: "最后回到本节目标，确认要记住的结论，并进入练习或自测。",
-      visual: "学习中心总结面板，勾选本节要点和后续行动",
+      visual: "智径课堂总结面板，勾选本节要点和后续行动",
       bullets: ["记住结论", "完成练习", "更新掌握度"],
       duration_seconds: 10,
     },

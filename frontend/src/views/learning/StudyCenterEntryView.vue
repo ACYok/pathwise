@@ -39,7 +39,7 @@ onMounted(async () => {
 
 <template>
   <div class="entry-page">
-    <a-spin v-if="loading" size="large" tip="正在进入学习中心..." />
+    <a-spin v-if="loading" size="large" tip="正在进入智径课堂..." />
     <div v-else-if="empty" class="entry-card">
       <BookOutlined class="entry-icon" />
       <h2>还没有进行中的学习内容</h2>

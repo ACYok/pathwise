@@ -82,6 +82,7 @@ def test_node_resources_include_saved_openmaic_classroom_outside_resource_plan()
         ))
         db.add_all([
             ResourceItem(
+                user_id=9,
                 knowledge_node_id="classroom-node",
                 course_id=2,
                 resource_type="doc",
@@ -90,6 +91,7 @@ def test_node_resources_include_saved_openmaic_classroom_outside_resource_plan()
                 status="published",
             ),
             ResourceItem(
+                user_id=9,
                 knowledge_node_id="classroom-node",
                 course_id=2,
                 resource_type="video",
@@ -98,6 +100,7 @@ def test_node_resources_include_saved_openmaic_classroom_outside_resource_plan()
                 status="published",
             ),
             ResourceItem(
+                user_id=9,
                 knowledge_node_id="classroom-node",
                 course_id=2,
                 resource_type="openmaic_classroom",
@@ -165,6 +168,277 @@ def test_node_resources_backfill_openmaic_classroom_from_storage(tmp_path, monke
     assert row.content == "http://localhost:3000/classroom/J7h-iwOiFX"
 
 
+def test_openmaic_backfill_prefers_exact_node_title_over_recent_related_description(tmp_path, monkeypatch):
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    classroom_dir = tmp_path / "classrooms"
+    classroom_dir.mkdir()
+    (classroom_dir / "covering-recent.json").write_text(json.dumps({
+        "id": "covering-recent",
+        "createdAt": "2026-07-11T09:17:23.611Z",
+        "stage": {
+            "name": "\u8986\u76d6\u6570\u7684\u5b9a\u4e49\u4e0e\u516c\u5f0f",
+            "description": "\u673a\u5668\u5b66\u4e60\u7edf\u8ba1\u7406\u8bba\u4e2d\u7684\u590d\u6742\u5ea6\u5de5\u5177",
+        },
+        "scenes": [
+            {"title": "\u8986\u76d6\u6570\u7684\u5b9a\u4e49\u4e0e\u516c\u5f0f"},
+            {"title": "VC \u7ef4"},
+        ],
+    }), encoding="utf-8")
+    (classroom_dir / "machine-learning-older.json").write_text(json.dumps({
+        "id": "machine-learning-older",
+        "createdAt": "2026-06-01T09:17:23.611Z",
+        "stage": {"name": "\u4ec0\u4e48\u662f\u673a\u5668\u5b66\u4e60\uff1f"},
+        "scenes": [
+            {"title": "\u4ec0\u4e48\u662f\u673a\u5668\u5b66\u4e60\uff1f"},
+            {"title": "\u673a\u5668\u5b66\u4e60\u7684\u4e3b\u8981\u7c7b\u578b"},
+        ],
+    }), encoding="utf-8")
+    monkeypatch.setattr(resource_service, "OPENMAIC_CLASSROOM_DATA_DIR", classroom_dir)
+
+    with Session(engine) as db:
+        resources = get_node_resources(
+            db,
+            "machine-learning",
+            course_id=4,
+            node_name="\u673a\u5668\u5b66\u4e60",
+        )
+
+    assert len(resources) == 1
+    assert resources[0]["content"] == "http://localhost:3000/classroom/machine-learning-older"
+    assert resources[0]["metadata_json"]["classroom_id"] == "machine-learning-older"
+
+
+def test_openmaic_backfill_prefers_stage_title_over_scene_title_match(tmp_path, monkeypatch):
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    classroom_dir = tmp_path / "classrooms"
+    classroom_dir.mkdir()
+    (classroom_dir / "advanced-recent.json").write_text(json.dumps({
+        "id": "advanced-recent",
+        "createdAt": "2026-07-01T09:17:23.611Z",
+        "stage": {"name": "McDiarmid \u4e0d\u7b49\u5f0f"},
+        "scenes": [
+            {"title": "\u673a\u5668\u5b66\u4e60\u4e2d\u7684 McDiarmid \u4e0d\u7b49\u5f0f"}
+        ],
+    }), encoding="utf-8")
+    (classroom_dir / "machine-learning-older.json").write_text(json.dumps({
+        "id": "machine-learning-older",
+        "createdAt": "2026-06-01T09:17:23.611Z",
+        "stage": {"name": "\u4ec0\u4e48\u662f\u673a\u5668\u5b66\u4e60\uff1f"},
+        "scenes": [{"title": "\u673a\u5668\u5b66\u4e60\u7684\u4e3b\u8981\u7c7b\u578b"}],
+    }), encoding="utf-8")
+    monkeypatch.setattr(resource_service, "OPENMAIC_CLASSROOM_DATA_DIR", classroom_dir)
+
+    with Session(engine) as db:
+        resources = get_node_resources(
+            db,
+            "machine-learning",
+            course_id=4,
+            node_name="\u673a\u5668\u5b66\u4e60",
+        )
+
+    assert resources[0]["content"] == "http://localhost:3000/classroom/machine-learning-older"
+
+
+def test_openmaic_backfill_replaces_stale_recovered_classroom_when_better_match_exists(tmp_path, monkeypatch):
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    classroom_dir = tmp_path / "classrooms"
+    classroom_dir.mkdir()
+    (classroom_dir / "covering-recent.json").write_text(json.dumps({
+        "id": "covering-recent",
+        "createdAt": "2026-07-11T09:17:23.611Z",
+        "stage": {
+            "name": "\u8986\u76d6\u6570\u7684\u5b9a\u4e49\u4e0e\u516c\u5f0f",
+            "description": "\u673a\u5668\u5b66\u4e60\u7edf\u8ba1\u7406\u8bba\u4e2d\u7684\u590d\u6742\u5ea6\u5de5\u5177",
+        },
+        "scenes": [{"title": "\u8986\u76d6\u6570\u7684\u5b9a\u4e49\u4e0e\u516c\u5f0f"}],
+    }), encoding="utf-8")
+    (classroom_dir / "machine-learning-older.json").write_text(json.dumps({
+        "id": "machine-learning-older",
+        "createdAt": "2026-06-01T09:17:23.611Z",
+        "stage": {"name": "\u4ec0\u4e48\u662f\u673a\u5668\u5b66\u4e60\uff1f"},
+        "scenes": [{"title": "\u673a\u5668\u5b66\u4e60\u7684\u4e3b\u8981\u7c7b\u578b"}],
+    }), encoding="utf-8")
+    monkeypatch.setattr(resource_service, "OPENMAIC_CLASSROOM_DATA_DIR", classroom_dir)
+
+    with Session(engine) as db:
+        db.add(ResourceItem(
+            knowledge_node_id="machine-learning",
+            course_id=4,
+            resource_type="openmaic_classroom",
+            title="\u673a\u5668\u5b66\u4e60 AI \u4e92\u52a8\u8bfe\u5802",
+            content="http://localhost:3000/classroom/covering-recent",
+            metadata_json={
+                "classroom_id": "covering-recent",
+                "classroom_url": "http://localhost:3000/classroom/covering-recent",
+                "recovered_from_storage": True,
+            },
+            status="published",
+        ))
+        db.commit()
+
+        resources = get_node_resources(
+            db,
+            "machine-learning",
+            course_id=4,
+            node_name="\u673a\u5668\u5b66\u4e60",
+        )
+        rows = db.query(ResourceItem).filter_by(
+            knowledge_node_id="machine-learning",
+            course_id=4,
+            resource_type="openmaic_classroom",
+        ).order_by(ResourceItem.id.asc()).all()
+
+    assert resources[0]["content"] == "http://localhost:3000/classroom/machine-learning-older"
+    assert [row.status for row in rows] == ["archived", "published"]
+    assert rows[1].metadata_json["classroom_id"] == "machine-learning-older"
+
+
+def test_openmaic_classroom_resources_are_scoped_to_current_user():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        db.add(ResourceItem(
+            user_id=9,
+            knowledge_node_id="machine-learning",
+            course_id=4,
+            resource_type="openmaic_classroom",
+            title="\u673a\u5668\u5b66\u4e60 \u667a\u5f84\u4e92\u52a8\u8bfe\u5802",
+            content="http://localhost:3000/classroom/user-9-ml",
+            metadata_json={
+                "classroom_id": "user-9-ml",
+                "classroom_url": "http://localhost:3000/classroom/user-9-ml",
+                "user_id": 9,
+                "node_name": "\u673a\u5668\u5b66\u4e60",
+            },
+            status="published",
+        ))
+        db.commit()
+
+        own_resources = get_node_resources(
+            db,
+            "machine-learning",
+            course_id=4,
+            user_id=9,
+            node_name="\u673a\u5668\u5b66\u4e60",
+        )
+        other_resources = get_node_resources(
+            db,
+            "machine-learning",
+            course_id=4,
+            user_id=10,
+            node_name="\u673a\u5668\u5b66\u4e60",
+        )
+
+    assert [item["content"] for item in own_resources] == ["http://localhost:3000/classroom/user-9-ml"]
+    assert not any(item["resource_type"] == "openmaic_classroom" for item in other_resources)
+
+
+def test_openmaic_classroom_reuses_same_user_matching_topic_without_cross_user_leakage():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        db.add_all([
+            ResourceItem(
+                user_id=9,
+                knowledge_node_id="ml-intro",
+                course_id=4,
+                resource_type="openmaic_classroom",
+                title="\u4ec0\u4e48\u662f\u673a\u5668\u5b66\u4e60\uff1f \u667a\u5f84\u4e92\u52a8\u8bfe\u5802",
+                content="http://localhost:3000/classroom/user-9-ml",
+                metadata_json={
+                    "classroom_id": "user-9-ml",
+                    "classroom_url": "http://localhost:3000/classroom/user-9-ml",
+                    "user_id": 9,
+                    "node_name": "\u673a\u5668\u5b66\u4e60",
+                },
+                status="published",
+            ),
+            ResourceItem(
+                user_id=10,
+                knowledge_node_id="machine-learning",
+                course_id=4,
+                resource_type="openmaic_classroom",
+                title="\u673a\u5668\u5b66\u4e60 \u667a\u5f84\u4e92\u52a8\u8bfe\u5802",
+                content="http://localhost:3000/classroom/user-10-ml",
+                metadata_json={
+                    "classroom_id": "user-10-ml",
+                    "classroom_url": "http://localhost:3000/classroom/user-10-ml",
+                    "user_id": 10,
+                    "node_name": "\u673a\u5668\u5b66\u4e60",
+                },
+                status="published",
+            ),
+        ])
+        db.commit()
+
+        resources = get_node_resources(
+            db,
+            "machine-learning",
+            course_id=4,
+            user_id=9,
+            node_name="\u673a\u5668\u5b66\u4e60",
+        )
+        rows = db.query(ResourceItem).filter_by(
+            user_id=9,
+            knowledge_node_id="machine-learning",
+            course_id=4,
+            resource_type="openmaic_classroom",
+            status="published",
+        ).all()
+
+    assert [item["content"] for item in resources] == ["http://localhost:3000/classroom/user-9-ml"]
+    assert len(rows) == 1
+    assert rows[0].metadata_json["reused_from_resource_id"] is not None
+
+
+def test_resource_generation_tasks_are_scoped_by_user():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        db.add(ResourceTask(
+            user_id=9,
+            knowledge_node_id="machine-learning",
+            course_id=4,
+            resource_type="video",
+            status="completed",
+        ))
+        db.add(ResourceItem(
+            user_id=9,
+            knowledge_node_id="machine-learning",
+            course_id=4,
+            resource_type="video",
+            title="\u7528\u6237 9 \u89c6\u9891",
+            content="/media/videos/user-9.mp4",
+            status="published",
+        ))
+        db.commit()
+
+        with patch("app.services.resource.threading.Thread") as thread_cls:
+            result = trigger_resource_generation(
+                db,
+                knowledge_node_id="machine-learning",
+                course_id=4,
+                user_id=10,
+                node_name="\u673a\u5668\u5b66\u4e60",
+            )
+
+        tasks = db.query(ResourceTask).filter_by(
+            knowledge_node_id="machine-learning",
+            course_id=4,
+            resource_type="video",
+        ).order_by(ResourceTask.user_id.asc()).all()
+
+    assert result["status"] == "started"
+    assert [task.user_id for task in tasks] == [9, 10]
+    thread_cls.assert_called_once()
+
+
 def test_save_openmaic_classroom_resource_updates_existing_node_resource():
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
@@ -174,6 +448,7 @@ def test_save_openmaic_classroom_resource_updates_existing_node_resource():
             db,
             knowledge_node_id="classroom-node",
             course_id=2,
+            user_id=9,
             node_name="Classroom Node",
             classroom_id="class-1",
             classroom_url="http://localhost:3000/classroom/class-1",
@@ -185,6 +460,7 @@ def test_save_openmaic_classroom_resource_updates_existing_node_resource():
             db,
             knowledge_node_id="classroom-node",
             course_id=2,
+            user_id=9,
             node_name="Classroom Node",
             classroom_id="class-2",
             classroom_url="http://localhost:3000/classroom/class-2",
@@ -252,6 +528,7 @@ def test_user_path_resource_list_is_scoped_by_course():
         ))
         db.add_all([
             ResourceItem(
+                user_id=9,
                 knowledge_node_id="shared-node",
                 course_id=1,
                 resource_type="doc",
@@ -260,6 +537,7 @@ def test_user_path_resource_list_is_scoped_by_course():
                 status="published",
             ),
             ResourceItem(
+                user_id=9,
                 knowledge_node_id="shared-node",
                 course_id=2,
                 resource_type="doc",
@@ -694,12 +972,14 @@ def test_trigger_resource_generation_regenerates_legacy_video_script_resource():
 
     with Session(engine) as db:
         db.add(ResourceTask(
+            user_id=9,
             knowledge_node_id="legacy-video-node",
             course_id=2,
             resource_type="video",
             status="completed",
         ))
         db.add(ResourceItem(
+            user_id=9,
             knowledge_node_id="legacy-video-node",
             course_id=2,
             resource_type="video",
@@ -721,11 +1001,13 @@ def test_trigger_resource_generation_regenerates_legacy_video_script_resource():
         assert result["status"] == "started"
         assert "video" in thread_cls.call_args.kwargs["args"][-1]
         task = db.query(ResourceTask).filter_by(
+            user_id=9,
             knowledge_node_id="legacy-video-node",
             course_id=2,
             resource_type="video",
         ).one()
         item = db.query(ResourceItem).filter_by(
+            user_id=9,
             knowledge_node_id="legacy-video-node",
             course_id=2,
             resource_type="video",
@@ -821,6 +1103,7 @@ def test_trigger_resource_generation_restarts_stale_missing_video_resource():
         completed_types = ["doc", "quiz", "mindmap", "code"]
         db.add_all([
             ResourceTask(
+                user_id=9,
                 knowledge_node_id="stale-video-node",
                 course_id=2,
                 resource_type=resource_type,
@@ -830,6 +1113,7 @@ def test_trigger_resource_generation_restarts_stale_missing_video_resource():
         ])
         db.add_all([
             ResourceItem(
+                user_id=9,
                 knowledge_node_id="stale-video-node",
                 course_id=2,
                 resource_type=resource_type,
@@ -840,6 +1124,7 @@ def test_trigger_resource_generation_restarts_stale_missing_video_resource():
             for resource_type in completed_types
         ])
         db.add(ResourceTask(
+            user_id=9,
             knowledge_node_id="stale-video-node",
             course_id=2,
             resource_type="video",
@@ -859,6 +1144,7 @@ def test_trigger_resource_generation_restarts_stale_missing_video_resource():
 
         assert result["status"] == "started"
         task = db.query(ResourceTask).filter_by(
+            user_id=9,
             knowledge_node_id="stale-video-node",
             course_id=2,
             resource_type="video",
@@ -888,6 +1174,7 @@ def test_generation_status_uses_path_node_resource_plan():
         ))
         db.add_all([
             ResourceTask(
+                user_id=9,
                 knowledge_node_id="visual-status-node",
                 course_id=2,
                 resource_type="doc",
@@ -895,6 +1182,7 @@ def test_generation_status_uses_path_node_resource_plan():
                 error_msg="not recommended anymore",
             ),
             ResourceTask(
+                user_id=9,
                 knowledge_node_id="visual-status-node",
                 course_id=2,
                 resource_type="video",
@@ -1031,6 +1319,7 @@ def test_user_path_resource_list_filters_unplanned_resource_types():
         ))
         db.add_all([
             ResourceItem(
+                user_id=9,
                 knowledge_node_id="video-only-node",
                 course_id=2,
                 resource_type="doc",
@@ -1039,6 +1328,7 @@ def test_user_path_resource_list_filters_unplanned_resource_types():
                 status="published",
             ),
             ResourceItem(
+                user_id=9,
                 knowledge_node_id="video-only-node",
                 course_id=2,
                 resource_type="video",
@@ -1047,6 +1337,7 @@ def test_user_path_resource_list_filters_unplanned_resource_types():
                 status="published",
             ),
             ResourceItem(
+                user_id=9,
                 knowledge_node_id="video-only-node",
                 course_id=2,
                 resource_type="openmaic_classroom",
