@@ -280,15 +280,16 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 24px;
   padding: 26px 30px;
-  background: #10232b;
-  color: #f7fbfa;
+  background: linear-gradient(135deg, #f3faf6, #eef3f8);
+  color: #10232b;
+  border: 1px solid rgba(213, 224, 229, 0.9);
   border-radius: 14px;
-  box-shadow: 0 18px 45px rgba(16, 35, 43, 0.18);
+  box-shadow: 0 12px 30px rgba(18, 37, 48, 0.08);
 }
 
 .eyebrow {
   margin: 0 0 8px;
-  color: #7fd1b9;
+  color: #1e644b;
   font-size: 13px;
   font-weight: 700;
 }
@@ -298,13 +299,13 @@ onBeforeUnmount(() => {
   font-size: 34px;
   line-height: 1.2;
   letter-spacing: 0;
-  color: #f7fbfa;
+  color: #10232b;
 }
 
 .hero-copy {
   max-width: 720px;
   margin: 12px 0 0;
-  color: rgba(247, 251, 250, 0.72);
+  color: #52616b;
   line-height: 1.8;
 }
 
@@ -317,18 +318,19 @@ onBeforeUnmount(() => {
 
 .hero-metrics div {
   padding: 14px;
-  border: 1px solid rgba(127, 209, 185, 0.26);
+  border: 1px solid #dfe8eb;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.06);
+  background: #fbfdfd;
 }
 
 .hero-metrics strong {
   display: block;
   font-size: 28px;
+  color: #10232b;
 }
 
 .hero-metrics span {
-  color: rgba(247, 251, 250, 0.68);
+  color: #52616b;
   font-size: 12px;
 }
 
@@ -354,13 +356,6 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-.pipeline-panel {
-  background:
-    linear-gradient(180deg, rgba(30, 55, 64, 0.96), rgba(20, 42, 49, 0.98)),
-    #182b33;
-  border-color: rgba(78, 124, 133, 0.46);
-}
-
 .panel-title {
   display: flex;
   justify-content: space-between;
@@ -384,15 +379,6 @@ onBeforeUnmount(() => {
   font-size: 12px;
   font-weight: 400;
   white-space: nowrap;
-}
-
-.pipeline-panel .panel-title {
-  color: #f7fbfa;
-  border-bottom-color: rgba(255, 255, 255, 0.1);
-}
-
-.pipeline-panel .panel-title small {
-  color: rgba(247, 251, 250, 0.58);
 }
 
 .protocol-list {

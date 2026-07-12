@@ -121,7 +121,7 @@ function getNodeKindText(agentId: string): string {
   height: 4px;
 }
 .pipeline-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
+  background: rgba(18, 37, 48, 0.15);
   border-radius: 2px;
 }
 
@@ -135,25 +135,25 @@ function getNodeKindText(agentId: string): string {
 .arrow-line {
   width: 26px;
   height: 0;
-  border-top: 2px dashed rgba(255, 255, 255, 0.25);
+  border-top: 2px dashed rgba(18, 37, 48, 0.25);
 }
 .arrow-head {
   width: 0;
   height: 0;
   border-top: 5px solid transparent;
   border-bottom: 5px solid transparent;
-  border-left: 7px solid rgba(255, 255, 255, 0.25);
+  border-left: 7px solid rgba(18, 37, 48, 0.25);
 }
 
 /* 阶段卡片 */
 .stage-card {
   flex-shrink: 0;
   min-width: 156px;
-  border: 1px solid;
+  border: 1px solid #dfe8eb;
   border-radius: 8px;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.035);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  background: #fbfdfd;
+  box-shadow: 0 4px 12px rgba(18, 37, 48, 0.05);
 }
 .stage-header {
   font-size: 12px;
@@ -177,16 +177,16 @@ function getNodeKindText(agentId: string): string {
   padding: 4px 6px;
   border-radius: 6px;
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.65);
-  background: rgba(255, 255, 255, 0.03);
+  color: #52616b;
+  background: #f4f7f8;
   transition: all 0.3s;
 }
 .agent-node.agent-running {
-  color: rgba(255, 255, 255, 0.85);
+  color: #10232b;
   background: rgba(24, 144, 255, 0.12);
 }
 .agent-node.agent-done {
-  color: rgba(255, 255, 255, 0.75);
+  color: #405047;
 }
 .node-dot {
   width: 8px;
@@ -212,8 +212,8 @@ function getNodeKindText(agentId: string): string {
   flex-shrink: 0;
   padding: 1px 4px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.55);
+  background: #eef1f4;
+  color: #52616b;
   font-size: 10px;
 }
 
@@ -223,8 +223,8 @@ function getNodeKindText(agentId: string): string {
   gap: 16px;
   padding: 10px 12px 2px;
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.45);
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  color: #7a8880;
+  border-top: 1px solid #e6edf0;
   margin-top: 8px;
   flex-wrap: wrap;
 }
