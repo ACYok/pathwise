@@ -46,6 +46,7 @@ class SupervisorState(TypedDict, total=False):
     error_info: str | None
     eval_passed: bool | None
     node_id: int | None
+    run_id: str | None
 
 
 class Supervisor:
@@ -228,7 +229,7 @@ class Supervisor:
         state: SupervisorState,
         default_handler: StageHandler,
     ) -> dict:
-        self._publish(agent_id, "running", stage, 0, f"{stage} started")
+        self._publish(agent_id, "running", stage, 0, f"{stage} started", state.get("run_id"))
         handler = self.stage_handlers.get(stage, default_handler)
         try:
             payload = handler(dict(state))
@@ -254,6 +255,7 @@ class Supervisor:
                 stage,
                 100,
                 payload.get("error") or payload.get("message") or f"{stage} completed",
+                state.get("run_id"),
             )
             update = {
                 "agent_results": agent_results,
@@ -269,7 +271,7 @@ class Supervisor:
             return update
         except Exception as exc:
             logger.exception("Supervisor stage failed: %s", stage)
-            self._publish(agent_id, "error", stage, 100, str(exc))
+            self._publish(agent_id, "error", stage, 100, str(exc), state.get("run_id"))
             agent_results = dict(state.get("agent_results") or {})
             agent_results[stage] = {"error": str(exc)}
             return {
@@ -280,7 +282,15 @@ class Supervisor:
                 "messages": [{"role": "system", "content": f"{stage}: error: {exc}"}],
             }
 
-    def _publish(self, agent_id: str, status: str, step: str, percent: float, message: str) -> None:
+    def _publish(
+        self,
+        agent_id: str,
+        status: str,
+        step: str,
+        percent: float,
+        message: str,
+        run_id: str | None = None,
+    ) -> None:
         try:
             bus = self.event_bus
             if bus is None:
@@ -288,6 +298,7 @@ class Supervisor:
 
                 bus = AgentEventBus()
             bus.publish({
+                "run_id": run_id,
                 "agent_id": agent_id,
                 "event_type": "supervisor_stage",
                 "status": status,
@@ -566,5 +577,6 @@ class Supervisor:
             "error_info": None,
             "eval_passed": initial_state.get("eval_passed"),
             "node_id": initial_state.get("node_id"),
+            "run_id": initial_state.get("run_id"),
         }
         return await self.app.ainvoke(state)

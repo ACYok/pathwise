@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { AgentSnapshot, PipelineStage, PipelineEdge } from '@/types/agents'
+import { agentNodeKind, nodeDisplayName } from '@/lib/agentWorkflow'
 
 const props = defineProps<{
   stages: PipelineStage[]
@@ -53,6 +54,14 @@ function getActiveEdges(): PipelineEdge[] {
 }
 
 const activeEdgeSet = computed(() => new Set(getActiveEdges().map((e) => `${e.from}->${e.to}`)))
+
+function getNodeName(agent: AgentSnapshot | undefined, fallbackId: string): string {
+  return nodeDisplayName(fallbackId, agent?.name || fallbackId)
+}
+
+function getNodeKindText(agentId: string): string {
+  return agentNodeKind(agentId) === 'executable' ? 'Agent' : '阶段'
+}
 </script>
 
 <template>
@@ -78,7 +87,8 @@ const activeEdgeSet = computed(() => new Set(getActiveEdges().map((e) => `${e.fr
               :class="getAgentStatusClass(agents.get(aid))"
             >
               <div class="node-dot" :style="{ background: getAgentStatusColor(agents.get(aid)) }" />
-              <span class="node-name">{{ agents.get(aid)?.name || aid }}</span>
+              <span class="node-name">{{ getNodeName(agents.get(aid), aid) }}</span>
+              <span class="node-kind">{{ getNodeKindText(aid) }}</span>
             </div>
           </div>
         </div>
@@ -97,14 +107,15 @@ const activeEdgeSet = computed(() => new Set(getActiveEdges().map((e) => `${e.fr
 
 <style scoped>
 .pipeline-canvas {
-  padding: 12px;
+  padding: 14px 12px 12px;
 }
 .pipeline-scroll {
   display: flex;
   align-items: flex-start;
   gap: 0;
   overflow-x: auto;
-  padding-bottom: 8px;
+  min-height: 190px;
+  padding: 0 0 12px;
 }
 .pipeline-scroll::-webkit-scrollbar {
   height: 4px;
@@ -119,10 +130,10 @@ const activeEdgeSet = computed(() => new Set(getActiveEdges().map((e) => `${e.fr
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  padding-top: 24px;
+  padding-top: 34px;
 }
 .arrow-line {
-  width: 24px;
+  width: 26px;
   height: 0;
   border-top: 2px dashed rgba(255, 255, 255, 0.25);
 }
@@ -137,22 +148,24 @@ const activeEdgeSet = computed(() => new Set(getActiveEdges().map((e) => `${e.fr
 /* 阶段卡片 */
 .stage-card {
   flex-shrink: 0;
-  min-width: 120px;
+  min-width: 156px;
   border: 1px solid;
   border-radius: 8px;
   overflow: hidden;
+  background: rgba(255, 255, 255, 0.035);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 .stage-header {
   font-size: 12px;
   font-weight: 600;
   text-align: center;
-  padding: 6px 8px;
+  padding: 7px 10px;
 }
 .stage-agents {
-  padding: 6px 8px;
+  padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 /* Agent 节点 */
@@ -160,10 +173,12 @@ const activeEdgeSet = computed(() => new Set(getActiveEdges().map((e) => `${e.fr
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 6px;
-  border-radius: 4px;
+  min-height: 26px;
+  padding: 4px 6px;
+  border-radius: 6px;
   font-size: 11px;
   color: rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.03);
   transition: all 0.3s;
 }
 .agent-node.agent-running {
@@ -187,16 +202,26 @@ const activeEdgeSet = computed(() => new Set(getActiveEdges().map((e) => `${e.fr
   50% { box-shadow: 0 0 0 4px transparent; }
 }
 .node-name {
+  min-width: 0;
+  flex: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.node-kind {
+  flex-shrink: 0;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 10px;
 }
 
 /* 图例 */
 .legend {
   display: flex;
   gap: 16px;
-  padding: 8px 12px 4px;
+  padding: 10px 12px 2px;
   font-size: 11px;
   color: rgba(255, 255, 255, 0.45);
   border-top: 1px solid rgba(255, 255, 255, 0.06);

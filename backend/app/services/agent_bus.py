@@ -12,12 +12,24 @@ import time
 
 AGENT_REGISTRY = [
     {
-        "agent_id": "profile_builder",
-        "name": "\u753b\u50cf\u6784\u5efaAgent",
-        "description": "\u901a\u8fc7\u5bf9\u8bdd\u548c\u5b66\u4e60\u53cd\u9988\u6784\u5efa\u3001\u66f4\u65b0\u52a8\u6001\u5b66\u751f\u753b\u50cf",
-        "icon": "user",
+        "agent_id": "knowledge_graph",
+        "name": "知识图谱服务阶段",
+        "description": "读取课程知识图谱并为路径规划 Agent 提供结构化先修关系",
+        "icon": "apartment",
         "group": "planning",
         "pipeline_order": 0,
+        "tools": ["course_graph_loader", "knowledge_node_indexer", "prerequisite_relation_reader"],
+        "memory": ["course_knowledge_graph", "material_chunks", "knowledge_node_cache"],
+    },
+    {
+        "agent_id": "profile_builder",
+        "name": "画像构建服务阶段",
+        "description": "通过对话和学习反馈构建、更新动态学生画像，为后续 Agent 提供个性化上下文",
+        "icon": "user",
+        "group": "planning",
+        "pipeline_order": 1,
+        "tools": ["profile_dialog_extractor", "profile_schema_writer", "feedback_profile_updater"],
+        "memory": ["student_profile", "profile_versions", "feedback_events"],
     },
     {
         "agent_id": "path_planner",
@@ -25,7 +37,9 @@ AGENT_REGISTRY = [
         "description": "基于画像和图谱生成个性化学习路径",
         "icon": "deployment-unit",
         "group": "planning",
-        "pipeline_order": 1,
+        "pipeline_order": 2,
+        "tools": ["knowledge_graph_reader", "path_planning_policy", "personalization_blueprint"],
+        "memory": ["learning_path", "candidate_nodes", "mastery_map"],
     },
     {
         "agent_id": "doc_generator",
@@ -33,7 +47,9 @@ AGENT_REGISTRY = [
         "description": "生成Markdown讲解文档",
         "icon": "file-text",
         "group": "resource",
-        "pipeline_order": 2,
+        "pipeline_order": 3,
+        "tools": ["llm_markdown_writer", "knowledge_retriever", "markdown_renderer_contract"],
+        "memory": ["resource_generation_history", "student_profile", "node_resource_plan"],
     },
     {
         "agent_id": "quiz_generator",
@@ -41,7 +57,9 @@ AGENT_REGISTRY = [
         "description": "生成选择题/填空/简答题",
         "icon": "form",
         "group": "resource",
-        "pipeline_order": 3,
+        "pipeline_order": 4,
+        "tools": ["llm_quiz_builder", "quiz_schema_parser", "difficulty_adapter"],
+        "memory": ["resource_generation_history", "assessment_attempts", "student_profile"],
     },
     {
         "agent_id": "mindmap_generator",
@@ -49,7 +67,9 @@ AGENT_REGISTRY = [
         "description": "生成思维导图大纲",
         "icon": "apartment",
         "group": "resource",
-        "pipeline_order": 4,
+        "pipeline_order": 5,
+        "tools": ["llm_mindmap_builder", "markmap_outline_contract", "knowledge_retriever"],
+        "memory": ["resource_generation_history", "knowledge_structure", "student_profile"],
     },
     {
         "agent_id": "code_generator",
@@ -57,7 +77,9 @@ AGENT_REGISTRY = [
         "description": "生成Python代码示例",
         "icon": "code",
         "group": "resource",
-        "pipeline_order": 5,
+        "pipeline_order": 6,
+        "tools": ["llm_code_case_builder", "python_code_runner", "safety_scanner"],
+        "memory": ["resource_generation_history", "code_practice_history", "student_profile"],
     },
     {
         "agent_id": "video_generator",
@@ -65,7 +87,9 @@ AGENT_REGISTRY = [
         "description": "生成教学视频脚本",
         "icon": "video-camera",
         "group": "resource",
-        "pipeline_order": 6,
+        "pipeline_order": 7,
+        "tools": ["llm_storyboard_builder", "remotion_renderer", "video_metadata_normalizer"],
+        "memory": ["resource_generation_history", "video_specs", "student_profile"],
     },
     {
         "agent_id": "node_evaluator",
@@ -73,7 +97,9 @@ AGENT_REGISTRY = [
         "description": "多维评估节点学习效果",
         "icon": "audit",
         "group": "evaluation",
-        "pipeline_order": 7,
+        "pipeline_order": 8,
+        "tools": ["llm_learning_evaluator", "quiz_result_analyzer", "code_practice_analyzer"],
+        "memory": ["assessment_history", "resource_learning_events", "mastery_map"],
     },
     {
         "agent_id": "reinforcer",
@@ -81,7 +107,9 @@ AGENT_REGISTRY = [
         "description": "针对薄弱点生成补强材料",
         "icon": "tool",
         "group": "evaluation",
-        "pipeline_order": 8,
+        "pipeline_order": 9,
+        "tools": ["weakness_analyzer", "branch_content_generator", "remediation_resource_selector"],
+        "memory": ["learning_path_branches", "weak_points", "assessment_history"],
     },
     {
         "agent_id": "path_adjuster",
@@ -89,7 +117,9 @@ AGENT_REGISTRY = [
         "description": "\u6839\u636e\u8bc4\u4f30\u7ed3\u679c\u548c\u753b\u50cf\u53d8\u5316\u52a8\u6001\u8c03\u6574\u540e\u7eed\u5b66\u4e60\u8def\u5f84",
         "icon": "branches",
         "group": "assessment",
-        "pipeline_order": 9,
+        "pipeline_order": 10,
+        "tools": ["path_adjuster_llm", "rl_adjustment_policy", "path_version_writer"],
+        "memory": ["learning_path", "path_adjustment_logs", "candidate_nodes"],
     },
     {
         "agent_id": "course_assessor",
@@ -97,7 +127,9 @@ AGENT_REGISTRY = [
         "description": "综合评估课程学习效果",
         "icon": "bar-chart",
         "group": "assessment",
-        "pipeline_order": 9,
+        "pipeline_order": 11,
+        "tools": ["course_assessment_llm", "timeline_aggregator", "competency_rubric"],
+        "memory": ["course_assessments", "feedback_events", "assessment_history"],
     },
     {
         "agent_id": "tutor",
@@ -105,9 +137,36 @@ AGENT_REGISTRY = [
         "description": "基于RAG的流式辅导问答",
         "icon": "customer-service",
         "group": "assistance",
-        "pipeline_order": 10,
+        "pipeline_order": 12,
+        "tools": ["rag_retriever", "llm_tutor", "conversation_context_builder"],
+        "memory": ["conversation_history", "student_profile", "current_learning_path"],
     },
 ]
+
+MESSAGE_PROTOCOL = {
+    "shared_state": "SupervisorState",
+    "transport": "LangGraph shared state + AgentEventBus SSE",
+    "messages": ["AgentCommand", "AgentProgress", "AgentResult", "AgentError"],
+    "handoff_fields": [
+        "messages",
+        "agent_results",
+        "orchestration_trace",
+        "resource_blueprint",
+        "path",
+        "eval_passed",
+        "error_info",
+    ],
+    "event_fields": [
+        "run_id",
+        "agent_id",
+        "event_type",
+        "status",
+        "step",
+        "percent",
+        "message",
+        "timestamp",
+    ],
+}
 
 # ==================== 流水线拓扑定义 ====================
 
@@ -117,7 +176,7 @@ PIPELINE_DEFINITION = {
             "id": "planning",
             "name": "路径规划",
             "color": "#1890ff",
-            "agents": ["profile_builder", "path_planner"],
+            "agents": ["knowledge_graph", "profile_builder", "path_planner"],
         },
         {
             "id": "resource",
@@ -157,6 +216,7 @@ PIPELINE_DEFINITION = {
         },
     ],
     "edges": [
+        {"from": "knowledge_graph", "to": "profile_builder", "label": "课程结构"},
         {"from": "profile_builder", "to": "path_planner", "label": "\u5b66\u4e60\u753b\u50cf"},
         {"from": "path_planner", "to": "doc_generator", "label": "学习节点"},
         {"from": "path_planner", "to": "quiz_generator", "label": "学习节点"},
@@ -235,3 +295,7 @@ def get_agent_registry() -> list:
 
 def get_pipeline_definition() -> dict:
     return PIPELINE_DEFINITION
+
+
+def get_message_protocol() -> dict:
+    return MESSAGE_PROTOCOL

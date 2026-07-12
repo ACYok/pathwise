@@ -50,7 +50,7 @@ export const useAgentStore = defineStore('agents', () => {
     const existing = agents.value.get(event.agent_id)
     agents.value.set(event.agent_id, {
       agent_id: event.agent_id,
-      name: event.name,
+      name: event.name || existing?.name || event.agent_id,
       description: existing?.description || event.description || '',
       status: event.status as AgentSnapshot['status'],
       icon: existing?.icon || 'robot',
@@ -61,6 +61,7 @@ export const useAgentStore = defineStore('agents', () => {
       message: event.message,
       last_event_time: event.timestamp,
       event_type: event.event_type,
+      run_id: event.run_id,
     })
 
     events.value.unshift(event)

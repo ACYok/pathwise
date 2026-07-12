@@ -1,4 +1,12 @@
-import type { AgentSnapshot, AgentEvent, AgentStatusResponse, PipelineDefinition, SSECallbacks } from '@/types/agents'
+import type {
+  AgentEvent,
+  AgentOrchestrationRequest,
+  AgentOrchestrationResult,
+  AgentSnapshot,
+  AgentStatusResponse,
+  PipelineDefinition,
+  SSECallbacks,
+} from '@/types/agents'
 import { getToken } from '@/utils/token'
 
 function getAuthHeaders(): Record<string, string> {
@@ -128,4 +136,23 @@ export async function getPipeline(): Promise<PipelineDefinition> {
     throw new Error(json.message || '获取流水线定义失败')
   }
   return json.data as PipelineDefinition
+}
+
+/** 启动一次真实 LangGraph 多智能体编排 */
+export async function startAgentOrchestration(
+  payload: AgentOrchestrationRequest
+): Promise<AgentOrchestrationResult> {
+  const res = await fetch('/api/agents/orchestrations', {
+    method: 'POST',
+    headers: {
+      ...getAuthHeaders(),
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  })
+  const json = await res.json()
+  if (json.code !== 0) {
+    throw new Error(json.message || '启动多智能体编排失败')
+  }
+  return json.data as AgentOrchestrationResult
 }

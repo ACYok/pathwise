@@ -77,6 +77,11 @@ const router = createRouter({
           component: () => import("@/views/assessment/AssessmentHistoryView.vue"),
         },
         {
+          path: "agents/workflow",
+          name: "agent-workflow",
+          component: () => import("@/views/agents/AgentWorkflowView.vue"),
+        },
+        {
           path: "settings",
           name: "settings",
           component: () => import("@/views/settings/SettingsView.vue"),

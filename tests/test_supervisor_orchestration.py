@@ -108,17 +108,43 @@ def test_full_learning_cycle_runs_agents_as_a_real_pipeline():
 
 
 def test_agent_pipeline_definition_exposes_profile_and_path_adjustment_agents():
-    from app.services.agent_bus import get_agent_registry, get_pipeline_definition
+    from app.services.agent_bus import (
+        get_agent_registry,
+        get_message_protocol,
+        get_pipeline_definition,
+    )
 
     registry_ids = {agent["agent_id"] for agent in get_agent_registry()}
+    registry_by_id = {agent["agent_id"]: agent for agent in get_agent_registry()}
+    assert "knowledge_graph" in registry_ids
     assert "profile_builder" in registry_ids
     assert "path_adjuster" in registry_ids
+    assert "doc_generator" in registry_ids
+    assert "quiz_generator" in registry_ids
+    assert "mindmap_generator" in registry_ids
+    assert "code_generator" in registry_ids
+    assert "video_generator" in registry_ids
+    assert registry_by_id["knowledge_graph"]["name"] == "知识图谱服务阶段"
+    assert registry_by_id["profile_builder"]["name"] == "画像构建服务阶段"
+    assert registry_by_id["path_planner"]["name"] == "路径规划Agent"
+
+    for agent in get_agent_registry():
+        assert agent["tools"], f"{agent['agent_id']} should expose dedicated tools"
+        assert agent["memory"], f"{agent['agent_id']} should expose dedicated memory"
 
     pipeline = get_pipeline_definition()
     edges = {(edge["from"], edge["to"]) for edge in pipeline["edges"]}
+    assert ("knowledge_graph", "profile_builder") in edges
     assert ("profile_builder", "path_planner") in edges
     assert ("node_evaluator", "path_adjuster") in edges
     assert ("path_adjuster", "tutor") in edges
+
+    protocol = get_message_protocol()
+    assert protocol["shared_state"] == "SupervisorState"
+    assert {"AgentCommand", "AgentProgress", "AgentResult", "AgentError"}.issubset(
+        set(protocol["messages"])
+    )
+    assert "agent_results" in protocol["handoff_fields"]
 
 
 def test_evaluate_node_routes_from_real_evaluator_result():
@@ -154,3 +180,34 @@ def test_evaluate_node_routes_from_real_evaluator_result():
 
     assert calls == ["evaluator", "profile_update", "path_adjuster"]
     assert result["eval_passed"] is True
+
+
+def test_supervisor_events_include_run_id_for_frontend_workflow():
+    from app.agents.supervisor import Supervisor
+
+    events = []
+
+    class EventBus:
+        def publish(self, event):
+            events.append(event)
+
+    async def graph_stage(state):
+        return {"graph": {"nodes": []}, "summary": "Loaded graph for workflow demo."}
+
+    supervisor = Supervisor(
+        stage_handlers={"knowledge_graph": graph_stage},
+        event_bus=EventBus(),
+    )
+
+    result = asyncio.run(
+        supervisor.run({
+            "run_id": "run-demo-1",
+            "user_id": 7,
+            "course_id": 3,
+            "task_type": "build_knowledge_graph",
+        })
+    )
+
+    assert result["run_id"] == "run-demo-1"
+    assert [event["run_id"] for event in events] == ["run-demo-1", "run-demo-1"]
+    assert events[0]["event_type"] == "supervisor_stage"
