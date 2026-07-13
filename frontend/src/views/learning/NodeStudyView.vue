@@ -28,12 +28,17 @@ import {
   type NodeEvaluationResult,
   type QuizResult,
 } from "@/api/assessment";
-import { generateClassroom, pollClassroomJob, resolveClassroomUrl } from "@/api/openmaic";
+import {
+  generatePersonalizedClassroom,
+  getPersonalizedClassroomStatus,
+  recordClassroomEvent,
+  type ClassroomRunResponse,
+} from "@/api/classroom";
+import { resolveClassroomUrl } from "@/api/openmaic";
 import {
   generateResources,
   getGenerationStatus,
   getNodeResources,
-  saveOpenmaicClassroomResource,
   type GenerationStatus,
   type ResourceItem,
 } from "@/api/resource";
@@ -61,7 +66,6 @@ import {
   type ResourceFilterResult,
 } from "@/lib/plannedResources";
 import {
-  buildOpenmaicResourceBundle,
   canStartOpenmaicClassroom,
   findOpenmaicClassroomResource,
   getOpenmaicClassroomUrl,
@@ -98,6 +102,8 @@ const classroomLoading = ref(false);
 const classroomError = ref(false);
 const classroomStatus = ref("");
 const classroomUrl = ref("");
+const classroomResourceId = ref<number | null>(null);
+const classroomViewedRecorded = ref(false);
 const codeResult = ref<CodePracticeResult | null>(null);
 const quizQuestions = ref<any[]>([]);
 const quizAnswers = ref<Record<number, string>>({});
@@ -292,8 +298,15 @@ function getResource(type: string) {
 }
 
 function syncSavedClassroomUrl() {
-  const url = getOpenmaicClassroomUrl(classroomResource.value);
-  if (url) classroomUrl.value = url;
+  const resource = classroomResource.value;
+  const url = getOpenmaicClassroomUrl(resource);
+  if (url) {
+    classroomUrl.value = url;
+    if (resource?.id && classroomResourceId.value !== resource.id) {
+      classroomResourceId.value = resource.id;
+      classroomViewedRecorded.value = false;
+    }
+  }
 }
 
 function renderedResource(resource?: ResourceItem) {
@@ -489,6 +502,50 @@ function clearClassroomPoll() {
   classroomPoll = null;
 }
 
+async function applyClassroomRunResult(result: ClassroomRunResponse): Promise<boolean> {
+  classroomStatus.value = result.message || classroomStatus.value;
+  if (result.status === "ready") {
+    clearClassroomPoll();
+    const url = resolveClassroomUrl({ url: result.classroom_url || "" });
+    if (!url) {
+      classroomError.value = true;
+      classroomLoading.value = false;
+      return true;
+    }
+    classroomUrl.value = url;
+    if (result.resource_id) {
+      classroomResourceId.value = result.resource_id;
+      classroomViewedRecorded.value = false;
+    }
+    classroomError.value = false;
+    classroomLoading.value = false;
+    await refreshGeneratedResources();
+    return true;
+  }
+  if (result.status === "error" || result.status === "not_found") {
+    clearClassroomPoll();
+    classroomError.value = true;
+    classroomLoading.value = false;
+    return true;
+  }
+  return false;
+}
+
+function startClassroomStatusPoll(run: ClassroomRunResponse) {
+  clearClassroomPoll();
+  const pollInterval = Math.max(1000, run.poll_interval_ms || 3000);
+  classroomPoll = setInterval(async () => {
+    try {
+      const status = await getPersonalizedClassroomStatus(run.run_id);
+      await applyClassroomRunResult(status);
+    } catch {
+      clearClassroomPoll();
+      classroomError.value = true;
+      classroomLoading.value = false;
+    }
+  }, pollInterval);
+}
+
 async function ensureClassroom() {
   syncSavedClassroomUrl();
   if (classroomUrl.value) return;
@@ -505,50 +562,36 @@ async function ensureClassroom() {
   classroomError.value = false;
   classroomStatus.value = "正在创建智径互动课堂...";
   try {
-    const bundle = buildOpenmaicResourceBundle({
-      nodeName: currentNode.knowledge_node_name,
-      resources: resources.value,
-      branchContent: branchContent.value,
+    const run = await generatePersonalizedClassroom({
+      course_id: courseId.value,
+      knowledge_node_id: currentNode.knowledge_node_id,
+      node_name: currentNode.knowledge_node_name,
+      branch_id: currentNode.branch_id || undefined,
+      force_regenerate: false,
     });
-    const { jobId } = await generateClassroom({
-      requirement: currentNode.knowledge_node_name,
-      pdfContent: { text: bundle.text, images: [] },
-      language: "zh-CN",
-      agentMode: "generate",
-    });
-    classroomStatus.value = "AI 正在准备演示内容...";
-    classroomPoll = setInterval(async () => {
-      try {
-        const job = await pollClassroomJob(jobId);
-        classroomStatus.value = job.message || "课堂生成中...";
-        if (!job.done) return;
-        clearClassroomPoll();
-        if (job.status === "succeeded" && job.result) {
-          classroomUrl.value = resolveClassroomUrl(job.result);
-          await saveOpenmaicClassroomResource({
-            knowledge_node_id: currentNode.knowledge_node_id,
-            course_id: courseId.value,
-            node_name: currentNode.knowledge_node_name,
-            classroom_id: job.result.classroomId,
-            classroom_url: classroomUrl.value,
-            job_id: jobId,
-            scenes_count: job.result.scenesCount,
-            source_resource_ids: bundle.sourceResourceIds,
-          });
-          await refreshGeneratedResources();
-        } else {
-          classroomError.value = true;
-        }
-        classroomLoading.value = false;
-      } catch {
-        clearClassroomPoll();
-        classroomError.value = true;
-        classroomLoading.value = false;
-      }
-    }, 5000);
+    classroomStatus.value = run.message || "AI 正在准备演示内容...";
+    const completed = await applyClassroomRunResult(run);
+    if (!completed) startClassroomStatusPoll(run);
   } catch {
     classroomError.value = true;
     classroomLoading.value = false;
+  }
+}
+
+async function handleClassroomLoaded() {
+  if (classroomViewedRecorded.value || !classroomResourceId.value || !node.value || !courseId.value) return;
+  classroomViewedRecorded.value = true;
+  try {
+    await recordClassroomEvent({
+      resource_id: classroomResourceId.value,
+      course_id: courseId.value,
+      knowledge_node_id: node.value.knowledge_node_id,
+      event_type: "viewed",
+      progress_percent: 0,
+      duration_seconds: studyTime.value,
+    });
+  } catch {
+    // Learning-event telemetry should not interrupt classroom viewing.
   }
 }
 
@@ -891,7 +934,7 @@ onBeforeUnmount(() => {
                   <p>你可以重试，或先进入实践练习。</p>
                   <a-button type="primary" @click="ensureClassroom">重新生成</a-button>
                 </div>
-                <iframe v-else-if="classroomUrl" :src="classroomUrl" title="智径互动课堂" allow="microphone; camera" allowfullscreen />
+                <iframe v-else-if="classroomUrl" :src="classroomUrl" title="智径互动课堂" allow="microphone; camera" allowfullscreen @load="handleClassroomLoaded" />
               </div>
             </template>
 

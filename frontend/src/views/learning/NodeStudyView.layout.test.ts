@@ -12,4 +12,15 @@ describe("NodeStudyView resource panel layout", () => {
     expect(viewSource).toContain(".markdown-content { min-height: 100%;");
     expect(viewSource).not.toContain(".markdown-content { height: 100%; max-height: none; overflow: auto;");
   });
+
+  it("routes OpenMAIC classroom generation through the backend classroom API", () => {
+    expect(viewSource).toContain("@/api/classroom");
+    expect(viewSource).toContain("generatePersonalizedClassroom");
+    expect(viewSource).toContain("getPersonalizedClassroomStatus");
+    expect(viewSource).toContain("recordClassroomEvent");
+    expect(viewSource).not.toContain("generateClassroom");
+    expect(viewSource).not.toContain("pollClassroomJob");
+    expect(viewSource).not.toContain("buildOpenmaicResourceBundle");
+    expect(viewSource).not.toContain("saveOpenmaicClassroomResource");
+  });
 });
