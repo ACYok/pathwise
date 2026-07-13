@@ -1,0 +1,126 @@
+import json
+import sys
+from pathlib import Path
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from app.core.database import Base
+from app.models.learning_path import LearningPath, LearningPathNode
+from app.models.resource import ResourceItem
+from app.models.student_profile import Course, StudentProfile
+from app.services.personalized_classroom import build_personalized_classroom_spec
+
+
+def test_build_personalized_classroom_spec_uses_profile_path_resources_and_strategy():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        db.add(Course(id=2, name="机器学习", description="回归、分类与模型评估"))
+        db.add(
+            StudentProfile(
+                user_id=7,
+                major="软件工程",
+                grade="大二",
+                knowledge_base="掌握 Python 基础",
+                learning_goal="能独立解释线性回归并完成实验",
+                learning_pace="中等",
+                cognitive_style="案例驱动",
+                weak_points="损失函数、梯度下降",
+                resource_preference="视频+练习",
+                resource_blueprint_json=json.dumps(
+                    {"prefer": ["video", "quiz"], "avoid": ["long_text"]},
+                    ensure_ascii=False,
+                ),
+                status="completed",
+            )
+        )
+        path = LearningPath(user_id=7, course_id=2, status="active")
+        db.add(path)
+        db.flush()
+        db.add(
+            LearningPathNode(
+                id=31,
+                path_id=path.id,
+                knowledge_node_id="linear-regression",
+                order_index=1,
+                status="active",
+                depth="deep",
+                personalization_strategy="remedial",
+                resource_plan_json=json.dumps(["doc", "video", "quiz"], ensure_ascii=False),
+                task_profile_json=json.dumps({"practice_level": "guided"}, ensure_ascii=False),
+                success_criteria="能够写出 MSE 并解释参数更新",
+                remediation_strategy="先用可视化演示损失函数，再给小题巩固",
+                priority_score=86,
+            )
+        )
+        db.add_all(
+            [
+                ResourceItem(
+                    id=101,
+                    user_id=7,
+                    knowledge_node_id="linear-regression",
+                    course_id=2,
+                    resource_type="doc",
+                    title="线性回归讲义",
+                    content="MSE 是常用损失函数",
+                    status="published",
+                ),
+                ResourceItem(
+                    id=102,
+                    user_id=7,
+                    knowledge_node_id="linear-regression",
+                    course_id=2,
+                    resource_type="quiz",
+                    title="线性回归测验",
+                    content='{"questions":[{"stem":"MSE 的作用是什么？"}]}',
+                    status="published",
+                ),
+                ResourceItem(
+                    id=103,
+                    user_id=7,
+                    knowledge_node_id="linear-regression",
+                    course_id=2,
+                    resource_type="openmaic_classroom",
+                    title="旧课堂",
+                    content="http://localhost:3000/classroom/old",
+                    status="published",
+                ),
+            ]
+        )
+        db.commit()
+
+        spec = build_personalized_classroom_spec(
+            db,
+            user_id=7,
+            course_id=2,
+            knowledge_node_id="linear-regression",
+            node_name="线性回归",
+        )
+
+    assert spec["brand"]["product_name"] == "智径互动课堂"
+    assert spec["brand"]["engine"] == "OpenMAIC"
+    assert spec["brand"]["adapter"] == "zhijing-openmaic-v1"
+    assert spec["course"]["name"] == "机器学习"
+    assert spec["knowledge_node"]["id"] == "linear-regression"
+    assert spec["knowledge_node"]["name"] == "线性回归"
+    assert spec["student_profile"]["cognitive_style"] == "案例驱动"
+    assert spec["student_profile"]["weak_points"] == ["损失函数", "梯度下降"]
+    assert spec["student_profile"]["resource_blueprint"] == {
+        "prefer": ["video", "quiz"],
+        "avoid": ["long_text"],
+    }
+    assert spec["learning_context"]["path_node_id"] == 31
+    assert spec["learning_context"]["personalization_strategy"] == "remedial"
+    assert spec["learning_context"]["success_criteria"] == "能够写出 MSE 并解释参数更新"
+    assert spec["learning_context"]["resource_plan"] == ["doc", "video", "quiz"]
+    assert spec["learning_context"]["task_profile"] == {"practice_level": "guided"}
+    assert spec["classroom_strategy"]["must_focus_on"] == ["损失函数", "梯度下降"]
+    assert spec["resource_bundle"]["source_resource_ids"] == [101, 102]
+    assert "线性回归讲义" in spec["resource_bundle"]["text"]
+    assert "旧课堂" not in spec["resource_bundle"]["text"]
