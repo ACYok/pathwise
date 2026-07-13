@@ -1,7 +1,9 @@
 import json
 import sys
 from pathlib import Path
+from urllib import request
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -13,6 +15,7 @@ from app.core.database import Base
 from app.models.learning_path import LearningPath, LearningPathNode
 from app.models.resource import ResourceItem
 from app.models.student_profile import Course, StudentProfile
+from app.services.openmaic_client import OpenmaicClient
 from app.services.personalized_classroom import (
     CLASSROOM_RUNS,
     get_personalized_classroom_status,
@@ -161,6 +164,28 @@ def test_start_personalized_classroom_generation_force_regenerate_starts_openmai
     assert client.started_specs[0]["knowledge_node"]["id"] == "linear-regression"
 
 
+def test_start_personalized_classroom_generation_returns_error_for_openmaic_success_false():
+    CLASSROOM_RUNS.clear()
+    client = FakeOpenmaicClient(start_result={"success": False, "error": "invalid classroom input"})
+    with _new_db() as db:
+        _seed_classroom_inputs(db)
+
+        result = start_personalized_classroom_generation(
+            db,
+            user_id=7,
+            course_id=2,
+            knowledge_node_id="linear-regression",
+            force_regenerate=True,
+            client=client,
+        )
+
+    assert result["status"] == "error"
+    assert "invalid classroom input" in result["message"]
+    assert result["resource_id"] is None
+    assert result["openmaic_job_id"] is None
+    assert CLASSROOM_RUNS == {}
+
+
 def test_get_personalized_classroom_status_saves_succeeded_openmaic_job_with_metadata():
     CLASSROOM_RUNS.clear()
     client = FakeOpenmaicClient(start_result={"job_id": "job-save"})
@@ -223,6 +248,30 @@ def test_get_personalized_classroom_status_returns_error_for_failed_job():
     assert result["openmaic_job_id"] == "job-fail"
 
 
+def test_get_personalized_classroom_status_marks_error_for_openmaic_success_false():
+    CLASSROOM_RUNS.clear()
+    client = FakeOpenmaicClient(start_result={"job_id": "job-protocol-error"})
+    with _new_db() as db:
+        _seed_classroom_inputs(db)
+        start = start_personalized_classroom_generation(
+            db,
+            user_id=7,
+            course_id=2,
+            knowledge_node_id="linear-regression",
+            force_regenerate=True,
+            client=client,
+        )
+        client.status_result = {"success": False, "message": "poll rejected"}
+
+        result = get_personalized_classroom_status(db, start["run_id"], client=client)
+
+    assert result["status"] == "error"
+    assert "poll rejected" in result["message"]
+    assert result["resource_id"] is None
+    assert result["openmaic_job_id"] == "job-protocol-error"
+    assert CLASSROOM_RUNS[start["run_id"]]["status"] == "error"
+
+
 def test_get_personalized_classroom_status_returns_not_found_for_missing_run():
     CLASSROOM_RUNS.clear()
     with _new_db() as db:
@@ -233,3 +282,20 @@ def test_get_personalized_classroom_status_returns_not_found_for_missing_run():
     assert result["resource_id"] is None
     assert result["classroom_url"] is None
     assert result["openmaic_job_id"] is None
+
+
+def test_openmaic_client_raises_runtime_error_for_success_false(monkeypatch):
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return None
+
+        def read(self):
+            return b'{"success": false, "details": "adapter failed"}'
+
+    monkeypatch.setattr(request, "urlopen", lambda req, timeout: FakeResponse())
+
+    with pytest.raises(RuntimeError, match="adapter failed"):
+        OpenmaicClient()._request_json("GET", "/api/generate-classroom/job-1")

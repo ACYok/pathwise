@@ -6,6 +6,14 @@ import json
 from urllib import error, request
 
 
+def _openmaic_error_message(result: dict) -> str:
+    for key in ("error", "message", "details"):
+        value = result.get(key)
+        if value:
+            return str(value)
+    return "OpenMAIC request failed."
+
+
 class OpenmaicClient:
     def __init__(self, base_url: str = "http://localhost:3000", timeout: float = 30.0):
         self.base_url = base_url.rstrip("/")
@@ -35,7 +43,10 @@ class OpenmaicClient:
 
         if not body:
             return {}
-        return json.loads(body)
+        result = json.loads(body)
+        if isinstance(result, dict) and result.get("success") is False:
+            raise RuntimeError(_openmaic_error_message(result))
+        return result
 
     def start_zhijing_classroom(self, spec: dict) -> dict:
         return self._request_json("POST", "/api/zhijing-classroom", spec)

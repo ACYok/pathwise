@@ -180,6 +180,14 @@ def _extract_classroom_url(result: dict, classroom_id: str) -> str:
     return f"http://localhost:3000/classroom/{classroom_id}" if classroom_id else ""
 
 
+def _openmaic_error_message(result: dict) -> str:
+    for key in ("error", "message", "details"):
+        value = result.get(key)
+        if value:
+            return str(value)
+    return "OpenMAIC returned success=false."
+
+
 def start_personalized_classroom_generation(
     db: Session,
     user_id: int,
@@ -210,7 +218,20 @@ def start_personalized_classroom_generation(
         branch_id=branch_id,
     )
     openmaic_client = client or OpenmaicClient()
-    start_result = openmaic_client.start_zhijing_classroom(spec)
+    try:
+        start_result = openmaic_client.start_zhijing_classroom(spec)
+    except RuntimeError as exc:
+        return _run_response(
+            run_id="",
+            status="error",
+            message=str(exc),
+        )
+    if isinstance(start_result, dict) and start_result.get("success") is False:
+        return _run_response(
+            run_id="",
+            status="error",
+            message=_openmaic_error_message(start_result),
+        )
     openmaic_job_id = _extract_job_id(start_result)
     run_id = str(uuid.uuid4())
     CLASSROOM_RUNS[run_id] = {
@@ -260,7 +281,28 @@ def get_personalized_classroom_status(
 
     openmaic_client = client or OpenmaicClient()
     openmaic_job_id = run.get("openmaic_job_id") or ""
-    status_result = openmaic_client.get_generation_status(openmaic_job_id)
+    try:
+        status_result = openmaic_client.get_generation_status(openmaic_job_id)
+    except RuntimeError as exc:
+        message = str(exc)
+        run["status"] = "error"
+        run["message"] = message
+        return _run_response(
+            run_id=run_id,
+            status="error",
+            openmaic_job_id=openmaic_job_id,
+            message=message,
+        )
+    if isinstance(status_result, dict) and status_result.get("success") is False:
+        message = _openmaic_error_message(status_result)
+        run["status"] = "error"
+        run["message"] = message
+        return _run_response(
+            run_id=run_id,
+            status="error",
+            openmaic_job_id=openmaic_job_id,
+            message=message,
+        )
     openmaic_status = _normalize_openmaic_status(status_result)
 
     if openmaic_status in {"failed", "error"}:
