@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.learning_path import LearningPath, LearningPathNode
+from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode
 from app.models.resource import ResourceItem
 from app.models.student_profile import Course, StudentProfile
 from app.services.openmaic_client import OpenmaicClient
@@ -56,7 +56,28 @@ def _active_path_node(
     user_id: int,
     course_id: int,
     knowledge_node_id: str,
+    branch_id: int | None = None,
 ) -> LearningPathNode | None:
+    if branch_id is not None:
+        branch_node = db.execute(
+            select(LearningPathNode)
+            .join(LearningPath, LearningPathNode.path_id == LearningPath.id)
+            .join(LearningPathBranch, LearningPathBranch.node_id == LearningPathNode.id)
+            .where(
+                LearningPath.user_id == user_id,
+                LearningPath.course_id == course_id,
+                LearningPath.status == "active",
+                LearningPathNode.knowledge_node_id == knowledge_node_id,
+                LearningPathNode.status.in_(("active", "branching")),
+                LearningPathBranch.id == branch_id,
+            )
+            .order_by(LearningPathNode.order_index.asc(), LearningPathNode.id.asc())
+        ).scalars().first()
+        if branch_node is not None:
+            return branch_node
+        if db.get(LearningPathBranch, branch_id) is not None:
+            return None
+
     return db.execute(
         select(LearningPathNode)
         .join(LearningPath, LearningPathNode.path_id == LearningPath.id)
@@ -166,11 +187,19 @@ def _run_response(
 def _extract_job_id(result: dict) -> str:
     return str(
         result.get("job_id")
+        or result.get("jobId")
         or result.get("openmaic_job_id")
+        or result.get("openmaicJobId")
         or result.get("id")
         or result.get("run_id")
+        or result.get("runId")
         or ""
     )
+
+
+def _nested_openmaic_result(result: dict) -> dict:
+    nested = result.get("result")
+    return nested if isinstance(nested, dict) else {}
 
 
 def _normalize_openmaic_status(result: dict) -> str:
@@ -178,14 +207,44 @@ def _normalize_openmaic_status(result: dict) -> str:
 
 
 def _extract_classroom_id(result: dict) -> str:
-    return str(result.get("classroom_id") or result.get("id") or result.get("classroomId") or "")
+    nested = _nested_openmaic_result(result)
+    return str(
+        result.get("classroom_id")
+        or result.get("classroomId")
+        or result.get("id")
+        or nested.get("classroom_id")
+        or nested.get("classroomId")
+        or nested.get("id")
+        or ""
+    )
 
 
 def _extract_classroom_url(result: dict, classroom_id: str) -> str:
-    url = str(result.get("classroom_url") or result.get("url") or result.get("classroomUrl") or "")
+    nested = _nested_openmaic_result(result)
+    url = str(
+        result.get("classroom_url")
+        or result.get("classroomUrl")
+        or result.get("url")
+        or nested.get("classroom_url")
+        or nested.get("classroomUrl")
+        or nested.get("url")
+        or ""
+    )
     if url:
         return url
     return f"http://localhost:3000/classroom/{classroom_id}" if classroom_id else ""
+
+
+def _extract_scenes_count(result: dict) -> int | None:
+    nested = _nested_openmaic_result(result)
+    value = (
+        result.get("scenes_count")
+        if result.get("scenes_count") is not None
+        else result.get("scenesCount")
+    )
+    if value is None:
+        value = nested.get("scenes_count") if nested.get("scenes_count") is not None else nested.get("scenesCount")
+    return value
 
 
 def _openmaic_error_message(result: dict) -> str:
@@ -304,6 +363,12 @@ def start_personalized_classroom_generation(
             message=_openmaic_error_message(start_result),
         )
     openmaic_job_id = _extract_job_id(start_result)
+    if not openmaic_job_id:
+        return _run_response(
+            run_id="",
+            status="error",
+            message="OpenMAIC start response did not include a valid job id.",
+        )
     resource_bundle = spec.get("resource_bundle") if isinstance(spec.get("resource_bundle"), dict) else {}
     classroom_strategy = spec.get("classroom_strategy") if isinstance(spec.get("classroom_strategy"), dict) else {}
     learning_context = spec.get("learning_context") if isinstance(spec.get("learning_context"), dict) else {}
@@ -426,7 +491,7 @@ def get_personalized_classroom_status(
         classroom_id=classroom_id,
         classroom_url=classroom_url,
         job_id=openmaic_job_id,
-        scenes_count=status_result.get("scenes_count"),
+        scenes_count=_extract_scenes_count(status_result),
         source_resource_ids=source_resource_ids,
         extra_metadata={
             "engine": "OpenMAIC",
@@ -503,7 +568,7 @@ def build_personalized_classroom_spec(
         select(StudentProfile).where(StudentProfile.user_id == user_id)
     ).scalars().first()
     course = db.get(Course, course_id)
-    path_node = _active_path_node(db, user_id, course_id, knowledge_node_id)
+    path_node = _active_path_node(db, user_id, course_id, knowledge_node_id, branch_id=branch_id)
     weak_points = _split_weak_points(profile.weak_points if profile else None)
     resources = _source_resources(db, user_id, course_id, knowledge_node_id)
 

@@ -14,7 +14,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.core.database import Base
 from app.agents.base import AgentInput
-from app.models.learning_path import LearningPath, LearningPathNode
+from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode
 from app.models.resource import ResourceItem
 from app.models.student_profile import Course, StudentProfile
 from app.agents.classroom_agent import PersonalizedClassroomAgent
@@ -293,6 +293,86 @@ def test_build_personalized_classroom_spec_handles_invalid_json_filters_and_caps
     assert "Wrong node" not in spec["resource_bundle"]["text"]
     assert "Draft resource" not in spec["resource_bundle"]["text"]
     assert "Existing classroom" not in spec["resource_bundle"]["text"]
+
+
+def test_build_personalized_classroom_spec_uses_requested_branching_path_node():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        db.add(Course(id=4, name="Algorithms", description="Graph algorithms"))
+        db.add(StudentProfile(user_id=10, weak_points="cycles", status="completed"))
+        path = LearningPath(user_id=10, course_id=4, status="active")
+        wrong_user_path = LearningPath(user_id=99, course_id=4, status="active")
+        wrong_course_path = LearningPath(user_id=10, course_id=99, status="active")
+        db.add_all([path, wrong_user_path, wrong_course_path])
+        db.flush()
+        active_node = LearningPathNode(
+            id=501,
+            path_id=path.id,
+            knowledge_node_id="graph-search",
+            order_index=1,
+            status="active",
+            personalization_strategy="active-node-should-not-win",
+            success_criteria="active success",
+            remediation_strategy="active remediation",
+            priority_score=10,
+        )
+        branch_node = LearningPathNode(
+            id=502,
+            path_id=path.id,
+            knowledge_node_id="graph-search",
+            order_index=2,
+            status="branching",
+            depth="deep",
+            personalization_strategy="branch-remediation",
+            resource_plan_json=json.dumps(["simulation", "quiz"]),
+            task_profile_json=json.dumps({"branch": "cycle-detection"}),
+            success_criteria="Explain cycle handling and pass branch quiz",
+            remediation_strategy="Review DFS tree edges before retrying",
+            priority_score=91,
+        )
+        wrong_user_node = LearningPathNode(
+            id=503,
+            path_id=wrong_user_path.id,
+            knowledge_node_id="graph-search",
+            order_index=1,
+            status="branching",
+            personalization_strategy="wrong-user",
+        )
+        wrong_course_node = LearningPathNode(
+            id=504,
+            path_id=wrong_course_path.id,
+            knowledge_node_id="graph-search",
+            order_index=1,
+            status="branching",
+            personalization_strategy="wrong-course",
+        )
+        db.add_all([active_node, branch_node, wrong_user_node, wrong_course_node])
+        db.flush()
+        db.add(LearningPathBranch(id=700, node_id=branch_node.id, reason="Needs reinforcement"))
+        db.commit()
+
+        spec = build_personalized_classroom_spec(
+            db,
+            user_id=10,
+            course_id=4,
+            knowledge_node_id="graph-search",
+            node_name="Graph Search",
+            branch_id=700,
+        )
+
+    assert spec["learning_context"]["path_node_id"] == 502
+    assert spec["learning_context"]["branch_id"] == 700
+    assert spec["learning_context"]["depth"] == "deep"
+    assert spec["learning_context"]["personalization_strategy"] == "branch-remediation"
+    assert spec["learning_context"]["resource_plan"] == ["simulation", "quiz"]
+    assert spec["learning_context"]["task_profile"] == {"branch": "cycle-detection"}
+    assert spec["learning_context"]["success_criteria"] == "Explain cycle handling and pass branch quiz"
+    assert spec["learning_context"]["remediation_strategy"] == "Review DFS tree edges before retrying"
+    assert spec["learning_context"]["priority_score"] == 91
+    assert spec["classroom_strategy"]["strategy"] == "branch-remediation"
+    assert spec["classroom_strategy"]["remediation"] == "Review DFS tree edges before retrying"
 
 
 def test_personalized_classroom_agent_build_spec_delegates_to_service(monkeypatch):

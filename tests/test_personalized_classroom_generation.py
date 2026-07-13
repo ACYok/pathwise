@@ -164,6 +164,32 @@ def test_start_personalized_classroom_generation_force_regenerate_starts_openmai
     assert client.started_specs[0]["knowledge_node"]["id"] == "linear-regression"
 
 
+def test_start_personalized_classroom_generation_accepts_openmaic_camel_case_job_id():
+    CLASSROOM_RUNS.clear()
+    client = FakeOpenmaicClient(start_result={"jobId": "job-camel"})
+    with _new_db() as db:
+        _seed_classroom_inputs(db)
+
+        start = start_personalized_classroom_generation(
+            db,
+            user_id=7,
+            course_id=2,
+            knowledge_node_id="linear-regression",
+            node_name="Linear Regression",
+            force_regenerate=True,
+            client=client,
+        )
+        client.status_result = {"status": "running"}
+
+        result = get_personalized_classroom_status(db, start["run_id"], user_id=7, client=client)
+
+    assert start["status"] == "running"
+    assert start["openmaic_job_id"] == "job-camel"
+    assert CLASSROOM_RUNS[start["run_id"]]["openmaic_job_id"] == "job-camel"
+    assert result["openmaic_job_id"] == "job-camel"
+    assert client.status_job_ids == ["job-camel"]
+
+
 def test_start_personalized_classroom_generation_returns_error_for_openmaic_success_false():
     CLASSROOM_RUNS.clear()
     client = FakeOpenmaicClient(start_result={"success": False, "error": "invalid classroom input"})
@@ -182,6 +208,27 @@ def test_start_personalized_classroom_generation_returns_error_for_openmaic_succ
     assert result["status"] == "error"
     assert "invalid classroom input" in result["message"]
     assert result["resource_id"] is None
+    assert result["openmaic_job_id"] is None
+    assert CLASSROOM_RUNS == {}
+
+
+def test_start_personalized_classroom_generation_errors_when_openmaic_job_id_is_missing():
+    CLASSROOM_RUNS.clear()
+    client = FakeOpenmaicClient(start_result={"status": "queued"})
+    with _new_db() as db:
+        _seed_classroom_inputs(db)
+
+        result = start_personalized_classroom_generation(
+            db,
+            user_id=7,
+            course_id=2,
+            knowledge_node_id="linear-regression",
+            force_regenerate=True,
+            client=client,
+        )
+
+    assert result["status"] == "error"
+    assert "job id" in result["message"].lower()
     assert result["openmaic_job_id"] is None
     assert CLASSROOM_RUNS == {}
 
@@ -233,6 +280,40 @@ def test_get_personalized_classroom_status_saves_succeeded_openmaic_job_with_met
     assert saved.metadata_json["focus_weak_points"] == ["loss", "gradient"]
     assert saved.metadata_json["path_node_id"] == 31
     assert saved.metadata_json["branch_id"] == 5
+
+
+def test_get_personalized_classroom_status_saves_nested_camel_case_openmaic_result():
+    CLASSROOM_RUNS.clear()
+    client = FakeOpenmaicClient(start_result={"job_id": "job-nested"})
+    with _new_db() as db:
+        _seed_classroom_inputs(db)
+        start = start_personalized_classroom_generation(
+            db,
+            user_id=7,
+            course_id=2,
+            knowledge_node_id="linear-regression",
+            node_name="Linear Regression",
+            force_regenerate=True,
+            client=client,
+        )
+        client.status_result = {
+            "status": "completed",
+            "result": {
+                "classroomId": "cls-1",
+                "url": "http://openmaic/classroom/cls-1",
+                "scenesCount": 4,
+            },
+        }
+
+        result = get_personalized_classroom_status(db, start["run_id"], user_id=7, client=client)
+        saved = db.get(ResourceItem, result["resource_id"])
+
+    assert result["status"] == "ready"
+    assert result["classroom_url"] == "http://openmaic/classroom/cls-1"
+    assert saved.content == "http://openmaic/classroom/cls-1"
+    assert saved.metadata_json["classroom_id"] == "cls-1"
+    assert saved.metadata_json["classroom_url"] == "http://openmaic/classroom/cls-1"
+    assert saved.metadata_json["scenes_count"] == 4
 
 
 def test_get_personalized_classroom_status_recovers_run_from_token_after_restart():
