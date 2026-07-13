@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import re
-import uuid
+import time
 from typing import Any
 
 from sqlalchemy import select
@@ -19,6 +21,8 @@ from app.services.resource import OPENMAIC_CLASSROOM_RESOURCE_TYPE, save_openmai
 RESOURCE_CONTENT_LIMIT = 2400
 POLL_INTERVAL_MS = 3000
 PERSONALIZATION_VERSION = "zhijing-openmaic-v1"
+RUN_TOKEN_PREFIX = "zj_"
+RUN_CACHE_TTL_SECONDS = 6 * 60 * 60
 
 CLASSROOM_RUNS: dict[str, dict] = {}
 
@@ -188,6 +192,68 @@ def _openmaic_error_message(result: dict) -> str:
     return "OpenMAIC returned success=false."
 
 
+def _prune_classroom_runs() -> None:
+    now = time.time()
+    stale_run_ids = [
+        run_id
+        for run_id, run in CLASSROOM_RUNS.items()
+        if now - float(run.get("created_at") or now) > RUN_CACHE_TTL_SECONDS
+    ]
+    for run_id in stale_run_ids:
+        CLASSROOM_RUNS.pop(run_id, None)
+
+
+def _token_payload_from_run(run: dict) -> dict:
+    return {
+        "v": 1,
+        "user_id": run.get("user_id"),
+        "course_id": run.get("course_id"),
+        "knowledge_node_id": run.get("knowledge_node_id"),
+        "node_name": run.get("node_name"),
+        "branch_id": run.get("branch_id"),
+        "openmaic_job_id": run.get("openmaic_job_id"),
+        "source_resource_ids": run.get("source_resource_ids") or [],
+        "focus_weak_points": run.get("focus_weak_points") or [],
+        "path_node_id": run.get("path_node_id"),
+    }
+
+
+def _encode_run_token(run: dict) -> str:
+    payload = json.dumps(_token_payload_from_run(run), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    token = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+    return f"{RUN_TOKEN_PREFIX}{token}"
+
+
+def _decode_run_token(run_id: str) -> dict | None:
+    if not run_id.startswith(RUN_TOKEN_PREFIX):
+        return None
+    token = run_id[len(RUN_TOKEN_PREFIX):]
+    padded_token = token + "=" * (-len(token) % 4)
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(padded_token).decode("utf-8"))
+    except (binascii.Error, ValueError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict) or payload.get("v") != 1:
+        return None
+    required = ("user_id", "course_id", "knowledge_node_id", "openmaic_job_id")
+    if any(payload.get(key) in (None, "") for key in required):
+        return None
+    return {
+        "run_id": run_id,
+        "status": "running",
+        "created_at": time.time(),
+        "user_id": payload["user_id"],
+        "course_id": payload["course_id"],
+        "knowledge_node_id": payload["knowledge_node_id"],
+        "node_name": payload.get("node_name") or payload["knowledge_node_id"],
+        "branch_id": payload.get("branch_id"),
+        "openmaic_job_id": payload["openmaic_job_id"],
+        "source_resource_ids": payload.get("source_resource_ids") or [],
+        "focus_weak_points": payload.get("focus_weak_points") or [],
+        "path_node_id": payload.get("path_node_id"),
+    }
+
+
 def start_personalized_classroom_generation(
     db: Session,
     user_id: int,
@@ -198,6 +264,7 @@ def start_personalized_classroom_generation(
     force_regenerate: bool = False,
     client: OpenmaicClient | None = None,
 ) -> dict:
+    _prune_classroom_runs()
     if not force_regenerate:
         existing = _find_existing_classroom_resource(db, user_id, course_id, knowledge_node_id)
         if existing is not None:
@@ -233,18 +300,26 @@ def start_personalized_classroom_generation(
             message=_openmaic_error_message(start_result),
         )
     openmaic_job_id = _extract_job_id(start_result)
-    run_id = str(uuid.uuid4())
-    CLASSROOM_RUNS[run_id] = {
-        "run_id": run_id,
+    resource_bundle = spec.get("resource_bundle") if isinstance(spec.get("resource_bundle"), dict) else {}
+    classroom_strategy = spec.get("classroom_strategy") if isinstance(spec.get("classroom_strategy"), dict) else {}
+    learning_context = spec.get("learning_context") if isinstance(spec.get("learning_context"), dict) else {}
+    run = {
         "status": "running",
+        "created_at": time.time(),
         "user_id": user_id,
         "course_id": course_id,
         "knowledge_node_id": knowledge_node_id,
         "node_name": node_name or knowledge_node_id,
         "branch_id": branch_id,
         "openmaic_job_id": openmaic_job_id,
+        "source_resource_ids": resource_bundle.get("source_resource_ids") or [],
+        "focus_weak_points": classroom_strategy.get("must_focus_on") or [],
+        "path_node_id": learning_context.get("path_node_id"),
         "spec": spec,
     }
+    run_id = _encode_run_token(run)
+    run["run_id"] = run_id
+    CLASSROOM_RUNS[run_id] = run
     return _run_response(
         run_id=run_id,
         status="running",
@@ -258,9 +333,13 @@ def get_personalized_classroom_status(
     run_id: str,
     client: OpenmaicClient | None = None,
 ) -> dict:
+    _prune_classroom_runs()
     run = CLASSROOM_RUNS.get(run_id)
     if run is None:
-        return _run_response(run_id=run_id, status="not_found", message="Classroom run not found.")
+        run = _decode_run_token(run_id)
+        if run is None:
+            return _run_response(run_id=run_id, status="not_found", message="Classroom run not found.")
+        CLASSROOM_RUNS[run_id] = run
 
     if run.get("status") == "ready":
         return _run_response(
@@ -326,16 +405,9 @@ def get_personalized_classroom_status(
 
     classroom_id = _extract_classroom_id(status_result)
     classroom_url = _extract_classroom_url(status_result, classroom_id)
-    spec = run.get("spec") or {}
-    resource_bundle = spec.get("resource_bundle") if isinstance(spec, dict) else {}
-    if not isinstance(resource_bundle, dict):
-        resource_bundle = {}
-    learning_context = spec.get("learning_context") if isinstance(spec, dict) else {}
-    if not isinstance(learning_context, dict):
-        learning_context = {}
-    classroom_strategy = spec.get("classroom_strategy") if isinstance(spec, dict) else {}
-    if not isinstance(classroom_strategy, dict):
-        classroom_strategy = {}
+    source_resource_ids = run.get("source_resource_ids") or []
+    focus_weak_points = run.get("focus_weak_points") or []
+    path_node_id = run.get("path_node_id")
 
     saved = save_openmaic_classroom_resource(
         db,
@@ -347,26 +419,17 @@ def get_personalized_classroom_status(
         classroom_url=classroom_url,
         job_id=openmaic_job_id,
         scenes_count=status_result.get("scenes_count"),
-        source_resource_ids=resource_bundle.get("source_resource_ids") or [],
-    )
-    resource_id = saved.get("resource_id") or saved.get("id")
-    resource = db.get(ResourceItem, resource_id) if resource_id is not None else None
-    metadata = dict(resource.metadata_json or {}) if resource is not None else dict(saved.get("metadata_json") or {})
-    metadata.update(
-        {
+        source_resource_ids=source_resource_ids,
+        extra_metadata={
             "engine": "OpenMAIC",
             "adapter": PERSONALIZATION_VERSION,
             "personalization_version": PERSONALIZATION_VERSION,
-            "focus_weak_points": classroom_strategy.get("must_focus_on") or [],
-            "path_node_id": learning_context.get("path_node_id"),
+            "focus_weak_points": focus_weak_points,
+            "path_node_id": path_node_id,
             "branch_id": run.get("branch_id"),
-        }
+        },
     )
-    if resource is not None:
-        resource.metadata_json = metadata
-        db.commit()
-        db.refresh(resource)
-    saved["metadata_json"] = metadata
+    resource_id = saved.get("resource_id") or saved.get("id")
 
     run.update(
         {

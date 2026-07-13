@@ -14,6 +14,20 @@ def _openmaic_error_message(result: dict) -> str:
     return "OpenMAIC request failed."
 
 
+def _parse_response_body(body: str) -> dict:
+    if not body.strip():
+        raise RuntimeError("OpenMAIC returned empty response.")
+    try:
+        result = json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("OpenMAIC returned invalid JSON.") from exc
+    if not isinstance(result, dict):
+        raise RuntimeError("OpenMAIC returned invalid response.")
+    if result.get("success") is False:
+        raise RuntimeError(_openmaic_error_message(result))
+    return result
+
+
 class OpenmaicClient:
     def __init__(self, base_url: str = "http://localhost:3000", timeout: float = 30.0):
         self.base_url = base_url.rstrip("/")
@@ -41,12 +55,7 @@ class OpenmaicClient:
         except error.URLError as exc:
             raise RuntimeError(f"OpenMAIC request failed: {exc.reason}") from exc
 
-        if not body:
-            return {}
-        result = json.loads(body)
-        if isinstance(result, dict) and result.get("success") is False:
-            raise RuntimeError(_openmaic_error_message(result))
-        return result
+        return _parse_response_body(body)
 
     def start_zhijing_classroom(self, spec: dict) -> dict:
         return self._request_json("POST", "/api/zhijing-classroom", spec)

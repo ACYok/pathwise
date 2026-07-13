@@ -903,6 +903,7 @@ def save_openmaic_classroom_resource(
     job_id: str | None = None,
     scenes_count: int | None = None,
     source_resource_ids: list[int] | None = None,
+    extra_metadata: dict | None = None,
 ) -> dict:
     """Persist the OpenMAIC classroom index as a normal node resource."""
     existing_items = db.execute(
@@ -933,6 +934,8 @@ def save_openmaic_classroom_resource(
         "status": "succeeded",
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
+    if extra_metadata:
+        metadata.update(extra_metadata)
 
     title = f"{node_name or knowledge_node_id} 智径互动课堂"
     if resource is None:

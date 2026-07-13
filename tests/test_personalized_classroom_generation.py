@@ -207,11 +207,21 @@ def test_get_personalized_classroom_status_saves_succeeded_openmaic_job_with_met
             "classroom_url": "http://localhost:3000/classroom/classroom-1",
             "scenes_count": 4,
         }
+        commit_count = 0
+        original_commit = db.commit
+
+        def counting_commit():
+            nonlocal commit_count
+            commit_count += 1
+            return original_commit()
+
+        db.commit = counting_commit
 
         result = get_personalized_classroom_status(db, start["run_id"], client=client)
         saved = db.get(ResourceItem, result["resource_id"])
 
     assert result["status"] == "ready"
+    assert commit_count == 1
     assert result["resource_id"] == saved.id
     assert result["classroom_url"] == "http://localhost:3000/classroom/classroom-1"
     assert result["openmaic_job_id"] == "job-save"
@@ -220,6 +230,43 @@ def test_get_personalized_classroom_status_saves_succeeded_openmaic_job_with_met
     assert saved.metadata_json["engine"] == "OpenMAIC"
     assert saved.metadata_json["adapter"] == "zhijing-openmaic-v1"
     assert saved.metadata_json["personalization_version"] == "zhijing-openmaic-v1"
+    assert saved.metadata_json["focus_weak_points"] == ["loss", "gradient"]
+    assert saved.metadata_json["path_node_id"] == 31
+    assert saved.metadata_json["branch_id"] == 5
+
+
+def test_get_personalized_classroom_status_recovers_run_from_token_after_restart():
+    CLASSROOM_RUNS.clear()
+    client = FakeOpenmaicClient(start_result={"job_id": "job-recover"})
+    with _new_db() as db:
+        _seed_classroom_inputs(db)
+        start = start_personalized_classroom_generation(
+            db,
+            user_id=7,
+            course_id=2,
+            knowledge_node_id="linear-regression",
+            node_name="Linear Regression",
+            branch_id=5,
+            force_regenerate=True,
+            client=client,
+        )
+        run_id = start["run_id"]
+        assert run_id.startswith("zj_")
+        CLASSROOM_RUNS.clear()
+        client.status_result = {
+            "status": "succeeded",
+            "classroom_id": "classroom-recovered",
+            "classroom_url": "http://localhost:3000/classroom/classroom-recovered",
+            "scenes_count": 3,
+        }
+
+        result = get_personalized_classroom_status(db, run_id, client=client)
+        saved = db.get(ResourceItem, result["resource_id"])
+
+    assert result["status"] == "ready"
+    assert result["classroom_url"] == "http://localhost:3000/classroom/classroom-recovered"
+    assert result["openmaic_job_id"] == "job-recover"
+    assert saved.metadata_json["source_resource_ids"] == [101]
     assert saved.metadata_json["focus_weak_points"] == ["loss", "gradient"]
     assert saved.metadata_json["path_node_id"] == 31
     assert saved.metadata_json["branch_id"] == 5
@@ -284,7 +331,7 @@ def test_get_personalized_classroom_status_returns_not_found_for_missing_run():
     assert result["openmaic_job_id"] is None
 
 
-def test_openmaic_client_raises_runtime_error_for_success_false(monkeypatch):
+def _mock_openmaic_response(monkeypatch, body: bytes):
     class FakeResponse:
         def __enter__(self):
             return self
@@ -293,9 +340,29 @@ def test_openmaic_client_raises_runtime_error_for_success_false(monkeypatch):
             return None
 
         def read(self):
-            return b'{"success": false, "details": "adapter failed"}'
+            return body
 
     monkeypatch.setattr(request, "urlopen", lambda req, timeout: FakeResponse())
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        (b"", "empty response"),
+        (b"not json", "invalid JSON"),
+        (b'["unexpected"]', "invalid response"),
+        (b'{"success": false, "details": "adapter failed"}', "adapter failed"),
+    ],
+)
+def test_openmaic_client_raises_runtime_error_for_malformed_response(monkeypatch, body, message):
+    _mock_openmaic_response(monkeypatch, body)
+
+    with pytest.raises(RuntimeError, match=message):
+        OpenmaicClient()._request_json("GET", "/api/generate-classroom/job-1")
+
+
+def test_openmaic_client_raises_runtime_error_for_success_false(monkeypatch):
+    _mock_openmaic_response(monkeypatch, b'{"success": false, "details": "adapter failed"}')
 
     with pytest.raises(RuntimeError, match="adapter failed"):
         OpenmaicClient()._request_json("GET", "/api/generate-classroom/job-1")
