@@ -15,6 +15,7 @@ logging.basicConfig(
 
 from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
+from app.api.classroom import router as classroom_router
 from app.api.knowledge import router as knowledge_router
 from app.api.knowledge_graph import router as knowledge_graph_router
 from app.api.path_planner import router as path_planner_router
@@ -120,6 +121,7 @@ app.mount("/media", StaticFiles(directory=str(MEDIA_ROOT)), name="media")
 # Routers
 app.include_router(auth_router)
 app.include_router(chat_router)
+app.include_router(classroom_router)
 app.include_router(knowledge_router)
 app.include_router(knowledge_graph_router)
 app.include_router(path_planner_router)

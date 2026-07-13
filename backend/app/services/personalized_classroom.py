@@ -16,7 +16,11 @@ from app.models.learning_path import LearningPath, LearningPathNode
 from app.models.resource import ResourceItem
 from app.models.student_profile import Course, StudentProfile
 from app.services.openmaic_client import OpenmaicClient
-from app.services.resource import OPENMAIC_CLASSROOM_RESOURCE_TYPE, save_openmaic_classroom_resource
+from app.services.resource import (
+    OPENMAIC_CLASSROOM_RESOURCE_TYPE,
+    record_resource_learning_event,
+    save_openmaic_classroom_resource,
+)
 
 RESOURCE_CONTENT_LIMIT = 2400
 POLL_INTERVAL_MS = 3000
@@ -446,6 +450,30 @@ def get_personalized_classroom_status(
         classroom_url=classroom_url,
         openmaic_job_id=openmaic_job_id,
         message="OpenMAIC classroom generation completed.",
+    )
+
+
+def record_personalized_classroom_event(
+    db: Session,
+    user_id: int,
+    resource_id: int,
+    course_id: int,
+    knowledge_node_id: str,
+    event_type: str,
+    progress_percent: int | None = None,
+    duration_seconds: int | None = None,
+    rating: int | None = None,
+    note: str | None = None,
+) -> dict:
+    return record_resource_learning_event(
+        db,
+        user_id=user_id,
+        resource_id=resource_id,
+        event_type=event_type,
+        progress_percent=progress_percent,
+        duration_seconds=duration_seconds,
+        rating=rating,
+        note=note,
     )
 
 
