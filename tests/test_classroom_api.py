@@ -191,6 +191,31 @@ def test_events_api_wrong_owner_returns_404_and_does_not_record(monkeypatch):
     assert calls == []
 
 
+def test_events_api_unowned_classroom_resource_returns_404_and_does_not_record(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        classroom_service,
+        "record_resource_learning_event",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or {"id": 1},
+    )
+    db = SimpleNamespace(get=lambda model, resource_id: _resource(user_id=None))
+    client = _client(monkeypatch, db=db)
+
+    response = client.post(
+        "/api/classroom/events",
+        headers={"Authorization": "Bearer token"},
+        json={
+            "resource_id": 101,
+            "course_id": 2,
+            "knowledge_node_id": "linear-regression",
+            "event_type": "viewed",
+        },
+    )
+
+    assert response.status_code == 404
+    assert calls == []
+
+
 def test_events_api_wrong_course_or_node_returns_error_and_does_not_record(monkeypatch):
     calls = []
     monkeypatch.setattr(
