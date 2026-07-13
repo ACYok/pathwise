@@ -1,0 +1,235 @@
+import json
+import sys
+from pathlib import Path
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from app.core.database import Base
+from app.models.learning_path import LearningPath, LearningPathNode
+from app.models.resource import ResourceItem
+from app.models.student_profile import Course, StudentProfile
+from app.services.personalized_classroom import (
+    CLASSROOM_RUNS,
+    get_personalized_classroom_status,
+    start_personalized_classroom_generation,
+)
+from app.services.resource import OPENMAIC_CLASSROOM_RESOURCE_TYPE
+
+
+class FakeOpenmaicClient:
+    def __init__(self, start_result=None, status_result=None):
+        self.start_result = start_result or {"job_id": "job-1"}
+        self.status_result = status_result or {"status": "running"}
+        self.started_specs = []
+        self.status_job_ids = []
+
+    def start_zhijing_classroom(self, spec):
+        self.started_specs.append(spec)
+        return self.start_result
+
+    def get_generation_status(self, job_id):
+        self.status_job_ids.append(job_id)
+        return self.status_result
+
+
+def _seed_classroom_inputs(db: Session, *, user_id=7, course_id=2, knowledge_node_id="linear-regression"):
+    db.add(Course(id=course_id, name="Machine Learning", description="Regression"))
+    db.add(
+        StudentProfile(
+            user_id=user_id,
+            major="Software Engineering",
+            grade="junior",
+            weak_points="loss,gradient",
+            resource_blueprint_json=json.dumps({"prefer": ["doc"]}),
+            status="completed",
+        )
+    )
+    path = LearningPath(user_id=user_id, course_id=course_id, status="active")
+    db.add(path)
+    db.flush()
+    db.add(
+        LearningPathNode(
+            id=31,
+            path_id=path.id,
+            knowledge_node_id=knowledge_node_id,
+            order_index=1,
+            status="active",
+            personalization_strategy="remedial",
+            resource_plan_json=json.dumps(["doc"]),
+            task_profile_json=json.dumps({"practice_level": "guided"}),
+        )
+    )
+    db.add(
+        ResourceItem(
+            id=101,
+            user_id=user_id,
+            knowledge_node_id=knowledge_node_id,
+            course_id=course_id,
+            resource_type="doc",
+            title="Linear regression notes",
+            content="MSE explains model error",
+            status="published",
+        )
+    )
+    db.commit()
+
+
+def _new_db():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    return Session(engine)
+
+
+def test_start_personalized_classroom_generation_reuses_existing_published_classroom_without_client_call():
+    CLASSROOM_RUNS.clear()
+    client = FakeOpenmaicClient()
+    with _new_db() as db:
+        _seed_classroom_inputs(db)
+        db.add(
+            ResourceItem(
+                id=301,
+                user_id=7,
+                knowledge_node_id="linear-regression",
+                course_id=2,
+                resource_type=OPENMAIC_CLASSROOM_RESOURCE_TYPE,
+                title="Existing classroom",
+                content="http://localhost:3000/classroom/existing-content",
+                metadata_json={"classroom_url": "http://localhost:3000/classroom/existing-metadata"},
+                status="published",
+            )
+        )
+        db.commit()
+
+        result = start_personalized_classroom_generation(
+            db,
+            user_id=7,
+            course_id=2,
+            knowledge_node_id="linear-regression",
+            node_name="Linear Regression",
+            client=client,
+        )
+
+    assert result["status"] == "ready"
+    assert result["resource_id"] == 301
+    assert result["classroom_url"] == "http://localhost:3000/classroom/existing-metadata"
+    assert result["openmaic_job_id"] is None
+    assert result["message"]
+    assert client.started_specs == []
+    assert CLASSROOM_RUNS == {}
+
+
+def test_start_personalized_classroom_generation_force_regenerate_starts_openmaic_run():
+    CLASSROOM_RUNS.clear()
+    client = FakeOpenmaicClient(start_result={"job_id": "job-force"})
+    with _new_db() as db:
+        _seed_classroom_inputs(db)
+        db.add(
+            ResourceItem(
+                id=301,
+                user_id=7,
+                knowledge_node_id="linear-regression",
+                course_id=2,
+                resource_type=OPENMAIC_CLASSROOM_RESOURCE_TYPE,
+                title="Existing classroom",
+                content="http://localhost:3000/classroom/existing",
+                status="published",
+            )
+        )
+        db.commit()
+
+        result = start_personalized_classroom_generation(
+            db,
+            user_id=7,
+            course_id=2,
+            knowledge_node_id="linear-regression",
+            node_name="Linear Regression",
+            force_regenerate=True,
+            client=client,
+        )
+
+    assert result["status"] == "running"
+    assert result["resource_id"] is None
+    assert result["classroom_url"] is None
+    assert result["openmaic_job_id"] == "job-force"
+    assert result["run_id"] in CLASSROOM_RUNS
+    assert CLASSROOM_RUNS[result["run_id"]]["openmaic_job_id"] == "job-force"
+    assert client.started_specs[0]["knowledge_node"]["id"] == "linear-regression"
+
+
+def test_get_personalized_classroom_status_saves_succeeded_openmaic_job_with_metadata():
+    CLASSROOM_RUNS.clear()
+    client = FakeOpenmaicClient(start_result={"job_id": "job-save"})
+    with _new_db() as db:
+        _seed_classroom_inputs(db)
+        start = start_personalized_classroom_generation(
+            db,
+            user_id=7,
+            course_id=2,
+            knowledge_node_id="linear-regression",
+            node_name="Linear Regression",
+            branch_id=5,
+            force_regenerate=True,
+            client=client,
+        )
+        client.status_result = {
+            "status": "succeeded",
+            "classroom_id": "classroom-1",
+            "classroom_url": "http://localhost:3000/classroom/classroom-1",
+            "scenes_count": 4,
+        }
+
+        result = get_personalized_classroom_status(db, start["run_id"], client=client)
+        saved = db.get(ResourceItem, result["resource_id"])
+
+    assert result["status"] == "ready"
+    assert result["resource_id"] == saved.id
+    assert result["classroom_url"] == "http://localhost:3000/classroom/classroom-1"
+    assert result["openmaic_job_id"] == "job-save"
+    assert saved.resource_type == OPENMAIC_CLASSROOM_RESOURCE_TYPE
+    assert saved.content == "http://localhost:3000/classroom/classroom-1"
+    assert saved.metadata_json["engine"] == "OpenMAIC"
+    assert saved.metadata_json["adapter"] == "zhijing-openmaic-v1"
+    assert saved.metadata_json["personalization_version"] == "zhijing-openmaic-v1"
+    assert saved.metadata_json["focus_weak_points"] == ["loss", "gradient"]
+    assert saved.metadata_json["path_node_id"] == 31
+    assert saved.metadata_json["branch_id"] == 5
+
+
+def test_get_personalized_classroom_status_returns_error_for_failed_job():
+    CLASSROOM_RUNS.clear()
+    client = FakeOpenmaicClient(start_result={"job_id": "job-fail"})
+    with _new_db() as db:
+        _seed_classroom_inputs(db)
+        start = start_personalized_classroom_generation(
+            db,
+            user_id=7,
+            course_id=2,
+            knowledge_node_id="linear-regression",
+            force_regenerate=True,
+            client=client,
+        )
+        client.status_result = {"status": "failed", "message": "generation failed"}
+
+        result = get_personalized_classroom_status(db, start["run_id"], client=client)
+
+    assert result["status"] == "error"
+    assert result["message"] == "generation failed"
+    assert result["resource_id"] is None
+    assert result["openmaic_job_id"] == "job-fail"
+
+
+def test_get_personalized_classroom_status_returns_not_found_for_missing_run():
+    CLASSROOM_RUNS.clear()
+    with _new_db() as db:
+        result = get_personalized_classroom_status(db, "missing-run", client=FakeOpenmaicClient())
+
+    assert result["status"] == "not_found"
+    assert result["run_id"] == "missing-run"
+    assert result["resource_id"] is None
+    assert result["classroom_url"] is None
+    assert result["openmaic_job_id"] is None
