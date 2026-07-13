@@ -31,23 +31,6 @@ storage/
 
 # 第三方项目（独立部署）
 OpenMAIC/
-!OpenMAIC/
-OpenMAIC/*
-!OpenMAIC/app/
-OpenMAIC/app/*
-!OpenMAIC/app/api/
-OpenMAIC/app/api/*
-!OpenMAIC/app/api/zhijing-classroom/
-!OpenMAIC/app/api/zhijing-classroom/route.ts
-!OpenMAIC/lib/
-OpenMAIC/lib/*
-!OpenMAIC/lib/server/
-OpenMAIC/lib/server/*
-!OpenMAIC/lib/server/zhijing-classroom-adapter.ts
-!OpenMAIC/tests/
-OpenMAIC/tests/*
-!OpenMAIC/tests/zhijing-classroom-adapter.test.ts
-!OpenMAIC/vitest.config.ts
 
 # 日志
 *.log
