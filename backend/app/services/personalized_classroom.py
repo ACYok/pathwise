@@ -335,6 +335,7 @@ def start_personalized_classroom_generation(
 def get_personalized_classroom_status(
     db: Session,
     run_id: str,
+    user_id: int,
     client: OpenmaicClient | None = None,
 ) -> dict:
     _prune_classroom_runs()
@@ -344,6 +345,9 @@ def get_personalized_classroom_status(
         if run is None:
             return _run_response(run_id=run_id, status="not_found", message="Classroom run not found.")
         CLASSROOM_RUNS[run_id] = run
+    if run.get("user_id") != user_id:
+        CLASSROOM_RUNS.pop(run_id, None)
+        return _run_response(run_id=run_id, status="not_found", message="Classroom run not found.")
 
     if run.get("status") == "ready":
         return _run_response(

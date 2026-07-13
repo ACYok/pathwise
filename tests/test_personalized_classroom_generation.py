@@ -217,7 +217,7 @@ def test_get_personalized_classroom_status_saves_succeeded_openmaic_job_with_met
 
         db.commit = counting_commit
 
-        result = get_personalized_classroom_status(db, start["run_id"], client=client)
+        result = get_personalized_classroom_status(db, start["run_id"], user_id=7, client=client)
         saved = db.get(ResourceItem, result["resource_id"])
 
     assert result["status"] == "ready"
@@ -260,7 +260,7 @@ def test_get_personalized_classroom_status_recovers_run_from_token_after_restart
             "scenes_count": 3,
         }
 
-        result = get_personalized_classroom_status(db, run_id, client=client)
+        result = get_personalized_classroom_status(db, run_id, user_id=7, client=client)
         saved = db.get(ResourceItem, result["resource_id"])
 
     assert result["status"] == "ready"
@@ -270,6 +270,35 @@ def test_get_personalized_classroom_status_recovers_run_from_token_after_restart
     assert saved.metadata_json["focus_weak_points"] == ["loss", "gradient"]
     assert saved.metadata_json["path_node_id"] == 31
     assert saved.metadata_json["branch_id"] == 5
+
+
+def test_get_personalized_classroom_status_rejects_recovered_run_for_wrong_user():
+    CLASSROOM_RUNS.clear()
+    client = FakeOpenmaicClient(start_result={"job_id": "job-wrong-user"})
+    with _new_db() as db:
+        _seed_classroom_inputs(db)
+        start = start_personalized_classroom_generation(
+            db,
+            user_id=7,
+            course_id=2,
+            knowledge_node_id="linear-regression",
+            node_name="Linear Regression",
+            force_regenerate=True,
+            client=client,
+        )
+        run_id = start["run_id"]
+        CLASSROOM_RUNS.clear()
+        client.status_result = {
+            "status": "succeeded",
+            "classroom_id": "classroom-wrong-user",
+            "classroom_url": "http://localhost:3000/classroom/classroom-wrong-user",
+        }
+
+        result = get_personalized_classroom_status(db, run_id, user_id=99, client=client)
+
+    assert result["status"] == "not_found"
+    assert client.status_job_ids == []
+    assert CLASSROOM_RUNS == {}
 
 
 def test_get_personalized_classroom_status_returns_error_for_failed_job():
@@ -287,7 +316,7 @@ def test_get_personalized_classroom_status_returns_error_for_failed_job():
         )
         client.status_result = {"status": "failed", "message": "generation failed"}
 
-        result = get_personalized_classroom_status(db, start["run_id"], client=client)
+        result = get_personalized_classroom_status(db, start["run_id"], user_id=7, client=client)
 
     assert result["status"] == "error"
     assert result["message"] == "generation failed"
@@ -310,7 +339,7 @@ def test_get_personalized_classroom_status_marks_error_for_openmaic_success_fals
         )
         client.status_result = {"success": False, "message": "poll rejected"}
 
-        result = get_personalized_classroom_status(db, start["run_id"], client=client)
+        result = get_personalized_classroom_status(db, start["run_id"], user_id=7, client=client)
 
     assert result["status"] == "error"
     assert "poll rejected" in result["message"]
@@ -322,7 +351,7 @@ def test_get_personalized_classroom_status_marks_error_for_openmaic_success_fals
 def test_get_personalized_classroom_status_returns_not_found_for_missing_run():
     CLASSROOM_RUNS.clear()
     with _new_db() as db:
-        result = get_personalized_classroom_status(db, "missing-run", client=FakeOpenmaicClient())
+        result = get_personalized_classroom_status(db, "missing-run", user_id=7, client=FakeOpenmaicClient())
 
     assert result["status"] == "not_found"
     assert result["run_id"] == "missing-run"

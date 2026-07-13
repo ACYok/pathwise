@@ -11,6 +11,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.api import classroom as classroom_api
 from app.services import personalized_classroom as classroom_service
+from app.services.personalized_classroom import CLASSROOM_RUNS
 from app.services.resource import OPENMAIC_CLASSROOM_RESOURCE_TYPE
 
 
@@ -90,13 +91,45 @@ def test_status_api_returns_404_for_not_found(monkeypatch):
     monkeypatch.setattr(
         classroom_api,
         "get_personalized_classroom_status",
-        lambda db, run_id: {"run_id": run_id, "status": "not_found", "message": "missing"},
+        lambda db, run_id, user_id: {"run_id": run_id, "status": "not_found", "message": "missing"},
     )
     client = _client(monkeypatch)
 
     response = client.get("/api/classroom/status/missing-run", headers={"Authorization": "Bearer token"})
 
     assert response.status_code == 404
+
+
+def test_status_api_uses_current_user_for_run_authorization(monkeypatch):
+    calls = []
+
+    def fake_status(db, run_id, user_id):
+        calls.append((db, run_id, user_id))
+        return {"run_id": run_id, "status": "not_found", "message": "missing"}
+
+    monkeypatch.setattr(classroom_api, "get_personalized_classroom_status", fake_status)
+    client = _client(monkeypatch)
+
+    response = client.get("/api/classroom/status/run-for-other-user", headers={"Authorization": "Bearer token"})
+
+    assert response.status_code == 404
+    assert calls == [("db-session", "run-for-other-user", 42)]
+
+
+def test_status_api_returns_404_for_cached_run_owned_by_another_user(monkeypatch):
+    CLASSROOM_RUNS.clear()
+    CLASSROOM_RUNS["cached-run"] = {
+        "run_id": "cached-run",
+        "status": "running",
+        "user_id": 7,
+        "openmaic_job_id": "job-other-user",
+    }
+    client = _client(monkeypatch)
+
+    response = client.get("/api/classroom/status/cached-run", headers={"Authorization": "Bearer token"})
+
+    assert response.status_code == 404
+    assert CLASSROOM_RUNS == {}
 
 
 def test_events_api_calls_event_proxy_and_returns_data(monkeypatch):

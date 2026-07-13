@@ -43,8 +43,8 @@ def get_classroom_status(
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    auth_service.get_current_user(cred.credentials, db)
-    result = get_personalized_classroom_status(db, run_id)
+    user = auth_service.get_current_user(cred.credentials, db)
+    result = get_personalized_classroom_status(db, run_id, user_id=user.id)
     if result.get("status") == "not_found":
         raise HTTPException(status_code=404, detail=result.get("message") or "Classroom run not found.")
     return ApiResponse(data=result)
