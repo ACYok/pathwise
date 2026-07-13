@@ -1,7 +1,10 @@
+import asyncio
 import json
 import sys
 from pathlib import Path
 
+import pytest
+from pydantic import ValidationError
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -10,10 +13,17 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.core.database import Base
+from app.agents.base import AgentInput
 from app.models.learning_path import LearningPath, LearningPathNode
 from app.models.resource import ResourceItem
 from app.models.student_profile import Course, StudentProfile
 from app.agents.classroom_agent import PersonalizedClassroomAgent
+from app.agents.messages import AgentStatus
+from app.schemas.classroom import (
+    ClassroomEventRequest,
+    ClassroomRunResponse,
+    GeneratePersonalizedClassroomRequest,
+)
 from app.services.personalized_classroom import build_personalized_classroom_spec
 
 
@@ -319,3 +329,112 @@ def test_personalized_classroom_agent_build_spec_delegates_to_service(monkeypatc
             "branch_id": 5,
         },
     }
+
+
+def test_classroom_schema_contracts_are_strong_for_later_api_use():
+    request = GeneratePersonalizedClassroomRequest(course_id=2, knowledge_node_id="linear-regression")
+    assert request.force_regenerate is False
+
+    response = ClassroomRunResponse(
+        run_id="run-1",
+        status="queued",
+        message="queued",
+        resource_id=123,
+        classroom_url="http://localhost:3000/classroom/new",
+        openmaic_job_id="job-1",
+    )
+    assert response.run_id == "run-1"
+    assert response.status == "queued"
+    assert response.resource_id == 123
+    assert response.classroom_url == "http://localhost:3000/classroom/new"
+    assert response.openmaic_job_id == "job-1"
+    assert response.poll_interval_ms == 3000
+    assert not hasattr(response, "job_id")
+
+    event = ClassroomEventRequest(
+        resource_id=123,
+        course_id=2,
+        knowledge_node_id="linear-regression",
+        event_type="feedback",
+        progress_percent=80,
+        duration_seconds=12,
+        rating=5,
+        note="useful",
+    )
+    assert event.resource_id == 123
+
+    invalid_payloads = [
+        {"resource_id": 123, "course_id": 2, "knowledge_node_id": "n", "event_type": "opened"},
+        {"resource_id": 123, "course_id": 2, "knowledge_node_id": "n", "event_type": "viewed", "progress_percent": 101},
+        {"resource_id": 123, "course_id": 2, "knowledge_node_id": "n", "event_type": "viewed", "duration_seconds": -1},
+        {"resource_id": 123, "course_id": 2, "knowledge_node_id": "n", "event_type": "feedback", "rating": 6},
+        {"resource_id": 123, "course_id": 2, "knowledge_node_id": "n", "event_type": "feedback", "note": "x" * 1001},
+    ]
+    for payload in invalid_payloads:
+        with pytest.raises(ValidationError):
+            ClassroomEventRequest(**payload)
+
+
+def test_personalized_classroom_agent_run_sets_done_status_on_success(monkeypatch):
+    def fake_build_spec(db, **kwargs):
+        return {"db": db, **kwargs}
+
+    monkeypatch.setattr(
+        "app.agents.classroom_agent.build_personalized_classroom_spec",
+        fake_build_spec,
+    )
+    agent = PersonalizedClassroomAgent()
+    db = object()
+
+    output = asyncio.run(
+        agent.run(
+            AgentInput(
+                task_data={
+                    "user_id": "7",
+                    "course_id": "2",
+                    "knowledge_node_id": "linear-regression",
+                    "node_name": "Linear Regression",
+                },
+                context={"db": db},
+            )
+        )
+    )
+
+    assert output.status is AgentStatus.DONE
+    assert agent.status is AgentStatus.DONE
+    assert output.data["spec"]["user_id"] == 7
+    assert output.data["spec"]["course_id"] == 2
+
+
+def test_personalized_classroom_agent_run_sets_error_status_for_missing_db():
+    agent = PersonalizedClassroomAgent()
+
+    output = asyncio.run(
+        agent.run(
+            AgentInput(
+                task_data={"user_id": 7, "course_id": 2, "knowledge_node_id": "linear-regression"},
+                context={},
+            )
+        )
+    )
+
+    assert output.status is AgentStatus.ERROR
+    assert agent.status is AgentStatus.ERROR
+    assert "db" in output.error
+
+
+def test_personalized_classroom_agent_run_sets_error_status_for_missing_required_field():
+    agent = PersonalizedClassroomAgent()
+
+    output = asyncio.run(
+        agent.run(
+            AgentInput(
+                task_data={"user_id": 7, "course_id": 2},
+                context={"db": object()},
+            )
+        )
+    )
+
+    assert output.status is AgentStatus.ERROR
+    assert agent.status is AgentStatus.ERROR
+    assert "knowledge_node_id" in output.error

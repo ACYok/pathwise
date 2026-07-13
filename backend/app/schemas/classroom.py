@@ -6,20 +6,25 @@ class GeneratePersonalizedClassroomRequest(BaseModel):
     knowledge_node_id: str
     node_name: str | None = None
     branch_id: int | None = Field(default=None, ge=1)
+    force_regenerate: bool = False
 
 
 class ClassroomRunResponse(BaseModel):
-    classroom_id: str | None = None
+    run_id: str
+    status: str
+    resource_id: int | None = None
     classroom_url: str | None = None
-    job_id: str | None = None
-    status: str = "pending"
-    spec: dict = Field(default_factory=dict)
-    source_resource_ids: list[int] = Field(default_factory=list)
-    message: str = ""
+    openmaic_job_id: str | None = None
+    poll_interval_ms: int = 3000
+    message: str
 
 
 class ClassroomEventRequest(BaseModel):
-    event_type: str
-    classroom_id: str | None = None
-    job_id: str | None = None
-    payload: dict = Field(default_factory=dict)
+    resource_id: int = Field(..., ge=1)
+    course_id: int = Field(..., ge=1)
+    knowledge_node_id: str
+    event_type: str = Field(..., pattern="^(viewed|completed|feedback)$")
+    progress_percent: int | None = Field(default=None, ge=0, le=100)
+    duration_seconds: int | None = Field(default=None, ge=0)
+    rating: int | None = Field(default=None, ge=1, le=5)
+    note: str | None = Field(default=None, max_length=1000)

@@ -29,17 +29,32 @@ class PersonalizedClassroomAgent(BaseAgent):
         )
 
     async def run(self, input: AgentInput) -> AgentOutput:
-        context = input.context or {}
-        db = context.get("db")
-        if db is None:
-            return AgentOutput(status=AgentStatus.ERROR, error="missing db session")
+        self.status = AgentStatus.RUNNING
+        try:
+            context = input.context or {}
+            db = context.get("db")
+            if db is None:
+                self.status = AgentStatus.ERROR
+                return AgentOutput(status=AgentStatus.ERROR, error="missing db session")
 
-        spec = self.build_spec(
-            db,
-            user_id=int(input.task_data["user_id"]),
-            course_id=int(input.task_data["course_id"]),
-            knowledge_node_id=str(input.task_data["knowledge_node_id"]),
-            node_name=input.task_data.get("node_name"),
-            branch_id=input.task_data.get("branch_id"),
-        )
-        return AgentOutput(status=AgentStatus.DONE, data={"spec": spec}, summary="personalized classroom spec built")
+            branch_id = input.task_data.get("branch_id")
+            spec = self.build_spec(
+                db,
+                user_id=int(input.task_data["user_id"]),
+                course_id=int(input.task_data["course_id"]),
+                knowledge_node_id=str(input.task_data["knowledge_node_id"]),
+                node_name=input.task_data.get("node_name"),
+                branch_id=int(branch_id) if branch_id is not None else None,
+            )
+            self.status = AgentStatus.DONE
+            return AgentOutput(
+                status=AgentStatus.DONE,
+                data={"spec": spec},
+                summary="personalized classroom spec built",
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            self.status = AgentStatus.ERROR
+            return AgentOutput(status=AgentStatus.ERROR, error=str(exc))
+        except Exception as exc:
+            self.status = AgentStatus.ERROR
+            return AgentOutput(status=AgentStatus.ERROR, error=str(exc))
