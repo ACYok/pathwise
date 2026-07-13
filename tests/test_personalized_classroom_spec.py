@@ -13,6 +13,7 @@ from app.core.database import Base
 from app.models.learning_path import LearningPath, LearningPathNode
 from app.models.resource import ResourceItem
 from app.models.student_profile import Course, StudentProfile
+from app.agents.classroom_agent import PersonalizedClassroomAgent
 from app.services.personalized_classroom import build_personalized_classroom_spec
 
 
@@ -124,3 +125,197 @@ def test_build_personalized_classroom_spec_uses_profile_path_resources_and_strat
     assert spec["resource_bundle"]["source_resource_ids"] == [101, 102]
     assert "线性回归讲义" in spec["resource_bundle"]["text"]
     assert "旧课堂" not in spec["resource_bundle"]["text"]
+
+
+def test_build_personalized_classroom_spec_handles_invalid_json_filters_and_caps_resources():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        db.add(Course(id=3, name="Statistics", description="Regression basics"))
+        db.add(
+            StudentProfile(
+                user_id=8,
+                major="Software Engineering",
+                grade="junior",
+                knowledge_base="Python",
+                learning_goal="Explain gradient descent",
+                learning_pace="fast",
+                cognitive_style="case based",
+                weak_points="loss, gradient，bias、variance；noise\noutlier",
+                resource_preference="quiz",
+                resource_blueprint_json="{bad json",
+                status="completed",
+            )
+        )
+        path = LearningPath(user_id=8, course_id=3, status="active")
+        other_path = LearningPath(user_id=9, course_id=3, status="active")
+        db.add_all([path, other_path])
+        db.flush()
+        db.add_all(
+            [
+                LearningPathNode(
+                    id=41,
+                    path_id=path.id,
+                    knowledge_node_id="gradient-descent",
+                    order_index=1,
+                    status="active",
+                    personalization_strategy="remedial",
+                    resource_plan_json="{bad json",
+                    task_profile_json='["not", "a", "dict"]',
+                ),
+                LearningPathNode(
+                    id=42,
+                    path_id=other_path.id,
+                    knowledge_node_id="gradient-descent",
+                    order_index=1,
+                    status="active",
+                    personalization_strategy="wrong-user",
+                    resource_plan_json=json.dumps(["video"]),
+                    task_profile_json=json.dumps({"practice_level": "wrong"}),
+                ),
+            ]
+        )
+        long_content = ("A" * 2400) + "TRUNCATED"
+        db.add_all(
+            [
+                ResourceItem(
+                    id=205,
+                    user_id=8,
+                    knowledge_node_id="gradient-descent",
+                    course_id=3,
+                    resource_type="quiz",
+                    title="Second by id",
+                    content="included quiz",
+                    status="published",
+                ),
+                ResourceItem(
+                    id=201,
+                    user_id=8,
+                    knowledge_node_id="gradient-descent",
+                    course_id=3,
+                    resource_type="doc",
+                    title="First by id",
+                    content=long_content,
+                    status="published",
+                ),
+                ResourceItem(
+                    id=202,
+                    user_id=99,
+                    knowledge_node_id="gradient-descent",
+                    course_id=3,
+                    resource_type="doc",
+                    title="Wrong user",
+                    content="excluded",
+                    status="published",
+                ),
+                ResourceItem(
+                    id=203,
+                    user_id=8,
+                    knowledge_node_id="gradient-descent",
+                    course_id=99,
+                    resource_type="doc",
+                    title="Wrong course",
+                    content="excluded",
+                    status="published",
+                ),
+                ResourceItem(
+                    id=204,
+                    user_id=8,
+                    knowledge_node_id="other-node",
+                    course_id=3,
+                    resource_type="doc",
+                    title="Wrong node",
+                    content="excluded",
+                    status="published",
+                ),
+                ResourceItem(
+                    id=206,
+                    user_id=8,
+                    knowledge_node_id="gradient-descent",
+                    course_id=3,
+                    resource_type="doc",
+                    title="Draft resource",
+                    content="excluded",
+                    status="draft",
+                ),
+                ResourceItem(
+                    id=207,
+                    user_id=8,
+                    knowledge_node_id="gradient-descent",
+                    course_id=3,
+                    resource_type="openmaic_classroom",
+                    title="Existing classroom",
+                    content="excluded",
+                    status="published",
+                ),
+            ]
+        )
+        db.commit()
+
+        spec = build_personalized_classroom_spec(
+            db,
+            user_id=8,
+            course_id=3,
+            knowledge_node_id="gradient-descent",
+            node_name="Gradient Descent",
+        )
+
+    assert spec["student_profile"]["weak_points"] == [
+        "loss",
+        "gradient",
+        "bias",
+        "variance",
+        "noise",
+        "outlier",
+    ]
+    assert spec["student_profile"]["resource_blueprint"] == {}
+    assert spec["learning_context"]["path_node_id"] == 41
+    assert spec["learning_context"]["personalization_strategy"] == "remedial"
+    assert spec["learning_context"]["resource_plan"] == []
+    assert spec["learning_context"]["task_profile"] == {}
+    assert spec["resource_bundle"]["source_resource_ids"] == [201, 205]
+    assert [item["id"] for item in spec["resource_bundle"]["items"]] == [201, 205]
+    assert len(spec["resource_bundle"]["items"][0]["content"]) == 2400
+    assert "TRUNCATED" not in spec["resource_bundle"]["text"]
+    assert "Wrong user" not in spec["resource_bundle"]["text"]
+    assert "Wrong course" not in spec["resource_bundle"]["text"]
+    assert "Wrong node" not in spec["resource_bundle"]["text"]
+    assert "Draft resource" not in spec["resource_bundle"]["text"]
+    assert "Existing classroom" not in spec["resource_bundle"]["text"]
+
+
+def test_personalized_classroom_agent_build_spec_delegates_to_service(monkeypatch):
+    captured = {}
+
+    def fake_build_spec(db, **kwargs):
+        captured["db"] = db
+        captured["kwargs"] = kwargs
+        return {"delegated": True}
+
+    monkeypatch.setattr(
+        "app.agents.classroom_agent.build_personalized_classroom_spec",
+        fake_build_spec,
+    )
+
+    db = object()
+    spec = PersonalizedClassroomAgent().build_spec(
+        db,
+        user_id=7,
+        course_id=2,
+        knowledge_node_id="linear-regression",
+        node_name="Linear Regression",
+        branch_id=5,
+    )
+
+    assert spec == {"delegated": True}
+    assert captured == {
+        "db": db,
+        "kwargs": {
+            "user_id": 7,
+            "course_id": 2,
+            "knowledge_node_id": "linear-regression",
+            "node_name": "Linear Regression",
+            "branch_id": 5,
+        },
+    }
