@@ -39,6 +39,11 @@ describe("classroom api", () => {
           openmaic_job_id: "job-1",
           poll_interval_ms: 3000,
           message: "started",
+          progress_percent: 0,
+          progress_step: "queued",
+          progress_message: "Classroom generation job queued",
+          scenes_generated: 0,
+          total_scenes: null,
         },
       }),
     } as Response);
@@ -70,6 +75,8 @@ describe("classroom api", () => {
     );
     expect(result.run_id).toBe("run-1");
     expect(result.openmaic_job_id).toBe("job-1");
+    expect(result.progress_step).toBe("queued");
+    expect(result.progress_percent).toBe(0);
   });
 
   it("gets classroom generation status by run id", async () => {
@@ -85,6 +92,11 @@ describe("classroom api", () => {
           openmaic_job_id: "job-1",
           poll_interval_ms: 3000,
           message: "ready",
+          progress_percent: 100,
+          progress_step: "completed",
+          progress_message: "Classroom generation completed",
+          scenes_generated: 4,
+          total_scenes: 4,
         },
       }),
     } as Response);
@@ -97,6 +109,8 @@ describe("classroom api", () => {
     );
     expect(result.status).toBe("ready");
     expect(result.resource_id).toBe(101);
+    expect(result.progress_percent).toBe(100);
+    expect(result.scenes_generated).toBe(4);
   });
 
   it("posts classroom learning events", async () => {

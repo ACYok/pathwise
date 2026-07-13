@@ -172,7 +172,18 @@ def _run_response(
     resource_id: int | None = None,
     classroom_url: str | None = None,
     openmaic_job_id: str | None = None,
+    progress_percent: int | None = None,
+    progress_step: str | None = None,
+    progress_message: str | None = None,
+    scenes_generated: int | None = None,
+    total_scenes: int | None = None,
 ) -> dict:
+    if progress_percent is None:
+        progress_percent = 100 if status == "ready" else 0
+    if progress_step is None:
+        progress_step = "completed" if status == "ready" else "failed" if status == "error" else "queued"
+    if progress_message is None:
+        progress_message = message
     return {
         "run_id": run_id,
         "status": status,
@@ -181,6 +192,11 @@ def _run_response(
         "openmaic_job_id": openmaic_job_id,
         "poll_interval_ms": POLL_INTERVAL_MS,
         "message": message,
+        "progress_percent": max(0, min(100, int(progress_percent))),
+        "progress_step": progress_step,
+        "progress_message": progress_message,
+        "scenes_generated": scenes_generated,
+        "total_scenes": total_scenes,
     }
 
 
@@ -245,6 +261,46 @@ def _extract_scenes_count(result: dict) -> int | None:
     if value is None:
         value = nested.get("scenes_count") if nested.get("scenes_count") is not None else nested.get("scenesCount")
     return value
+
+
+def _extract_int(result: dict, *keys: str) -> int | None:
+    for key in keys:
+        value = result.get(key)
+        if value is None:
+            continue
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _extract_progress_percent(result: dict) -> int:
+    progress = _extract_int(result, "progress", "progress_percent", "progressPercent")
+    if progress is None:
+        return 0
+    return max(0, min(100, progress))
+
+
+def _extract_progress_step(result: dict) -> str:
+    return str(result.get("step") or result.get("progress_step") or result.get("progressStep") or "running")
+
+
+def _extract_progress_message(result: dict) -> str:
+    return str(
+        result.get("message")
+        or result.get("progress_message")
+        or result.get("progressMessage")
+        or "OpenMAIC classroom generation is still running."
+    )
+
+
+def _extract_scenes_generated(result: dict) -> int | None:
+    return _extract_int(result, "scenes_generated", "scenesGenerated")
+
+
+def _extract_total_scenes(result: dict) -> int | None:
+    return _extract_int(result, "total_scenes", "totalScenes")
 
 
 def _openmaic_error_message(result: dict) -> str:
@@ -394,6 +450,11 @@ def start_personalized_classroom_generation(
         status="running",
         openmaic_job_id=openmaic_job_id,
         message="OpenMAIC classroom generation started.",
+        progress_percent=_extract_progress_percent(start_result),
+        progress_step=str(start_result.get("step") or "queued"),
+        progress_message=str(start_result.get("message") or "OpenMAIC classroom generation started."),
+        scenes_generated=_extract_scenes_generated(start_result) or 0,
+        total_scenes=_extract_total_scenes(start_result),
     )
 
 
@@ -444,6 +505,8 @@ def get_personalized_classroom_status(
             status="error",
             openmaic_job_id=openmaic_job_id,
             message=message,
+            progress_step="failed",
+            progress_message=message,
         )
     if isinstance(status_result, dict) and status_result.get("success") is False:
         message = _openmaic_error_message(status_result)
@@ -454,6 +517,8 @@ def get_personalized_classroom_status(
             status="error",
             openmaic_job_id=openmaic_job_id,
             message=message,
+            progress_step="failed",
+            progress_message=message,
         )
     openmaic_status = _normalize_openmaic_status(status_result)
 
@@ -466,14 +531,25 @@ def get_personalized_classroom_status(
             status="error",
             openmaic_job_id=openmaic_job_id,
             message=message,
+            progress_percent=_extract_progress_percent(status_result),
+            progress_step=_extract_progress_step(status_result) or "failed",
+            progress_message=message,
+            scenes_generated=_extract_scenes_generated(status_result),
+            total_scenes=_extract_total_scenes(status_result),
         )
 
     if openmaic_status not in {"succeeded", "success", "completed", "ready"}:
+        message = _extract_progress_message(status_result)
         return _run_response(
             run_id=run_id,
             status="running",
             openmaic_job_id=openmaic_job_id,
-            message="OpenMAIC classroom generation is still running.",
+            message=message,
+            progress_percent=_extract_progress_percent(status_result),
+            progress_step=_extract_progress_step(status_result),
+            progress_message=message,
+            scenes_generated=_extract_scenes_generated(status_result),
+            total_scenes=_extract_total_scenes(status_result),
         )
 
     classroom_id = _extract_classroom_id(status_result)
@@ -519,6 +595,11 @@ def get_personalized_classroom_status(
         classroom_url=classroom_url,
         openmaic_job_id=openmaic_job_id,
         message="OpenMAIC classroom generation completed.",
+        progress_percent=100,
+        progress_step="completed",
+        progress_message="OpenMAIC classroom generation completed.",
+        scenes_generated=_extract_scenes_count(status_result),
+        total_scenes=_extract_scenes_count(status_result),
     )
 
 

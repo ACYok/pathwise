@@ -101,6 +101,11 @@ const completedStages = ref<Set<StudyStage>>(new Set());
 const classroomLoading = ref(false);
 const classroomError = ref(false);
 const classroomStatus = ref("");
+const classroomProgressPercent = ref(0);
+const classroomProgressStep = ref("queued");
+const classroomProgressMessage = ref("");
+const classroomScenesGenerated = ref<number | null>(null);
+const classroomTotalScenes = ref<number | null>(null);
 const classroomUrl = ref("");
 const classroomResourceId = ref<number | null>(null);
 const classroomViewedRecorded = ref(false);
@@ -204,6 +209,21 @@ const strategyLabels: Record<string, string> = {
   deep: "深入学习",
   standard: "标准学习",
 };
+const classroomProgressStepLabels: Record<string, string> = {
+  queued: "任务排队",
+  running: "生成中",
+  initializing: "初始化课堂任务",
+  researching: "检索补充素材",
+  generating_outlines: "规划课堂场景",
+  generating_scenes: "生成互动场景",
+  generating_media: "生成媒体素材",
+  generating_tts: "生成语音讲解",
+  generate_scene_content: "生成互动场景",
+  persist_classroom: "保存课堂",
+  persisting: "保存课堂",
+  completed: "生成完成",
+  failed: "生成失败",
+};
 const resourceTypeLabels: Record<string, string> = {
   doc: "文档",
   mindmap: "导图",
@@ -266,6 +286,18 @@ const evaluationResultSubtitle = computed(() => goalAchieved.value
   : evaluation.value?.understanding_summary || "",
 );
 const assessmentCorrectCount = computed(() => assessmentReviewItems.value.filter((item) => item.isCorrect).length);
+const classroomProgressStepLabel = computed(() =>
+  classroomProgressStepLabels[classroomProgressStep.value] || classroomProgressStep.value || "生成中",
+);
+const classroomSceneProgressText = computed(() => {
+  if (classroomTotalScenes.value != null && classroomTotalScenes.value > 0) {
+    return `${classroomScenesGenerated.value ?? 0}/${classroomTotalScenes.value} 个场景`;
+  }
+  if (classroomScenesGenerated.value != null) {
+    return `已生成 ${classroomScenesGenerated.value} 个场景`;
+  }
+  return "等待场景规划";
+});
 const footerStatusText = computed(() => goalAchieved.value
   ? "已满足本次学习目标，可选补充不再必学"
   : `本次学习计时 · ${formattedTime.value}`,
@@ -502,7 +534,24 @@ function clearClassroomPoll() {
   classroomPoll = null;
 }
 
+function resetClassroomProgress() {
+  classroomProgressPercent.value = 0;
+  classroomProgressStep.value = "queued";
+  classroomProgressMessage.value = "";
+  classroomScenesGenerated.value = null;
+  classroomTotalScenes.value = null;
+}
+
+function syncClassroomProgress(result: ClassroomRunResponse) {
+  classroomProgressPercent.value = Math.max(0, Math.min(100, result.progress_percent ?? classroomProgressPercent.value));
+  classroomProgressStep.value = result.progress_step || classroomProgressStep.value;
+  classroomProgressMessage.value = result.progress_message || result.message || classroomProgressMessage.value;
+  classroomScenesGenerated.value = result.scenes_generated ?? classroomScenesGenerated.value;
+  classroomTotalScenes.value = result.total_scenes ?? classroomTotalScenes.value;
+}
+
 async function applyClassroomRunResult(result: ClassroomRunResponse): Promise<boolean> {
+  syncClassroomProgress(result);
   classroomStatus.value = result.message || classroomStatus.value;
   if (result.status === "ready") {
     clearClassroomPoll();
@@ -560,6 +609,7 @@ async function ensureClassroom() {
   if (!currentNode) return;
   classroomLoading.value = true;
   classroomError.value = false;
+  resetClassroomProgress();
   classroomStatus.value = "正在创建智径互动课堂...";
   try {
     const run = await generatePersonalizedClassroom({
@@ -924,9 +974,19 @@ onBeforeUnmount(() => {
             <template v-else-if="activeStage === 'classroom'">
               <div class="classroom-shell">
                 <div v-if="classroomLoading" class="classroom-empty">
-                  <a-spin size="large" />
-                  <h3>{{ classroomStatus }}</h3>
-                  <p>智径课堂正在根据当前知识点生成互动演示。</p>
+                  <div class="classroom-progress-card">
+                    <a-spin size="large" />
+                    <div class="classroom-progress-copy">
+                      <span>{{ classroomProgressStepLabel }}</span>
+                      <h3>{{ classroomStatus }}</h3>
+                      <p>{{ classroomProgressMessage || "智径课堂正在根据当前知识点生成互动演示。" }}</p>
+                    </div>
+                    <a-progress :percent="classroomProgressPercent" :show-info="false" />
+                    <div class="classroom-progress-meta">
+                      <b>{{ classroomProgressPercent }}%</b>
+                      <span>{{ classroomSceneProgressText }}</span>
+                    </div>
+                  </div>
                 </div>
                 <div v-else-if="classroomError" class="classroom-empty">
                   <ApartmentOutlined />
@@ -1096,6 +1156,7 @@ onBeforeUnmount(() => {
 .resource-filter-strip { flex: 0 0 auto; min-height: 36px; display: flex; align-items: center; gap: 8px; padding: 8px 0 0; overflow-x: auto; scrollbar-width: thin; }.resource-filter-strip span { flex: 0 0 auto; padding: 4px 9px; color: #17663f; background: #f5fbf7; border: 1px solid #cfe3d7; border-radius: 999px; font-size: 12px; }.resource-filter-strip span.weakened { color: #a45f12; background: #fff8ea; border-color: #efd6ad; }.resource-filter-strip span.skipped { color: #78847e; background: #f7f8f7; border-color: #e2e7e4; }
 .concept-content { flex: 1 1 auto; min-height: 0; padding: 18px 8px 24px 4px; overflow: auto; scrollbar-gutter: stable; scrollbar-width: thin; }.resource-loading { width: 100%; padding: 120px 0; }.markdown-content { min-height: 100%; max-height: none; overflow: visible; padding: 0 12px 20px; line-height: 1.85; }.markdown-content :deep(h1), .markdown-content :deep(h2), .markdown-content :deep(h3) { color: #1d2a23; }.markdown-content :deep(pre) { padding: 16px; color: #dce9e1; background: #17261e; border-radius: 9px; overflow: auto; }.markdown-content :deep(blockquote) { margin-left: 0; padding: 10px 14px; color: #17663f; background: #edf8f1; border-left: 3px solid #168653; }
 .branch-material { margin-bottom: 16px; padding: 16px; color: #7b531c; background: #fff8e9; border: 1px solid #f0d6a8; border-radius: 8px; }.branch-material h3 { margin: 0 0 10px; }.video-wrap video { width: 100%; height: 430px; border: 0; border-radius: 10px; background: #0f1c16; }.video-feedback.error > span, .video-feedback.stale > span { color: #d46b08; }.video-feedback .ant-btn { margin-top: 12px; background: #168653; border-color: #168653; }.resource-placeholder, .classroom-empty { min-height: 390px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #859189; text-align: center; }.resource-placeholder > span, .classroom-empty > span { color: #168653; font-size: 50px; }.resource-placeholder h3, .classroom-empty h3 { margin: 18px 0 6px; color: #324138; }
+.classroom-progress-card { width: min(520px, 92%); display: grid; gap: 14px; padding: 24px 26px; color: #405047; background: #fff; border: 1px solid #dbe8e1; border-radius: 8px; box-shadow: 0 12px 30px rgba(31,71,49,.08); text-align: left; }.classroom-progress-card > .ant-spin { justify-self: center; }.classroom-progress-copy { display: grid; gap: 5px; text-align: center; }.classroom-progress-copy span { justify-self: center; padding: 3px 10px; color: #17663f; background: #eef8f2; border: 1px solid #cfe4d8; border-radius: 999px; font-size: 12px; }.classroom-progress-copy h3 { margin: 4px 0 0; color: #23332a; font-size: 16px; }.classroom-progress-copy p { margin: 0; color: #66736c; font-size: 12px; line-height: 1.6; }.classroom-progress-card :deep(.ant-progress-line) { margin: 0; }.classroom-progress-card :deep(.ant-progress-bg) { background: #168653; }.classroom-progress-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #69776f; font-size: 12px; }.classroom-progress-meta b { color: #168653; font-size: 18px; }
 .classroom-shell { height: calc(100% - 62px); overflow: hidden; background: #f8fbf9; border: 1px solid #dce5e0; border-radius: 10px; }.classroom-shell iframe { width: 100%; height: 100%; border: 0; }
 .assessment-panel { height: calc(100% - 20px); overflow: auto; padding: 8px 6px; }.assessment-intro { display: flex; align-items: center; gap: 14px; padding: 16px; background: #edf8f1; border-radius: 9px; }.assessment-intro > span { color: #168653; font-size: 28px; }.assessment-intro h3, .assessment-intro p { margin: 0; }.assessment-intro p { color: #66736c; }
 .quiz-list { margin-top: 16px; }.quiz-item { padding: 16px 4px; border-bottom: 1px solid #e7ece9; }.quiz-item h4 { margin: 0 0 12px; }.quiz-item :deep(.ant-radio-group) { display: flex; flex-direction: column; gap: 8px; }.quiz-list > .ant-btn { margin-top: 18px; }

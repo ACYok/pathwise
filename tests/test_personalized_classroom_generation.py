@@ -244,14 +244,28 @@ def test_start_personalized_classroom_generation_accepts_openmaic_camel_case_job
             force_regenerate=True,
             client=client,
         )
-        client.status_result = {"status": "running"}
+        client.status_result = {
+            "status": "running",
+            "step": "generate_scene_content",
+            "progress": 42,
+            "message": "Generating scene 2 of 5",
+            "scenesGenerated": 2,
+            "totalScenes": 5,
+        }
 
         result = get_personalized_classroom_status(db, start["run_id"], user_id=7, client=client)
 
     assert start["status"] == "running"
+    assert start["progress_percent"] == 0
+    assert start["progress_step"] == "queued"
     assert start["openmaic_job_id"] == "job-camel"
     assert CLASSROOM_RUNS[start["run_id"]]["openmaic_job_id"] == "job-camel"
     assert result["openmaic_job_id"] == "job-camel"
+    assert result["progress_percent"] == 42
+    assert result["progress_step"] == "generate_scene_content"
+    assert result["progress_message"] == "Generating scene 2 of 5"
+    assert result["scenes_generated"] == 2
+    assert result["total_scenes"] == 5
     assert client.status_job_ids == ["job-camel"]
 
 

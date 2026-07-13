@@ -17,6 +17,11 @@ export interface ClassroomRunResponse {
   openmaic_job_id: string | null;
   poll_interval_ms: number;
   message: string;
+  progress_percent: number;
+  progress_step: string;
+  progress_message?: string | null;
+  scenes_generated?: number | null;
+  total_scenes?: number | null;
 }
 
 export type ClassroomEventType = "viewed" | "completed" | "feedback";

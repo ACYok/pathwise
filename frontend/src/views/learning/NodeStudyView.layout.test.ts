@@ -23,4 +23,12 @@ describe("NodeStudyView resource panel layout", () => {
     expect(viewSource).not.toContain("buildOpenmaicResourceBundle");
     expect(viewSource).not.toContain("saveOpenmaicClassroomResource");
   });
+
+  it("renders detailed classroom generation progress while polling", () => {
+    expect(viewSource).toContain("classroom-progress-card");
+    expect(viewSource).toContain("classroomProgressPercent");
+    expect(viewSource).toContain("classroomProgressStepLabel");
+    expect(viewSource).toContain("classroomSceneProgressText");
+    expect(viewSource).toContain("<a-progress");
+  });
 });
