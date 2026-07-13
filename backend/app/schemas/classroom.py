@@ -1,9 +1,14 @@
-from pydantic import BaseModel, Field
+from typing import Annotated
+
+from pydantic import BaseModel, Field, StringConstraints
+
+
+KnowledgeNodeId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class GeneratePersonalizedClassroomRequest(BaseModel):
     course_id: int = Field(..., ge=1)
-    knowledge_node_id: str = Field(..., min_length=1)
+    knowledge_node_id: KnowledgeNodeId
     node_name: str | None = None
     branch_id: int | None = Field(default=None, ge=1)
     force_regenerate: bool = False
@@ -22,7 +27,7 @@ class ClassroomRunResponse(BaseModel):
 class ClassroomEventRequest(BaseModel):
     resource_id: int = Field(..., ge=1)
     course_id: int = Field(..., ge=1)
-    knowledge_node_id: str = Field(..., min_length=1)
+    knowledge_node_id: KnowledgeNodeId
     event_type: str = Field(..., pattern="^(viewed|completed|feedback)$")
     progress_percent: int | None = Field(default=None, ge=0, le=100)
     duration_seconds: int | None = Field(default=None, ge=0)

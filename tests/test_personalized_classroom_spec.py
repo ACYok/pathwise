@@ -366,6 +366,7 @@ def test_classroom_schema_contracts_are_strong_for_later_api_use():
     invalid_payloads = [
         {"resource_id": 123, "course_id": 2, "knowledge_node_id": "n", "event_type": "opened"},
         {"resource_id": 123, "course_id": 2, "knowledge_node_id": "", "event_type": "viewed"},
+        {"resource_id": 123, "course_id": 2, "knowledge_node_id": "   ", "event_type": "viewed"},
         {"resource_id": 123, "course_id": 2, "knowledge_node_id": "n", "event_type": "viewed", "progress_percent": 101},
         {"resource_id": 123, "course_id": 2, "knowledge_node_id": "n", "event_type": "viewed", "duration_seconds": -1},
         {"resource_id": 123, "course_id": 2, "knowledge_node_id": "n", "event_type": "feedback", "rating": 6},
@@ -373,6 +374,8 @@ def test_classroom_schema_contracts_are_strong_for_later_api_use():
     ]
     with pytest.raises(ValidationError):
         GeneratePersonalizedClassroomRequest(course_id=2, knowledge_node_id="")
+    with pytest.raises(ValidationError):
+        GeneratePersonalizedClassroomRequest(course_id=2, knowledge_node_id="   ")
     for payload in invalid_payloads:
         with pytest.raises(ValidationError):
             ClassroomEventRequest(**payload)
