@@ -10,18 +10,33 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.api import classroom as classroom_api
+from app.services import personalized_classroom as classroom_service
+from app.services.resource import OPENMAIC_CLASSROOM_RESOURCE_TYPE
 
 
-def _client(monkeypatch):
+def _client(monkeypatch, db="db-session"):
     app = FastAPI()
     app.include_router(classroom_api.router)
-    app.dependency_overrides[classroom_api.get_db] = lambda: "db-session"
+    app.dependency_overrides[classroom_api.get_db] = lambda: db
     monkeypatch.setattr(
         classroom_api.auth_service,
         "get_current_user",
         lambda token, db: SimpleNamespace(id=42),
     )
     return TestClient(app)
+
+
+def _resource(**overrides):
+    data = {
+        "id": 101,
+        "user_id": 42,
+        "course_id": 2,
+        "knowledge_node_id": "linear-regression",
+        "resource_type": OPENMAIC_CLASSROOM_RESOURCE_TYPE,
+        "status": "published",
+    }
+    data.update(overrides)
+    return SimpleNamespace(**data)
 
 
 def test_generate_api_returns_run_data_and_passes_user_and_request_fields(monkeypatch):
@@ -151,34 +166,118 @@ def test_events_api_returns_404_for_not_found(monkeypatch):
     assert response.status_code == 404
 
 
-def test_main_registers_classroom_generate_route(monkeypatch):
-    from app.main import app as main_app
-
-    main_app.dependency_overrides[classroom_api.get_db] = lambda: "db-session"
+def test_events_api_wrong_owner_returns_404_and_does_not_record(monkeypatch):
+    calls = []
     monkeypatch.setattr(
-        classroom_api.auth_service,
-        "get_current_user",
-        lambda token, db: SimpleNamespace(id=42),
+        classroom_service,
+        "record_resource_learning_event",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or {"id": 1},
     )
-    monkeypatch.setattr(
-        classroom_api,
-        "start_personalized_classroom_generation",
-        lambda db, **kwargs: {
-            "run_id": "main-run",
-            "status": "running",
-            "resource_id": None,
-            "classroom_url": None,
-            "openmaic_job_id": "job-main",
-            "poll_interval_ms": 3000,
-            "message": "started",
+    db = SimpleNamespace(get=lambda model, resource_id: _resource(user_id=7))
+    client = _client(monkeypatch, db=db)
+
+    response = client.post(
+        "/api/classroom/events",
+        headers={"Authorization": "Bearer token"},
+        json={
+            "resource_id": 101,
+            "course_id": 2,
+            "knowledge_node_id": "linear-regression",
+            "event_type": "viewed",
         },
     )
 
-    response = TestClient(main_app).post(
-        "/api/classroom/generate",
-        headers={"Authorization": "Bearer token"},
-        json={"course_id": 2, "knowledge_node_id": "linear-regression"},
-    )
-    main_app.dependency_overrides.clear()
+    assert response.status_code == 404
+    assert calls == []
 
-    assert response.status_code != 404
+
+def test_events_api_wrong_course_or_node_returns_error_and_does_not_record(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        classroom_service,
+        "record_resource_learning_event",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or {"id": 1},
+    )
+    db = SimpleNamespace(get=lambda model, resource_id: _resource(course_id=99))
+    client = _client(monkeypatch, db=db)
+
+    response = client.post(
+        "/api/classroom/events",
+        headers={"Authorization": "Bearer token"},
+        json={
+            "resource_id": 101,
+            "course_id": 2,
+            "knowledge_node_id": "linear-regression",
+            "event_type": "completed",
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["code"] == -1
+    assert body["data"]["status"] == "context_mismatch"
+    assert calls == []
+
+
+def test_events_api_non_classroom_resource_returns_error_and_does_not_record(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        classroom_service,
+        "record_resource_learning_event",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or {"id": 1},
+    )
+    db = SimpleNamespace(get=lambda model, resource_id: _resource(resource_type="doc"))
+    client = _client(monkeypatch, db=db)
+
+    response = client.post(
+        "/api/classroom/events",
+        headers={"Authorization": "Bearer token"},
+        json={
+            "resource_id": 101,
+            "course_id": 2,
+            "knowledge_node_id": "linear-regression",
+            "event_type": "feedback",
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["code"] == -1
+    assert body["data"]["status"] == "invalid_resource_type"
+    assert calls == []
+
+
+def test_main_registers_classroom_generate_route(monkeypatch):
+    from app.main import app as main_app
+
+    try:
+        main_app.dependency_overrides[classroom_api.get_db] = lambda: "db-session"
+        monkeypatch.setattr(
+            classroom_api.auth_service,
+            "get_current_user",
+            lambda token, db: SimpleNamespace(id=42),
+        )
+        monkeypatch.setattr(
+            classroom_api,
+            "start_personalized_classroom_generation",
+            lambda db, **kwargs: {
+                "run_id": "main-run",
+                "status": "running",
+                "resource_id": None,
+                "classroom_url": None,
+                "openmaic_job_id": "job-main",
+                "poll_interval_ms": 3000,
+                "message": "started",
+            },
+        )
+
+        response = TestClient(main_app).post(
+            "/api/classroom/generate",
+            headers={"Authorization": "Bearer token"},
+            json={"course_id": 2, "knowledge_node_id": "linear-regression"},
+        )
+    finally:
+        main_app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json()["data"]["run_id"] == "main-run"

@@ -465,6 +465,16 @@ def record_personalized_classroom_event(
     rating: int | None = None,
     note: str | None = None,
 ) -> dict:
+    resource = db.get(ResourceItem, resource_id)
+    if resource is None or resource.status not in {"published", "completed"}:
+        return {"error": "Resource not found", "status": "not_found"}
+    if resource.user_id is not None and resource.user_id != user_id:
+        return {"error": "Resource not found", "status": "not_found"}
+    if resource.course_id != course_id or resource.knowledge_node_id != knowledge_node_id:
+        return {"error": "Resource does not match classroom context", "status": "context_mismatch"}
+    if resource.resource_type != OPENMAIC_CLASSROOM_RESOURCE_TYPE:
+        return {"error": "Resource is not an OpenMAIC classroom", "status": "invalid_resource_type"}
+
     return record_resource_learning_event(
         db,
         user_id=user_id,
