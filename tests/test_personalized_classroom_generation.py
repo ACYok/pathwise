@@ -40,6 +40,20 @@ class FakeOpenmaicClient:
         return self.status_result
 
 
+class _FakeHttpResponse:
+    def __init__(self, body: dict):
+        self._body = json.dumps(body).encode("utf-8")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def read(self):
+        return self._body
+
+
 def _seed_classroom_inputs(db: Session, *, user_id=7, course_id=2, knowledge_node_id="linear-regression"):
     db.add(Course(id=course_id, name="Machine Learning", description="Regression"))
     db.add(
@@ -86,6 +100,57 @@ def _new_db():
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
     return Session(engine)
+
+
+def test_openmaic_client_posts_zhijing_spec_to_native_generate_classroom_endpoint(monkeypatch):
+    captured = {}
+
+    def fake_urlopen(req, timeout):
+        captured["url"] = req.full_url
+        captured["method"] = req.get_method()
+        captured["timeout"] = timeout
+        captured["body"] = json.loads(req.data.decode("utf-8"))
+        return _FakeHttpResponse({"success": True, "jobId": "job-direct", "status": "queued"})
+
+    monkeypatch.setattr(request, "urlopen", fake_urlopen)
+
+    result = OpenmaicClient(base_url="http://localhost:3000", timeout=12).start_zhijing_classroom(
+        {
+            "brand": {"product_name": "智径互动课堂", "adapter": "zhijing-openmaic-v1"},
+            "course": {"name": "机器学习", "description": "回归与分类"},
+            "knowledge_node": {"id": "linear-regression", "name": "线性回归"},
+            "student_profile": {
+                "learning_goal": "掌握参数更新",
+                "cognitive_style": "案例驱动",
+                "resource_preference": "视频+练习",
+                "weak_points": ["损失函数"],
+            },
+            "learning_context": {
+                "personalization_strategy": "remedial",
+                "depth": "deep",
+                "remediation_strategy": "先可视化损失函数",
+                "success_criteria": "能解释 MSE",
+            },
+            "classroom_strategy": {"must_focus_on": ["损失函数", "梯度下降"]},
+            "resource_bundle": {
+                "source_resource_ids": [101, 102],
+                "text": "MSE 是常用损失函数",
+            },
+        }
+    )
+
+    assert result["jobId"] == "job-direct"
+    assert captured["url"] == "http://localhost:3000/api/generate-classroom"
+    assert captured["method"] == "POST"
+    assert captured["timeout"] == 12
+    assert captured["body"]["agentMode"] == "generate"
+    assert captured["body"]["enableWebSearch"] is True
+    assert captured["body"]["enableImageGeneration"] is False
+    assert captured["body"]["enableVideoGeneration"] is False
+    assert captured["body"]["enableTTS"] is False
+    assert "线性回归" in captured["body"]["requirement"]
+    assert "损失函数、梯度下降" in captured["body"]["requirement"]
+    assert "MSE 是常用损失函数" in captured["body"]["pdfContent"]["text"]
 
 
 def test_start_personalized_classroom_generation_reuses_existing_published_classroom_without_client_call():

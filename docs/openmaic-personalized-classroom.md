@@ -2,7 +2,7 @@
 
 ## 定位
 
-本项目把 OpenMAIC 作为“智径互动课堂 Agent”的互动课堂生成与播放引擎使用。学习页不再直接调用 OpenMAIC，而是统一调用本项目后端 `/api/classroom/*`。后端根据学生画像、学习路径节点、已发布资源和评估反馈组装个性化课堂规格，再调用 OpenMAIC 的 `/api/zhijing-classroom` 适配接口。
+本项目把 OpenMAIC 作为“智径互动课堂 Agent”的互动课堂生成与播放引擎使用。学习页不再直接调用 OpenMAIC，而是统一调用本项目后端 `/api/classroom/*`。后端根据学生画像、学习路径节点、已发布资源和评估反馈组装个性化课堂规格，再映射为 OpenMAIC 原生 `/api/generate-classroom` 请求。
 
 ## 个性化输入
 
@@ -18,7 +18,7 @@ flowchart LR
     A[NodeStudyView.vue] --> B[POST /api/classroom/generate]
     B --> C[PersonalizedClassroomAgent]
     C --> D[PersonalizedClassroomSpec]
-    D --> E[OpenMAIC /api/zhijing-classroom]
+    D --> E[OpenMAIC /api/generate-classroom]
     E --> F[OpenMAIC classroom job]
     F --> G[GET /api/classroom/status/{run_id}]
     G --> H[resource_item: openmaic_classroom]
