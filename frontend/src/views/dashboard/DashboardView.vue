@@ -39,6 +39,7 @@ import {
   type DashboardActivity,
   type DashboardData,
 } from "@/api/dashboard";
+import { getUserDisplayName } from "@/views/login/loginAccount";
 
 /* ─── 常量 ─── */
 const DEFAULT_DAILY_GOAL = 3;
@@ -138,6 +139,7 @@ const isNewUser = computed(() => {
   const onboarding = dashboardData.value?.onboarding;
   return !onboarding || (!onboarding.profile_complete && !onboarding.path_planned);
 });
+const userDisplayName = computed(() => getUserDisplayName(authStore.user));
 
 /* ─── 问候语 ─── */
 const greeting = computed(() => {
@@ -424,7 +426,7 @@ onMounted(loadDashboard);
       <!-- ═══════ 老用户仪表盘 ═══════ -->
       <template v-else>
         <section class="greeting-section">
-          <h1 class="grt-heading">{{ greeting }}，{{ authStore.user?.nickname || authStore.user?.username }}</h1>
+          <h1 class="grt-heading">{{ greeting }}，{{ userDisplayName }}</h1>
           <p class="grt-sub">
             <FireOutlined v-if="streakDays > 0" class="grt-fire" />
             {{ streakDays > 0 ? `连续学习 ${streakDays} 天` : '今天想学点什么？' }}

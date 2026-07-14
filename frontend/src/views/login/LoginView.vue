@@ -6,38 +6,64 @@ import { login, register } from "@/api/auth";
 import { setToken } from "@/utils/token";
 import { useAuthStore } from "@/stores/auth";
 import type { LoginRequest, RegisterRequest } from "@/types/auth";
+import { getAccountType, getAuthErrorMessage, normalizeAccount } from "./loginAccount";
 
 const router = useRouter();
 const authStore = useAuthStore();
 const isLogin = ref(true);
 const loading = ref(false);
 
-const loginForm = reactive<LoginRequest>({ username: "", password: "" });
-const registerForm = reactive<RegisterRequest>({ username: "", password: "", nickname: "" });
+interface RegisterForm extends RegisterRequest {
+  confirmPassword: string;
+}
+
+const loginForm = reactive<LoginRequest>({ account: "", password: "" });
+const registerForm = reactive<RegisterForm>({ account: "", password: "", confirmPassword: "", nickname: "" });
+
+function validateRegisterAccount(account: string): string | null {
+  if (!account.trim()) return "请填写手机号或邮箱";
+  if (getAccountType(account) === "invalid") return "请输入有效的手机号或邮箱";
+  return null;
+}
+
+async function completeLogin(account: string, password: string) {
+  const { data } = await login({ account: normalizeAccount(account), password });
+  if (data.code === 0 && data.data) {
+    setToken(data.data.access_token, data.data.refresh_token);
+    await authStore.fetchUser();
+    message.success("登录成功");
+    router.push("/");
+  }
+}
 
 async function handleLogin() {
-  if (!loginForm.username || !loginForm.password) { message.warning("请填写用户名和密码"); return; }
+  if (!loginForm.account.trim()) { message.warning("请填写手机号或邮箱"); return; }
+  if (!loginForm.password) { message.warning("请填写密码"); return; }
   loading.value = true;
   try {
-    const { data } = await login(loginForm);
-    if (data.code === 0 && data.data) {
-      setToken(data.data.access_token, data.data.refresh_token);
-      await authStore.fetchUser();
-      message.success("登入成功");
-      router.push("/");
-    }
-  } catch (err: any) { message.error(err.response?.data?.message || "登入失败"); }
+    await completeLogin(loginForm.account, loginForm.password);
+  } catch (err: unknown) { message.error(getAuthErrorMessage(err, "登录失败")); }
   finally { loading.value = false; }
 }
 
 async function handleRegister() {
-  if (!registerForm.username || !registerForm.password) { message.warning("请填写用户名和密码"); return; }
+  const accountError = validateRegisterAccount(registerForm.account);
+  if (accountError) { message.warning(accountError); return; }
+  if (!registerForm.password) { message.warning("请填写密码"); return; }
   if (registerForm.password.length < 6) { message.warning("密码至少 6 位"); return; }
+  if (registerForm.password !== registerForm.confirmPassword) { message.warning("两次输入的密码不一致"); return; }
   loading.value = true;
   try {
-    const { data } = await register(registerForm);
-    if (data.code === 0) { message.success("注册成功，请登入"); isLogin.value = true; loginForm.username = registerForm.username; }
-  } catch (err: any) { message.error(err.response?.data?.message || "注册失败"); }
+    const payload = {
+      account: normalizeAccount(registerForm.account),
+      password: registerForm.password,
+      nickname: registerForm.nickname?.trim() || undefined,
+    };
+    const { data } = await register(payload);
+    if (data.code === 0) {
+      await completeLogin(payload.account, payload.password);
+    }
+  } catch (err: unknown) { message.error(getAuthErrorMessage(err, "注册失败")); }
   finally { loading.value = false; }
 }
 </script>
@@ -65,23 +91,23 @@ async function handleRegister() {
         <p class="sys-desc">基于知识图谱与强化学习的自适应学习系统</p>
       </div>
 
-      <!-- 登入 -->
+      <!-- 登录 -->
       <a-form v-if="isLogin" layout="vertical" @submit.prevent="handleLogin" class="login-form">
         <a-form-item>
-          <a-input v-model:value="loginForm.username" placeholder="用户名" size="large" class="clean-input" />
+          <a-input v-model:value="loginForm.account" placeholder="手机号 / 邮箱" size="large" class="clean-input" />
         </a-form-item>
         <a-form-item>
           <a-input-password v-model:value="loginForm.password" placeholder="密码" size="large" class="clean-input" />
         </a-form-item>
         <a-form-item>
-          <a-button type="primary" html-type="submit" :loading="loading" block size="large" class="submit-btn">登 入</a-button>
+          <a-button type="primary" html-type="submit" :loading="loading" block size="large" class="submit-btn">登 录</a-button>
         </a-form-item>
       </a-form>
 
       <!-- 注册 -->
       <a-form v-else layout="vertical" @submit.prevent="handleRegister" class="login-form">
         <a-form-item>
-          <a-input v-model:value="registerForm.username" placeholder="用户名" size="large" class="clean-input" />
+          <a-input v-model:value="registerForm.account" placeholder="手机号 / 邮箱" size="large" class="clean-input" />
         </a-form-item>
         <a-form-item>
           <a-input v-model:value="registerForm.nickname" placeholder="昵称（选填）" size="large" class="clean-input" />
@@ -90,13 +116,16 @@ async function handleRegister() {
           <a-input-password v-model:value="registerForm.password" placeholder="密码（至少6位）" size="large" class="clean-input" />
         </a-form-item>
         <a-form-item>
+          <a-input-password v-model:value="registerForm.confirmPassword" placeholder="确认密码" size="large" class="clean-input" />
+        </a-form-item>
+        <a-form-item>
           <a-button type="primary" html-type="submit" :loading="loading" block size="large" class="submit-btn">注 册</a-button>
         </a-form-item>
       </a-form>
 
       <div class="switch-link">
         <a-button type="link" @click="isLogin = !isLogin">
-          {{ isLogin ? "没有账号？点击注册" : "已有账号？点击登入" }}
+          {{ isLogin ? "没有账号？点击注册" : "已有账号？点击登录" }}
         </a-button>
       </div>
     </div>

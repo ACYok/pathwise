@@ -1,6 +1,8 @@
 export interface UserInfo {
   id: number;
   username: string;
+  email: string | null;
+  phone: string | null;
   nickname: string | null;
   avatar_url: string | null;
   created_at: string;
@@ -19,12 +21,12 @@ export interface ApiResponse<T = unknown> {
 }
 
 export interface LoginRequest {
-  username: string;
+  account: string;
   password: string;
 }
 
 export interface RegisterRequest {
-  username: string;
+  account: string;
   password: string;
   nickname?: string;
 }

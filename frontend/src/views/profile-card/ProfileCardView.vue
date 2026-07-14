@@ -44,6 +44,7 @@ import {
   type ProfileDashboardData,
   type ProfileDashboardGoal,
 } from "@/api/profile";
+import { getUserDisplayName } from "@/views/login/loginAccount";
 
 use([RadarChart, TooltipComponent, CanvasRenderer]);
 
@@ -66,9 +67,7 @@ const goalForm = reactive({
 
 const courseId = computed(() => courseStore.activeCourseId);
 const profile = computed(() => dashboard.value?.profile || profileStore.profile);
-const displayName = computed(
-  () => authStore.user?.nickname || authStore.user?.username || "同学",
-);
+const displayName = computed(() => getUserDisplayName(authStore.user) || "同学");
 const avatarLetter = computed(() => displayName.value.slice(0, 1).toUpperCase());
 const joinedAt = computed(() => {
   const date = profile.value?.created_at || authStore.user?.created_at;

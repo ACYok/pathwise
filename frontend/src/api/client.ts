@@ -7,6 +7,19 @@ const client = axios.create({
   headers: { "Content-Type": "application/json" },
 });
 
+const PUBLIC_AUTH_PATHS = new Set([
+  "/api/auth/login",
+  "/api/auth/register",
+  "/api/auth/refresh",
+]);
+
+export function shouldRefreshAuthentication(status: number | undefined, url: string | undefined, alreadyRetried: boolean): boolean {
+  if (status !== 401 || alreadyRetried) return false;
+  if (!url) return true;
+  const path = url.split("?", 1)[0];
+  return !PUBLIC_AUTH_PATHS.has(path);
+}
+
 // 请求拦截器：自动附加 token
 client.interceptors.request.use((config) => {
   const token = getToken();
@@ -21,7 +34,7 @@ client.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (originalRequest && shouldRefreshAuthentication(error.response?.status, originalRequest.url, !!originalRequest._retry)) {
       originalRequest._retry = true;
       const refreshToken = localStorage.getItem("refresh_token");
       if (refreshToken) {

@@ -21,6 +21,7 @@ import { useCourseStore } from "@/stores/course";
 import { useTutorContextStore } from "@/stores/tutor";
 import { resolveTutorContext } from "@/lib/tutorContext";
 import TutorChatWidget from "@/components/tutor/TutorChatWidget.vue";
+import { getUserDisplayName } from "@/views/login/loginAccount";
 
 const router = useRouter();
 const route = useRoute();
@@ -121,6 +122,8 @@ const currentTopKey = computed(() => {
   if (p.startsWith("/profile/card") || p.startsWith("/settings")) return "profile";
   return "";
 });
+const userDisplayName = computed(() => getUserDisplayName(authStore.user));
+const userAvatarInitial = computed(() => userDisplayName.value.slice(0, 1).toUpperCase());
 
 async function handleMenuClick(info: { key: string }) {
   const item = menuItems.find((m) => m.key === info.key);
@@ -216,9 +219,9 @@ function handleUserMenuClick({ key }: { key: string }) {
         <a-dropdown trigger="click">
           <div class="user-trigger">
             <a-avatar :size="32" :style="{ backgroundColor: '#4f6ef6' }">
-              {{ (authStore.user?.nickname || authStore.user?.username || "?")[0].toUpperCase() }}
+              {{ userAvatarInitial }}
             </a-avatar>
-            <span class="user-name">{{ authStore.user?.nickname || authStore.user?.username }}</span>
+            <span class="user-name">{{ userDisplayName }}</span>
           </div>
           <template #overlay>
             <a-menu @click="handleUserMenuClick">

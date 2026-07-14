@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { computed, ref, onMounted } from "vue";
 import { message } from "ant-design-vue";
 import { useAuthStore } from "@/stores/auth";
 import {
@@ -8,16 +8,19 @@ import {
 import client from "@/api/client";
 import type { ApiResponse } from "@/types/auth";
 import { notifyError } from "@/utils/notify";
+import { getUserDisplayName } from "@/views/login/loginAccount";
 
 const authStore = useAuthStore();
 
 const form = ref({
   nickname: authStore.user?.nickname || "",
-  username: authStore.user?.username || "",
+  account: authStore.user?.email || authStore.user?.phone || authStore.user?.username || "",
 });
 
 const saving = ref(false);
 const darkMode = ref(false);
+const userDisplayName = computed(() => getUserDisplayName(authStore.user));
+const userAvatarInitial = computed(() => userDisplayName.value.slice(0, 1).toUpperCase());
 
 onMounted(() => {
   darkMode.value = document.documentElement.getAttribute("data-theme") === "dark";
@@ -54,7 +57,7 @@ function toggleDarkMode() {
       <h3 class="section-title"><SettingOutlined /> 个人资料</h3>
       <div class="profile-avatar-row">
         <a-avatar :size="80" :style="{ backgroundColor: 'var(--color-primary-500)', fontSize: '32px' }">
-          {{ (authStore.user?.nickname || authStore.user?.username || "?")[0].toUpperCase() }}
+          {{ userAvatarInitial }}
         </a-avatar>
         <div>
           <a-button size="small" disabled>更换头像</a-button>
@@ -68,8 +71,8 @@ function toggleDarkMode() {
         <a-form-item label="昵称">
           <a-input v-model:value="form.nickname" placeholder="请输入昵称" :maxlength="50" />
         </a-form-item>
-        <a-form-item label="用户名">
-          <a-input v-model:value="form.username" disabled />
+        <a-form-item label="登录账号">
+          <a-input v-model:value="form.account" disabled />
         </a-form-item>
         <a-form-item>
           <a-button type="primary" :loading="saving" @click="handleSave">保存修改</a-button>

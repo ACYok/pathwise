@@ -33,7 +33,7 @@ from app.api.dashboard import router as dashboard_router
 from app.core.config import settings
 from app.core.database import Base, engine
 from app.core.exceptions import app_exception_handler, http_exception_handler
-from app.models.user import User  # noqa: F401
+from app.models.user import User, ensure_user_schema  # noqa: F401
 from app.models.student_profile import (  # noqa: F401
     ensure_student_profile_schema,
     Course,
@@ -78,6 +78,7 @@ MEDIA_ROOT.mkdir(parents=True, exist_ok=True)
 async def lifespan(app: FastAPI):
     # 鍒涘缓鎵€鏈夎〃
     Base.metadata.create_all(bind=engine)
+    ensure_user_schema(engine)
     ensure_mastery_schema(engine)
     ensure_student_profile_schema(engine)
     ensure_resource_schema(engine)
