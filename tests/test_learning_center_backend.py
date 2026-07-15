@@ -774,6 +774,28 @@ def test_build_video_spec_converts_legacy_scenes_to_teacher_led_shots():
     assert spec["shots"][0]["board_steps"][0]["kind"] == "definition"
 
 
+def test_build_video_spec_ignores_non_finite_durations():
+    spec = build_video_spec(
+        json.dumps({
+            "shots": [
+                {
+                    "type": "concept",
+                    "heading": "异常时长",
+                    "narration": "时长异常也要生成安全分镜。",
+                    "teacher_cue": "写下安全时长。",
+                    "board_steps": [{"label": "安全", "content": "使用默认时长", "kind": "check"}],
+                    "duration_seconds": "Infinity",
+                }
+            ]
+        }, ensure_ascii=False),
+        node_name="安全时长",
+        description="避免 LLM 输出异常数字",
+    )
+
+    assert spec["shots"][0]["duration_seconds"] == 10
+    assert spec["duration_seconds"] == spec["shots"][0]["duration_seconds"]
+
+
 def test_build_video_spec_uses_defaults_without_placeholders():
     spec = build_video_spec(
         '{"scenes":[{"bullets":["??","  ","observe change"],"duration_seconds":6}]}',

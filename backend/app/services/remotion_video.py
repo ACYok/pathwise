@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import subprocess
 import sys
@@ -60,8 +61,11 @@ def _coerce_text(value: Any, fallback: str = "") -> str:
 
 def _coerce_duration(value: Any, fallback: int = 8) -> int:
     try:
-        duration = int(float(value))
-    except (TypeError, ValueError):
+        numeric = float(value)
+        if not math.isfinite(numeric):
+            raise ValueError
+        duration = int(numeric)
+    except (TypeError, ValueError, OverflowError):
         duration = fallback
     return max(6, min(duration, 22))
 
