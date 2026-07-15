@@ -6,15 +6,32 @@ export interface VideoScene {
   duration_seconds: number;
 }
 
+export type BoardStepKind =
+  | "definition"
+  | "formula"
+  | "example"
+  | "warning"
+  | "check"
+  | "step"
+  | "summary";
+
+export type VideoShotType =
+  | "hook"
+  | "concept"
+  | "example"
+  | "practice"
+  | "summary"
+  | "mistake";
+
 export interface BoardStep {
   label: string;
   content: string;
   note?: string;
-  kind: "definition" | "formula" | "example" | "warning" | "check";
+  kind: BoardStepKind;
 }
 
 export interface VideoShot {
-  type: "hook" | "concept" | "example" | "mistake" | "summary";
+  type: VideoShotType;
   heading: string;
   narration: string;
   teacher_cue: string;
@@ -42,9 +59,62 @@ export interface ShotFrameSelection {
   localFrame: number;
 }
 
+function firstRenderableText(...values: Array<string | undefined>): string {
+  return values.find((value) => value?.trim())?.trim() || "白板要点";
+}
+
+function fallbackBoardStep(source: {
+  heading?: string;
+  narration?: string;
+  description?: string;
+  node_name?: string;
+  title?: string;
+  kind?: BoardStepKind;
+}): BoardStep {
+  return {
+    label: "核心",
+    content: firstRenderableText(
+      source.description,
+      source.narration,
+      source.heading,
+      source.node_name,
+      source.title,
+    ),
+    kind: source.kind ?? "definition",
+  };
+}
+
+function normalizeBoardSteps(steps: BoardStep[] | undefined, source: Parameters<typeof fallbackBoardStep>[0]): BoardStep[] {
+  const normalizedSteps = (steps ?? []).map((step, stepIndex) => ({
+    ...step,
+    label: firstRenderableText(step.label, `步骤 ${stepIndex + 1}`),
+    content: firstRenderableText(step.content, step.label, source.heading, source.title),
+  }));
+
+  return normalizedSteps.length > 0 ? normalizedSteps : [fallbackBoardStep(source)];
+}
+
+function normalizeShot(shot: VideoShot, spec: VideoSpec): VideoShot {
+  return {
+    ...shot,
+    heading: firstRenderableText(shot.heading, spec.node_name, spec.title),
+    narration: firstRenderableText(shot.narration, spec.description, spec.subtitle, spec.title),
+    teacher_cue: firstRenderableText(shot.teacher_cue, "围绕白板内容逐步讲解。"),
+    board_steps: normalizeBoardSteps(shot.board_steps, {
+      heading: shot.heading,
+      narration: shot.narration,
+      description: spec.description,
+      node_name: spec.node_name,
+      title: spec.title,
+    }),
+    emphasis: shot.emphasis ?? [],
+    duration_seconds: shot.duration_seconds,
+  };
+}
+
 export function normalizeVideoShots(spec: VideoSpec): VideoShot[] {
   if (spec.shots?.length) {
-    return spec.shots;
+    return spec.shots.map((shot) => normalizeShot(shot, spec));
   }
 
   if (spec.scenes?.length) {
@@ -56,11 +126,20 @@ export function normalizeVideoShots(spec: VideoSpec): VideoShot[] {
         heading: scene.heading,
         narration: scene.narration,
         teacher_cue: `围绕${scene.visual || "白板内容"}逐步讲解。`,
-        board_steps: bullets.map((bullet, bulletIndex) => ({
-          label: bulletIndex === 0 ? "概念" : "例子",
-          content: bullet,
-          kind: bulletIndex === 0 ? "definition" : "example",
-        })),
+        board_steps: normalizeBoardSteps(
+          bullets.map((bullet, bulletIndex) => ({
+            label: bulletIndex === 0 ? "概念" : "例子",
+            content: bullet,
+            kind: bulletIndex === 0 ? "definition" : "example",
+          })),
+          {
+            heading: scene.heading,
+            narration: scene.narration,
+            description: spec.description,
+            node_name: spec.node_name,
+            title: spec.title,
+          },
+        ),
         emphasis: bullets.slice(0, 2),
         duration_seconds: scene.duration_seconds,
       };

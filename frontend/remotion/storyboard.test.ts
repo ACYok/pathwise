@@ -66,4 +66,94 @@ describe("teacher-led storyboard helpers", () => {
     expect(getActiveBoardStepIndex(shots[0], 0, 30)).toBe(0);
     expect(getActiveBoardStepIndex(shots[0], 180, 30)).toBe(1);
   });
+
+  it("normalizes empty board steps into a renderable fallback step", () => {
+    const spec: VideoSpec = {
+      title: "空板书",
+      subtitle: "仍要可渲染",
+      node_name: "空板书节点",
+      description: "没有 bullets 或 board_steps",
+      fps: 30,
+      width: 1280,
+      height: 720,
+      duration_seconds: 10,
+      shots: [
+        {
+          type: "concept",
+          heading: "没有板书",
+          narration: "这条分镜缺少板书步骤。",
+          teacher_cue: "补一条安全板书。",
+          board_steps: [],
+          emphasis: [],
+          duration_seconds: 10,
+        },
+      ],
+      scenes: [
+        {
+          heading: "旧格式空 bullet",
+          narration: "旧格式也要安全。",
+          visual: "白板",
+          bullets: [],
+          duration_seconds: 10,
+        },
+      ],
+    };
+
+    const shots = normalizeVideoShots(spec);
+
+    expect(shots[0].board_steps.length).toBeGreaterThan(0);
+    expect(shots[0].board_steps[0].content).toBeTruthy();
+  });
+
+  it("adds a fallback board step for legacy scenes without bullets", () => {
+    const shots = normalizeVideoShots({
+      title: "旧格式空 bullet",
+      node_name: "旧节点",
+      fps: 30,
+      width: 1280,
+      height: 720,
+      duration_seconds: 10,
+      scenes: [
+        {
+          heading: "旧格式空 bullet",
+          narration: "没有 bullet 也能渲染。",
+          visual: "白板",
+          bullets: [],
+          duration_seconds: 10,
+        },
+      ],
+    });
+
+    expect(shots[0].board_steps).toHaveLength(1);
+    expect(shots[0].board_steps[0].kind).toBe("definition");
+  });
+
+  it("accepts backend fallback step kinds and practice shots", () => {
+    const spec: VideoSpec = {
+      title: "后端样本",
+      fps: 30,
+      width: 1280,
+      height: 720,
+      duration_seconds: 12,
+      shots: [
+        {
+          type: "practice",
+          heading: "练习",
+          narration: "做一道题。",
+          teacher_cue: "写下步骤。",
+          board_steps: [
+            { label: "步骤", content: "先读题", kind: "step" },
+            { label: "结论", content: "总结答案", kind: "summary" },
+          ],
+          emphasis: ["步骤"],
+          duration_seconds: 12,
+        },
+      ],
+    };
+
+    const shots = normalizeVideoShots(spec);
+
+    expect(shots[0].type).toBe("practice");
+    expect(shots[0].board_steps.map((step) => step.kind)).toEqual(["step", "summary"]);
+  });
 });
