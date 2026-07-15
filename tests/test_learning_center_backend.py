@@ -2,7 +2,7 @@ import json
 import sys
 from pathlib import Path
 from datetime import datetime, timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -17,6 +17,8 @@ from app.models.learning_path import LearningPath, LearningPathBranch, LearningP
 from app.models.knowledge_point import CourseKnowledgePoint  # noqa: F401
 from app.models.resource import ResourceItem, ResourceTask
 from app.models.student_profile import Course, StudentProfile
+from app.agents.base import AgentOutput
+from app.agents.messages import AgentStatus
 from app.services.assessment import assess_course, evaluate_branch_with_llm
 from app.services import resource as resource_service
 from app.services.resource import (
@@ -1272,6 +1274,79 @@ def test_background_generation_marks_pending_task_error_when_knowledge_search_fa
         ).one()
         assert task.status == "error"
         assert "knowledge backend unavailable" in task.error_msg
+
+
+def test_background_generation_stores_external_quality_score_in_resource_metadata():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    class DummyDocAgent:
+        async def run(self, _input):
+            return AgentOutput(
+                status=AgentStatus.DONE,
+                data={
+                    "title": "逻辑回归讲解文档",
+                    "content": "# 逻辑回归\n\n逻辑回归用于二分类任务，核心是 sigmoid 函数。",
+                    "resource_type": "doc",
+                    "metadata": {"generator": "test"},
+                    "source_model": "deepseek-chat",
+                },
+            )
+
+    quality_report = {
+        "quality_score": 87,
+        "quality_level": "good",
+        "quality_evaluation": {
+            "overall_score": 87,
+            "verdict": "pass",
+            "dimensions": {
+                "factual_grounding": 90,
+                "knowledge_alignment": 88,
+                "personalization": 80,
+                "format_validity": 92,
+                "learning_value": 85,
+            },
+            "hallucination_risks": [],
+            "missing_points": [],
+            "revision_suggestions": ["补充一个二分类案例。"],
+            "case_ready": True,
+            "evaluator_model": "qwen-eval",
+        },
+    }
+
+    with Session(engine) as db:
+        with patch("app.services.resource.SessionLocal", return_value=db), patch(
+            "app.services.resource.search_knowledge",
+            return_value=[{"content": "教材说明：逻辑回归使用 sigmoid 函数建模二分类概率。"}],
+        ), patch("app.services.resource.AGENT_CLASSES", {"doc": DummyDocAgent}), patch(
+            "app.services.resource.evaluate_resource_quality",
+            new=AsyncMock(return_value=quality_report),
+            create=True,
+        ):
+            generate_resources_background(
+                knowledge_node_id="logistic-regression",
+                course_id=2,
+                node_name="逻辑回归",
+                category="algorithm",
+                description="二分类模型",
+                profile_context="学生偏好案例驱动学习。",
+                resource_types=["doc"],
+                user_id=9,
+            )
+
+        item = db.query(ResourceItem).filter_by(
+            user_id=9,
+            knowledge_node_id="logistic-regression",
+            course_id=2,
+            resource_type="doc",
+        ).one()
+
+    assert item.metadata_json["generator"] == "test"
+    assert item.metadata_json["quality_score"] == 87
+    assert item.metadata_json["quality_level"] == "good"
+    assert item.metadata_json["quality_evaluation"]["verdict"] == "pass"
+    assert item.metadata_json["quality_evaluation"]["dimensions"]["factual_grounding"] == 90
+    assert item.metadata_json["quality_evaluation"]["evaluator_model"] == "qwen-eval"
 
 
 def test_personalized_resource_plan_excludes_docs_for_text_averse_profile():

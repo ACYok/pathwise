@@ -18,6 +18,7 @@ from app.agents.resource_agents import (
     VideoGeneratorAgent,
 )
 from app.agents.base import AgentInput
+from app.agents.resource_quality_evaluator import ResourceQualityEvaluatorAgent
 from app.core.database import SessionLocal
 from app.models.resource import ResourceTask, ResourceItem
 from app.models.assessment import FeedbackEvent, ResourceLearningEvent
@@ -45,6 +46,39 @@ OPENMAIC_CLASSROOM_DATA_DIR = Path(__file__).resolve().parents[3] / "OpenMAIC" /
 
 STALE_PENDING_RESOURCE_TASK_AFTER = timedelta(minutes=1)
 STALE_RUNNING_RESOURCE_TASK_AFTER = timedelta(minutes=10)
+
+
+async def evaluate_resource_quality(
+    *,
+    resource_type: str,
+    title: str,
+    content: str,
+    source_model: str,
+    knowledge_node_id: str,
+    node_name: str,
+    category: str,
+    description: str,
+    chunk_context: str,
+    profile_context: str,
+) -> dict:
+    """Evaluate a generated resource with the independent quality evaluator."""
+    evaluator = ResourceQualityEvaluatorAgent()
+    output = await evaluator.run(AgentInput(
+        task_data={
+            "resource_type": resource_type,
+            "title": title,
+            "content": content,
+            "source_model": source_model,
+            "knowledge_node_id": knowledge_node_id,
+            "node_name": node_name,
+            "category": category,
+            "description": description,
+            "chunk_context": chunk_context,
+            "profile_context": profile_context,
+        },
+        context={"knowledge_node_id": knowledge_node_id},
+    ))
+    return output.data or {}
 
 
 def _is_playable_video_content(content: str | None) -> bool:
@@ -340,11 +374,34 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
             )
             try:
                 result = await agent.run(agent_input)
-                return res_type, task, result, None
+                quality_report = {}
+                if result.status.value != "error":
+                    data = result.data or {}
+                    try:
+                        quality_report = await evaluate_resource_quality(
+                            resource_type=res_type,
+                            title=data.get("title", f"{node_name} {res_type}"),
+                            content=data.get("content", ""),
+                            source_model=data.get("source_model", "deepseek-chat"),
+                            knowledge_node_id=knowledge_node_id,
+                            node_name=node_name,
+                            category=category,
+                            description=description,
+                            chunk_context=chunk_context,
+                            profile_context=profile_context,
+                        )
+                    except Exception as quality_error:
+                        logger.warning(
+                            "Resource quality evaluation failed for %s/%s: %s",
+                            knowledge_node_id,
+                            res_type,
+                            quality_error,
+                        )
+                return res_type, task, result, quality_report, None
             except Exception as e:
-                return res_type, task, None, e
+                return res_type, task, None, {}, e
 
-        def _save_result(res_type, task, result):
+        def _save_result(res_type, task, result, quality_report=None):
             if result is None:
                 task.status = "error"
                 task.error_msg = "Resource generation failed"
@@ -361,6 +418,9 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
             title = data.get("title", f"{node_name} {res_type}")
             content = data.get("content", "")
             metadata = data.get("metadata")
+            metadata_dict = dict(metadata) if isinstance(metadata, dict) else {}
+            if isinstance(quality_report, dict):
+                metadata_dict.update(quality_report)
 
             if res_type == "video":
                 for stale_item in _legacy_video_items(db, knowledge_node_id, course_id, user_id):
@@ -375,7 +435,7 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
                 title=title,
                 content=content,
                 file_path=data.get("file_path"),
-                metadata_json=metadata if isinstance(metadata, dict) else None,
+                metadata_json=metadata_dict or None,
                 status="published",
                 version=1,
                 source_model=data.get("source_model", "deepseek-chat"),
@@ -390,10 +450,10 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
         async def _run_all():
             futures = [_generate_one(rt, t) for rt, t in tasks.items()]
             for future in asyncio.as_completed(futures):
-                res_type, task, result, error = await future
+                res_type, task, result, quality_report, error = await future
                 if error:
                     logger.error(f"Resource generation failed for {res_type}: {error}")
-                _save_result(res_type, task, result)
+                _save_result(res_type, task, result, quality_report)
                 db.commit()
 
         loop = asyncio.new_event_loop()

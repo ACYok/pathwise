@@ -66,6 +66,11 @@ import {
   type ResourceFilterResult,
 } from "@/lib/plannedResources";
 import {
+  buildResourceQualityBadge,
+  buildResourceQualitySummary,
+  type ResourceQualityBadge,
+} from "@/lib/resourceQuality";
+import {
   canStartOpenmaicClassroom,
   findOpenmaicClassroomResource,
   getOpenmaicClassroomUrl,
@@ -195,6 +200,7 @@ const panelDescription = computed(() => {
   return "\u63d0\u4ea4\u8bc4\u4f30\u540e\uff0c\u7cfb\u7edf\u5c06\u66f4\u65b0\u638c\u63e1\u5ea6\u4e0e\u540e\u7eed\u5b66\u4e60\u8def\u5f84";
 });
 const currentResource = computed(() => resources.value.find((resource) => resource.resource_type === activeResource.value));
+const currentResourceQuality = computed(() => currentResource.value ? buildResourceQualitySummary(currentResource.value) : null);
 const videoGenerationFeedback = computed(() => getVideoGenerationFeedback(resourceStatus.value));
 const showVideoGenerationFeedback = computed(() =>
   activeResource.value === "video"
@@ -327,6 +333,11 @@ const goals = computed(() => {
 
 function getResource(type: string) {
   return resources.value.find((resource) => resource.resource_type === type);
+}
+
+function getResourceQualityBadge(type: string): ResourceQualityBadge | null {
+  const resource = getResource(type);
+  return resource ? buildResourceQualityBadge(resource) : null;
 }
 
 function syncSavedClassroomUrl() {
@@ -928,6 +939,12 @@ onBeforeUnmount(() => {
                   :title="row.reason"
                 >
                   {{ row.label }} · {{ resourcePreferenceStatusLabels[row.status] }}
+                  <b
+                    v-if="getResourceQualityBadge(row.type)"
+                    :class="['quality-chip', getResourceQualityBadge(row.type)?.tone]"
+                  >
+                    {{ getResourceQualityBadge(row.type)?.text }}
+                  </b>
                 </span>
               </div>
               <div class="concept-content">
@@ -946,6 +963,19 @@ onBeforeUnmount(() => {
                   </a-button>
                 </div>
                 <template v-else-if="currentResource">
+                  <div v-if="currentResourceQuality" class="resource-quality-panel">
+                    <div class="quality-score">
+                      <span>{{ currentResourceQuality.scoreText }}</span>
+                      <strong>{{ currentResourceQuality.levelText }}</strong>
+                      <em>{{ currentResourceQuality.riskText }}</em>
+                    </div>
+                    <p v-if="currentResourceQuality.summary">{{ currentResourceQuality.summary }}</p>
+                    <div v-if="currentResourceQuality.dimensions.length" class="quality-dimensions">
+                      <i v-for="dimension in currentResourceQuality.dimensions" :key="dimension.key">
+                        {{ dimension.label }} {{ dimension.score }}分
+                      </i>
+                    </div>
+                  </div>
                   <MindMapViewer v-if="activeResource === 'mindmap'" :content="currentResource.content || ''" />
                   <QuizViewer v-else-if="activeResource === 'quiz'" :content="currentResource.content || ''" />
                   <div v-else-if="activeResource === 'video' && getResourceVideoUrl(currentResource)" class="video-wrap">
@@ -1153,8 +1183,10 @@ onBeforeUnmount(() => {
 .stage-panel, .side-card { background: #fff; border: 1px solid #e2e9e5; border-radius: 13px; box-shadow: 0 5px 17px rgba(31,71,49,.055); }
 .stage-panel { display: flex; flex-direction: column; height: clamp(560px, calc(100vh - 252px), 720px); min-height: 0; padding: 20px; overflow: hidden; }.panel-heading { flex: 0 0 auto; justify-content: space-between; margin-bottom: 14px; }.panel-heading h2 { margin: 0; font-size: 20px; }.panel-heading p { margin: 4px 0 0; color: #7a8780; font-size: 12px; }
 .resource-tabs { flex: 0 0 auto; height: 48px; display: flex; gap: 28px; border-bottom: 1px solid #e4e9e6; }.resource-tabs button { height: 48px; display: flex; align-items: center; gap: 7px; position: relative; color: #5d6b63; background: transparent; border: 0; cursor: pointer; text-align: left; }.resource-tabs button.active { color: #168653; font-weight: 700; }.resource-tabs button.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: #168653; border-radius: 3px; }
-.resource-filter-strip { flex: 0 0 auto; min-height: 36px; display: flex; align-items: center; gap: 8px; padding: 8px 0 0; overflow-x: auto; scrollbar-width: thin; }.resource-filter-strip span { flex: 0 0 auto; padding: 4px 9px; color: #17663f; background: #f5fbf7; border: 1px solid #cfe3d7; border-radius: 999px; font-size: 12px; }.resource-filter-strip span.weakened { color: #a45f12; background: #fff8ea; border-color: #efd6ad; }.resource-filter-strip span.skipped { color: #78847e; background: #f7f8f7; border-color: #e2e7e4; }
+.resource-filter-strip { flex: 0 0 auto; min-height: 36px; display: flex; align-items: center; gap: 8px; padding: 8px 0 0; overflow-x: auto; scrollbar-width: thin; }.resource-filter-strip span { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; color: #17663f; background: #f5fbf7; border: 1px solid #cfe3d7; border-radius: 999px; font-size: 12px; }.resource-filter-strip span.weakened { color: #a45f12; background: #fff8ea; border-color: #efd6ad; }.resource-filter-strip span.skipped { color: #78847e; background: #f7f8f7; border-color: #e2e7e4; }
+.quality-chip { padding: 1px 6px; border-radius: 999px; color: #17663f; background: #e8f6ee; font-size: 11px; font-weight: 700; line-height: 1.35; }.quality-chip.excellent { color: #0d6b42; background: #dff5e9; }.quality-chip.good { color: #17663f; background: #e8f6ee; }.quality-chip.warning { color: #a45f12; background: #fff4dc; }.quality-chip.danger { color: #b42318; background: #ffe8e4; }.quality-chip.neutral { color: #526058; background: #eef3f0; }
 .concept-content { flex: 1 1 auto; min-height: 0; padding: 18px 8px 24px 4px; overflow: auto; scrollbar-gutter: stable; scrollbar-width: thin; }.resource-loading { width: 100%; padding: 120px 0; }.markdown-content { min-height: 100%; max-height: none; overflow: visible; padding: 0 12px 20px; line-height: 1.85; }.markdown-content :deep(h1), .markdown-content :deep(h2), .markdown-content :deep(h3) { color: #1d2a23; }.markdown-content :deep(pre) { padding: 16px; color: #dce9e1; background: #17261e; border-radius: 9px; overflow: auto; }.markdown-content :deep(blockquote) { margin-left: 0; padding: 10px 14px; color: #17663f; background: #edf8f1; border-left: 3px solid #168653; }
+.resource-quality-panel { margin: 0 12px 14px; padding: 12px 14px; border: 1px solid #d9ebe2; border-radius: 8px; background: #f8fcfa; }.quality-score { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }.quality-score span { color: #17211c; font-size: 14px; font-weight: 800; }.quality-score strong { padding: 2px 8px; color: #17663f; background: #e5f5ec; border-radius: 999px; font-size: 12px; }.quality-score em { color: #66736c; font-size: 12px; font-style: normal; }.resource-quality-panel p { margin: 8px 0 0; color: #526058; font-size: 12px; line-height: 1.6; }.quality-dimensions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }.quality-dimensions i { padding: 3px 8px; color: #405047; background: #fff; border: 1px solid #dfe9e4; border-radius: 999px; font-style: normal; font-size: 12px; }
 .branch-material { margin-bottom: 16px; padding: 16px; color: #7b531c; background: #fff8e9; border: 1px solid #f0d6a8; border-radius: 8px; }.branch-material h3 { margin: 0 0 10px; }.video-wrap video { width: 100%; height: 430px; border: 0; border-radius: 10px; background: #0f1c16; }.video-feedback.error > span, .video-feedback.stale > span { color: #d46b08; }.video-feedback .ant-btn { margin-top: 12px; background: #168653; border-color: #168653; }.resource-placeholder, .classroom-empty { min-height: 390px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #859189; text-align: center; }.resource-placeholder > span, .classroom-empty > span { color: #168653; font-size: 50px; }.resource-placeholder h3, .classroom-empty h3 { margin: 18px 0 6px; color: #324138; }
 .classroom-progress-card { width: min(520px, 92%); display: grid; gap: 14px; padding: 24px 26px; color: #405047; background: #fff; border: 1px solid #dbe8e1; border-radius: 8px; box-shadow: 0 12px 30px rgba(31,71,49,.08); text-align: left; }.classroom-progress-card > .ant-spin { justify-self: center; }.classroom-progress-copy { display: grid; gap: 5px; text-align: center; }.classroom-progress-copy span { justify-self: center; padding: 3px 10px; color: #17663f; background: #eef8f2; border: 1px solid #cfe4d8; border-radius: 999px; font-size: 12px; }.classroom-progress-copy h3 { margin: 4px 0 0; color: #23332a; font-size: 16px; }.classroom-progress-copy p { margin: 0; color: #66736c; font-size: 12px; line-height: 1.6; }.classroom-progress-card :deep(.ant-progress-line) { margin: 0; }.classroom-progress-card :deep(.ant-progress-bg) { background: #168653; }.classroom-progress-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #69776f; font-size: 12px; }.classroom-progress-meta b { color: #168653; font-size: 18px; }
 .classroom-shell { height: calc(100% - 62px); overflow: hidden; background: #f8fbf9; border: 1px solid #dce5e0; border-radius: 10px; }.classroom-shell iframe { width: 100%; height: 100%; border: 0; }

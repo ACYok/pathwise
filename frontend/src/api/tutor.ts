@@ -7,7 +7,64 @@ export interface TutorChatCallbacks {
   onToken: (text: string) => void;
   onDone: (text: string) => void;
   onSources: (sources: { chunk_id: number; content: string; score: number }[]) => void;
+  onGuidance?: (guidance: TutorGuidance) => void;
+  onMultimodalCards?: (cards: TutorMultimodalCard[]) => void;
+  onCaseEvidence?: (evidence: TutorCaseEvidence) => void;
   onError: (error: string) => void;
+}
+
+export interface TutorGuidanceStep {
+  title: string;
+  detail: string;
+}
+
+export interface TutorGuidance {
+  style: "socratic" | string;
+  question_type: string;
+  supported_question_types?: { key: string; label: string; description: string }[];
+  modalities: string[];
+  socratic_prompts: string[];
+  steps: TutorGuidanceStep[];
+  next_steps: string[];
+  precision_policy?: string;
+}
+
+export interface TutorMultimodalCard {
+  resource_id: number | null;
+  resource_type: string;
+  modality: string;
+  title: string;
+  summary: string;
+  preview_text?: string;
+  preview_format?: "plain" | "markdown" | "outline" | "qa" | "code" | "media" | string;
+  action_label?: string;
+  url?: string | null;
+  quality_score?: number | null;
+  evidence?: string;
+  score?: number;
+}
+
+export interface TutorCaseEvidence {
+  total_cases: number;
+  matched_case_ids: string[];
+  matched_cases?: {
+    case_id: string;
+    question_type: string;
+    title: string;
+    modalities: string[];
+    verification_focus: string;
+  }[];
+  coverage?: {
+    different_question_types: string[];
+    multimodal_modalities: string[];
+    socratic_guidance: boolean;
+  };
+}
+
+export interface TutorChatOptions {
+  answerMode?: "text" | "diagram" | "video";
+  questionType?: string;
+  modalities?: string[];
 }
 
 export interface ConversationItem {
@@ -27,7 +84,8 @@ export function streamTutorChat(
   courseId: number,
   nodeId: number | null,
   history: { role: string; content: string }[],
-  callbacks: TutorChatCallbacks
+  callbacks: TutorChatCallbacks,
+  options: TutorChatOptions = {}
 ): AbortController {
   const controller = new AbortController();
   const token = getToken();
@@ -38,7 +96,15 @@ export function streamTutorChat(
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ message, course_id: courseId, node_id: nodeId, history }),
+    body: JSON.stringify({
+      message,
+      course_id: courseId,
+      node_id: nodeId,
+      history,
+      answer_mode: options.answerMode,
+      question_type: options.questionType,
+      modalities: options.modalities || [],
+    }),
     signal: controller.signal,
   })
     .then(async (response) => {
@@ -76,20 +142,7 @@ export function streamTutorChat(
 
           try {
             const parsed = JSON.parse(data);
-            switch (event) {
-              case "token":
-                callbacks.onToken(parsed);
-                break;
-              case "done":
-                callbacks.onDone(parsed);
-                break;
-              case "sources":
-                callbacks.onSources(parsed);
-                break;
-              case "error":
-                callbacks.onError(parsed.detail || parsed);
-                break;
-            }
+            dispatchTutorStreamEvent(event, parsed, callbacks);
           } catch {
             // ignore parse errors
           }
@@ -103,6 +156,36 @@ export function streamTutorChat(
     });
 
   return controller;
+}
+
+export function dispatchTutorStreamEvent(event: string, parsed: unknown, callbacks: TutorChatCallbacks) {
+  switch (event) {
+    case "token":
+      callbacks.onToken(String(parsed || ""));
+      break;
+    case "done":
+      callbacks.onDone(String(parsed || ""));
+      break;
+    case "sources":
+      callbacks.onSources(Array.isArray(parsed) ? parsed as { chunk_id: number; content: string; score: number }[] : []);
+      break;
+    case "guidance":
+      callbacks.onGuidance?.(parsed as TutorGuidance);
+      break;
+    case "multimodal_cards":
+      callbacks.onMultimodalCards?.(Array.isArray(parsed) ? parsed as TutorMultimodalCard[] : []);
+      break;
+    case "case_evidence":
+      callbacks.onCaseEvidence?.(parsed as TutorCaseEvidence);
+      break;
+    case "error": {
+      const detail = typeof parsed === "object" && parsed !== null && "detail" in parsed
+        ? String((parsed as { detail?: unknown }).detail || "")
+        : String(parsed || "");
+      callbacks.onError(detail || "请求失败");
+      break;
+    }
+  }
 }
 
 export function getConversations(

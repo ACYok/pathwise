@@ -29,6 +29,11 @@ import {
 } from "@/api/path";
 import { getCourseAssessment, type CourseAssessmentResult } from "@/api/assessment";
 import { getGraphData, type GraphData } from "@/api/knowledgeGraph";
+import {
+  getSelfAssessmentStatus,
+  saveSelfAssessment,
+  type SelfAssessmentLevel,
+} from "@/api/mastery";
 import { getLearningGoalProgress } from "@/lib/learningGoalProgress";
 import { getPathAdjustmentSuccessMessage } from "@/lib/pathAdjustment";
 import { buildRecommendedLearningActions, type RecommendedLearningAction } from "@/lib/recommendedLearningActions";
@@ -47,6 +52,24 @@ const graph = ref<GraphData>({ nodes: [], edges: [] });
 const assessment = ref<CourseAssessmentResult | null>(null);
 const loading = ref(false);
 const adjusting = ref(false);
+const masterySelfAssessmentVisible = ref(false);
+const selfAssessmentSubmitting = ref(false);
+const selfAssessmentItems = ref<Array<{
+  knowledge_node_id: string;
+  name: string;
+  category: string;
+  chapter_name?: string;
+  level: SelfAssessmentLevel;
+  confidence: number;
+}>>([]);
+
+const masteryLevelOptions: Array<{ value: SelfAssessmentLevel; label: string; hint: string }> = [
+  { value: "unknown", label: "不了解", hint: "需要从基础学起" },
+  { value: "heard", label: "听过", hint: "知道概念但不熟" },
+  { value: "weak", label: "薄弱", hint: "学过但容易错" },
+  { value: "basic", label: "基本掌握", hint: "能完成常规题" },
+  { value: "mastered", label: "熟练", hint: "可快速复习" },
+];
 
 const completedNodes = computed(() =>
   path.value?.nodes.filter((node) => isCompletedLearningNode(node)) || [],
@@ -109,6 +132,12 @@ const recommendedLearningActions = computed(() => buildRecommendedLearningAction
   nodes: path.value?.nodes || [],
   assessment: assessment.value,
 }));
+const selfAssessmentProgress = computed(() => {
+  const total = selfAssessmentItems.value.length;
+  if (!total) return 0;
+  const assessed = selfAssessmentItems.value.filter((item) => item.level !== "unknown").length;
+  return Math.round((assessed / total) * 100);
+});
 
 const strategyLabels: Record<string, string> = {
   quick_review: "快速复习",
@@ -270,14 +299,90 @@ async function createPath() {
   }
 }
 
+function levelFromStatus(status?: string, score = 0): SelfAssessmentLevel {
+  if (status === "mastered" || score >= 0.85) return "mastered";
+  if (status === "weak") return "weak";
+  if (status === "learning" || score >= 0.55) return "basic";
+  return "unknown";
+}
+
+function buildSelfAssessmentItemsFromGraph() {
+  selfAssessmentItems.value = graph.value.nodes.map((node) => ({
+    knowledge_node_id: node.id,
+    name: node.name,
+    category: node.category,
+    chapter_name: node.chapter_name || "",
+    level: levelFromStatus(node.mastery_status, node.mastery_score || 0),
+    confidence: 3,
+  }));
+}
+
+async function startPlanningWithSelfAssessment() {
+  if (!courseId.value) return;
+  loading.value = true;
+  try {
+    const [graphRes, statusRes] = await Promise.all([
+      getGraphData(courseId.value, true).catch(() => null),
+      getSelfAssessmentStatus(courseId.value).catch(() => null),
+    ]);
+    if (graphRes?.data?.code === 0 && graphRes.data.data) graph.value = graphRes.data.data;
+    const statusItems = statusRes?.data?.code === 0 ? statusRes.data.data?.items || [] : [];
+    if (statusItems.length) {
+      selfAssessmentItems.value = statusItems.map((item) => ({
+        knowledge_node_id: item.knowledge_node_id,
+        name: item.name,
+        category: item.category,
+        chapter_name: item.chapter_name || "",
+        level: levelFromStatus(item.mastery_status, item.mastery_score),
+        confidence: item.assessed ? 4 : 3,
+      }));
+    } else {
+      buildSelfAssessmentItemsFromGraph();
+    }
+    if (!selfAssessmentItems.value.length) {
+      message.warning("请先构建课程知识图谱，再进行路径规划。");
+      return;
+    }
+    masterySelfAssessmentVisible.value = true;
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function submitSelfAssessmentAndPlan() {
+  if (!courseId.value) return;
+  selfAssessmentSubmitting.value = true;
+  try {
+    const { data } = await saveSelfAssessment(
+      courseId.value,
+      selfAssessmentItems.value.map((item) => ({
+        knowledge_node_id: item.knowledge_node_id,
+        level: item.level,
+        confidence: item.confidence,
+      })),
+    );
+    if (data.code !== 0) {
+      message.error(data.message || "知识点摸底保存失败");
+      return;
+    }
+    masterySelfAssessmentVisible.value = false;
+    message.success("知识点摸底已保存，正在生成个性化路径");
+    await createPath();
+  } catch {
+    message.error("知识点摸底保存失败");
+  } finally {
+    selfAssessmentSubmitting.value = false;
+  }
+}
+
 function regeneratePath() {
   Modal.confirm({
     title: "重新生成学习路径？",
     icon: () => h(EditOutlined),
-    content: "系统会基于最新学习画像重新规划课程节点，请确认后继续。",
+    content: "系统会基于最新学习画像和知识点摸底重新规划课程节点，请确认后继续。",
     okText: "重新生成",
     cancelText: "取消",
-    onOk: createPath,
+    onOk: startPlanningWithSelfAssessment,
   });
 }
 
@@ -353,7 +458,7 @@ onMounted(async () => {
           <a-button v-if="path" :loading="adjusting" @click="handleAdjust"><ReloadOutlined />调整路径</a-button>
           <a-button v-if="path && primaryActionNode" type="primary" @click="goToStudy()"><PlayCircleFilled />{{ primaryActionText }}</a-button>
           <a-button v-else-if="path && goalAchieved" type="primary" disabled><CheckCircleFilled />目标已达成</a-button>
-          <a-button v-else type="primary" size="large" @click="createPath">生成学习路径</a-button>
+          <a-button v-else type="primary" size="large" @click="startPlanningWithSelfAssessment">生成学习路径</a-button>
         </div>
       </header>
 
@@ -514,10 +619,52 @@ onMounted(async () => {
       <section v-else-if="!loading" class="empty-path surface">
         <ApartmentOutlined />
         <h2>生成你的个性化学习路径</h2>
-        <p>系统将结合学习画像、课程知识图谱与目标，为你规划最合适的学习顺序。</p>
-        <a-button type="primary" size="large" @click="createPath">开始规划</a-button>
+        <p>系统将先完成知识点摸底，再结合学习画像、课程知识图谱与目标规划学习顺序。</p>
+        <a-button type="primary" size="large" @click="startPlanningWithSelfAssessment">开始规划</a-button>
       </section>
     </a-spin>
+
+    <a-modal
+      v-model:open="masterySelfAssessmentVisible"
+      width="820px"
+      title="知识点摸底"
+      ok-text="保存并生成路径"
+      cancel-text="稍后再说"
+      :confirm-loading="selfAssessmentSubmitting"
+      @ok="submitSelfAssessmentAndPlan"
+    >
+      <div class="self-assessment-panel">
+        <div class="self-assessment-summary">
+          <div>
+            <b>先标记你对课程知识点的熟悉程度</b>
+            <span>这些自评会写入掌握度档案，直接影响路径中的快速复习、补强和学习顺序。</span>
+          </div>
+          <a-progress type="circle" :percent="selfAssessmentProgress" :size="64" />
+        </div>
+        <div class="self-assessment-list">
+          <div
+            v-for="item in selfAssessmentItems"
+            :key="item.knowledge_node_id"
+            class="self-assessment-row"
+          >
+            <div class="self-assessment-node">
+              <strong>{{ item.name }}</strong>
+              <span>{{ item.chapter_name || item.category || "课程知识点" }}</span>
+            </div>
+            <a-radio-group v-model:value="item.level" button-style="solid" size="small" class="self-assessment-options">
+              <a-radio-button
+                v-for="option in masteryLevelOptions"
+                :key="option.value"
+                :value="option.value"
+                :title="option.hint"
+              >
+                {{ option.label }}
+              </a-radio-button>
+            </a-radio-group>
+          </div>
+        </div>
+      </div>
+    </a-modal>
   </div>
 </template>
 
@@ -578,5 +725,18 @@ onMounted(async () => {
 .milestones { flex: 1; }.milestones div { display: grid; grid-template-columns: 20px 1fr auto; gap: 8px; padding: 8px 0; color: #7a8780; }.milestones .done { color: #168653; }.milestones .active { color: #ef9518; }.milestones b { font-size: 11px; font-weight: 500; }.reward { margin-top: 18px; padding: 12px; color: #835719; border: 1px solid #f0dcc0; border-radius: 8px; }.reward b { color: #e88a13; }
 .regenerate { margin-top: 14px; color: #7b8781; background: transparent; border: 0; cursor: pointer; }
 .empty-path { max-width: 680px; margin: 80px auto; padding: 72px 32px; text-align: center; }.empty-path > span { color: #168653; font-size: 60px; }.empty-path h2 { margin: 20px 0 8px; }.empty-path p { margin: 0 0 28px; color: #718078; }
+.self-assessment-panel { display: flex; flex-direction: column; gap: 16px; }
+.self-assessment-summary { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 16px 18px; background: #f5fbf7; border: 1px solid #dbeae2; border-radius: 10px; }
+.self-assessment-summary div { display: flex; flex-direction: column; gap: 5px; }
+.self-assessment-summary b { color: #17211c; font-size: 15px; }
+.self-assessment-summary span { color: #66756d; font-size: 13px; line-height: 1.6; }
+.self-assessment-list { max-height: min(520px, 58vh); overflow: auto; border: 1px solid #e4ebe7; border-radius: 10px; }
+.self-assessment-row { display: grid; grid-template-columns: minmax(160px, 1fr) auto; align-items: center; gap: 14px; min-height: 68px; padding: 12px 14px; border-bottom: 1px solid #edf2ef; }
+.self-assessment-row:last-child { border-bottom: 0; }
+.self-assessment-node { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.self-assessment-node strong { color: #17211c; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.self-assessment-node span { color: #7a8880; font-size: 12px; }
+.self-assessment-options { white-space: nowrap; }
 @media (max-width: 1180px) { .stats-card { grid-template-columns: repeat(3, 1fr); }.stat { border-bottom: 1px solid #edf1ef; }.dashboard-grid { grid-template-columns: 1fr; }.current-card, .milestone-card { min-height: auto; } }
+@media (max-width: 760px) { .self-assessment-row { grid-template-columns: 1fr; align-items: stretch; }.self-assessment-options { white-space: normal; } }
 </style>

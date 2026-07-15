@@ -43,6 +43,13 @@ class Settings(BaseSettings):
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
 
+    # External resource quality evaluator (OpenAI-compatible API)
+    resource_eval_api_key: str = ""
+    resource_eval_base_url: str = "https://spark-api-open.xf-yun.com/agent/v1/"
+    resource_eval_model: str = "spark-x"
+    resource_eval_timeout_seconds: float = 30.0
+    resource_eval_thinking_type: str = "disabled"
+
     # HuggingFace
     hf_endpoint: str = ""
 

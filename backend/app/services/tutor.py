@@ -13,6 +13,7 @@ from app.models.student_profile import StudentProfile
 from app.prompts.tutor import TUTOR_SYSTEM_PROMPT, TUTOR_USER_PROMPT
 from app.services.knowledge import search_knowledge
 from app.services.llm import chat_stream
+from app.services.tutor_guidance import build_socratic_reply_instruction, build_tutor_guidance_packet
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,9 @@ async def tutor_chat_stream(
     node_id: int | None,
     history: list[dict],
     course_id: int,
+    answer_mode: str | None = None,
+    question_type: str | None = None,
+    modalities: list[str] | None = None,
 ) -> AsyncIterator[dict]:
     """SSE 流式辅导对话。
 
@@ -87,12 +91,30 @@ async def tutor_chat_stream(
             })
         chunk_context = "\n\n".join(chunk_parts)
 
+    requested_modalities = list(modalities or [])
+    if answer_mode == "diagram" and "diagram" not in requested_modalities:
+        requested_modalities.append("diagram")
+    if answer_mode == "video" and "video" not in requested_modalities:
+        requested_modalities.append("video")
+    if "text" not in requested_modalities:
+        requested_modalities.insert(0, "text")
+    guidance_packet = build_tutor_guidance_packet(
+        db=db,
+        user_id=user_id,
+        course_id=course_id,
+        node_id=node_id,
+        message=message,
+        requested_modalities=requested_modalities,
+        sources=sources,
+        explicit_question_type=question_type,
+    )
+
     # 4. 构建 messages
     user_prompt = TUTOR_USER_PROMPT.format(
         profile_context=profile_context or "暂无画像信息",
         node_context=node_context,
         chunk_context=chunk_context or "暂无相关教材内容",
-        question=message,
+        question=f"{message}\n\n## 辅导方式要求\n{build_socratic_reply_instruction(guidance_packet)}",
     )
 
     messages = [{"role": "system", "content": TUTOR_SYSTEM_PROMPT}]
@@ -109,6 +131,9 @@ async def tutor_chat_stream(
     full_answer = ""
     try:
         yield {"event": "sources", "data": sources}
+        yield {"event": "guidance", "data": guidance_packet["guidance"]}
+        yield {"event": "multimodal_cards", "data": guidance_packet["multimodal_cards"]}
+        yield {"event": "case_evidence", "data": guidance_packet["case_evidence"]}
         async for token in chat_stream(messages, temperature=0.4, max_tokens=2048):
             full_answer += token
             yield {"event": "token", "data": token}
@@ -121,7 +146,12 @@ async def tutor_chat_stream(
     # 7. 保存助手回复
     _save_message(
         db, user_id, course_id, node_id, "assistant", full_answer,
-        context_json=json.dumps(sources, ensure_ascii=False),
+        context_json=json.dumps({
+            "sources": sources,
+            "guidance": guidance_packet["guidance"],
+            "multimodal_cards": guidance_packet["multimodal_cards"],
+            "case_evidence": guidance_packet["case_evidence"],
+        }, ensure_ascii=False),
     )
 
 

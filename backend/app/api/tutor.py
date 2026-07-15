@@ -11,6 +11,7 @@ from app.core.database import get_db
 from app.schemas.tutor import TutorChatRequest
 from app.services import auth as auth_service
 from app.services import tutor as tutor_service
+from app.services.tutor_guidance import get_tutor_validation_cases
 
 router = APIRouter(prefix="/api/tutor", tags=["智能辅导"])
 security = HTTPBearer()
@@ -28,7 +29,15 @@ async def tutor_stream(
     async def event_stream():
         try:
             async for event in tutor_service.tutor_chat_stream(
-                db, user.id, req.message, req.node_id, history, req.course_id
+                db,
+                user.id,
+                req.message,
+                req.node_id,
+                history,
+                req.course_id,
+                answer_mode=req.answer_mode,
+                question_type=req.question_type,
+                modalities=req.modalities,
             ):
                 yield f"event: {event['event']}\ndata: {json.dumps(event['data'], ensure_ascii=False)}\n\n"
         except Exception as e:
@@ -48,6 +57,16 @@ def get_conversations(
     user = auth_service.get_current_user(cred.credentials, db)
     conversations = tutor_service.get_conversations(db, user.id, course_id, node_id, limit)
     return {"code": 0, "message": "ok", "data": {"conversations": conversations}}
+
+
+@router.get("/cases")
+def get_validation_cases(
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    auth_service.get_current_user(cred.credentials, db)
+    cases = get_tutor_validation_cases()
+    return {"code": 0, "message": "ok", "data": {"cases": cases, "total": len(cases)}}
 
 
 @router.delete("/conversations")

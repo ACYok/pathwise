@@ -8,6 +8,9 @@ class TutorChatRequest(BaseModel):
     course_id: int = Field(..., ge=1)
     node_id: int | None = None
     history: list[dict] = []
+    answer_mode: str | None = Field(default=None, max_length=30)
+    question_type: str | None = Field(default=None, max_length=30)
+    modalities: list[str] = Field(default_factory=list)
 
 
 class ConversationItem(BaseModel):
@@ -23,3 +26,13 @@ class ConversationItem(BaseModel):
 
 class ConversationListResponse(BaseModel):
     conversations: list[ConversationItem]
+
+
+class TutorValidationCase(BaseModel):
+    case_id: str
+    question_type: str
+    title: str
+    student_question: str
+    modalities: list[str]
+    socratic_checks: list[str]
+    verification_focus: str

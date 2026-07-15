@@ -7,6 +7,7 @@ import {
   FileTextOutlined,
 } from "@ant-design/icons-vue";
 import type { ResourceItem } from "@/api/resource";
+import { buildResourceQualityBadge } from "@/lib/resourceQuality";
 
 const props = defineProps<{
   items: ResourceItem[];
@@ -90,6 +91,9 @@ function itemColor(item: ResourceItem): string {
 function itemLabel(item: ResourceItem): string {
   return (TYPE_CONFIG[item.resource_type] || TYPE_CONFIG.doc).label;
 }
+function qualityBadge(item: ResourceItem) {
+  return buildResourceQualityBadge(item);
+}
 function hexToRgba(hex: string, a: number): string {
   const r = parseInt(hex.slice(1,3),16), g = parseInt(hex.slice(3,5),16), b = parseInt(hex.slice(5,7),16);
   return `rgba(${r},${g},${b},${a})`;
@@ -156,7 +160,12 @@ function getCodePreview(c: string): string { return (c||"").split("\n").slice(0,
             @click="emit('view', item)"
           >
             <!-- 类型标签 -->
-            <span class="rcg-tag" :style="{ color: itemColor(item) }">{{ itemLabel(item) }}</span>
+            <div class="rcg-topline">
+              <span class="rcg-tag" :style="{ color: itemColor(item) }">{{ itemLabel(item) }}</span>
+              <span v-if="qualityBadge(item)" :class="['rcg-quality', qualityBadge(item)?.tone]">
+                {{ qualityBadge(item)?.text }}
+              </span>
+            </div>
 
             <!-- 预览 -->
             <div class="rcg-preview">
@@ -276,7 +285,14 @@ function getCodePreview(c: string): string { return (c||"").split("\n").slice(0,
 @keyframes cardIn { from{opacity:0;transform:translateY(20px)} to{opacity:1;transform:translateY(0)} }
 
 /* 类型标签 */
-.rcg-tag { font-size:10.5px; font-weight:600; letter-spacing:1.2px; text-transform:uppercase; }
+.rcg-topline { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
+.rcg-tag { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10.5px; font-weight:600; letter-spacing:1.2px; text-transform:uppercase; }
+.rcg-quality { flex:0 0 auto; padding:2px 7px; border-radius:999px; color:#3d8c6e; background:#edf8f1; font-size:11px; font-weight:700; line-height:1.35; letter-spacing:0; }
+.rcg-quality.excellent { color:#0f6f45; background:#dff5e9; }
+.rcg-quality.good { color:#3d8c6e; background:#edf8f1; }
+.rcg-quality.warning { color:#b56a12; background:#fff4df; }
+.rcg-quality.danger { color:#b42318; background:#ffe8e4; }
+.rcg-quality.neutral { color:#6b5e4a; background:#f3eee6; }
 
 /* 预览 */
 .rcg-preview {

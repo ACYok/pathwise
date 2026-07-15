@@ -31,4 +31,12 @@ describe("NodeStudyView resource panel layout", () => {
     expect(viewSource).toContain("classroomSceneProgressText");
     expect(viewSource).toContain("<a-progress");
   });
+
+  it("surfaces generated resource quality scores in the node resource panel", () => {
+  expect(viewSource).toContain("buildResourceQualityBadge");
+  expect(viewSource).toContain("buildResourceQualitySummary");
+  expect(viewSource).toContain("resource-quality-panel");
+  expect(viewSource).toContain("currentResourceQuality.scoreText");
+  expect(viewSource).toContain("quality-chip");
+});
 });

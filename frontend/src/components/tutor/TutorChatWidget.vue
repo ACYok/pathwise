@@ -19,7 +19,12 @@ import {
   HolderOutlined,
 } from "@ant-design/icons-vue";
 import { message } from "ant-design-vue";
-import { streamTutorChat } from "@/api/tutor";
+import {
+  streamTutorChat,
+  type TutorCaseEvidence,
+  type TutorGuidance,
+  type TutorMultimodalCard,
+} from "@/api/tutor";
 import { renderMarkdown } from "@/utils/markdown";
 import {
   clampFabPosition,
@@ -52,6 +57,9 @@ interface ChatMsg {
   question?: string;
   mode?: AnswerMode;
   sources?: { chunk_id: number; content: string; score: number }[];
+  guidance?: TutorGuidance;
+  multimodalCards?: TutorMultimodalCard[];
+  caseEvidence?: TutorCaseEvidence;
 }
 
 const open = ref(false);
@@ -98,10 +106,30 @@ const inputActions = [
   { key: "screenshot", label: "截图提问", icon: CameraOutlined },
 ];
 
+const modalityLabels: Record<string, string> = {
+  text: "文本证据",
+  diagram: "图解导图",
+  video: "视频讲解",
+  code: "代码实践",
+  exercise: "习题验证",
+  interactive: "互动课堂",
+};
+
+const resourceTypeLabels: Record<string, string> = {
+  doc: "文档",
+  reading: "阅读",
+  quiz: "习题",
+  mindmap: "导图",
+  code: "代码",
+  video: "视频",
+  openmaic_classroom: "互动课堂",
+  knowledge_chunk: "知识片段",
+};
+
 const modeInstructions: Record<AnswerMode, string> = {
-  text: "请提供详细的文字解答，先定位问题，再分步骤解释，最后给出学习建议。回答后补充图解说明要点、短视频讲解脚本、薄弱点分析和下一步练习建议。",
-  diagram: "请优先提供图解式说明，用层级结构、对比表或坐标关系解释概念，并补充文字解答、短视频讲解脚本和巩固练习建议。",
-  video: "请优先提供 60-90 秒短视频讲解脚本，包含镜头安排、旁白、板书/图示要点，并补充文字解答、图解说明和学习引导。",
+  text: "请采用苏格拉底式辅导：先追问学生的判断依据，再给提示梯，最后才给必要解释和迁移练习。",
+  diagram: "请采用苏格拉底式辅导，并优先用图解、层级结构或对比关系帮助学生自己推导结论。",
+  video: "请采用苏格拉底式辅导，并结合短视频讲解资源或脚本提示学生先观察、再复述、最后迁移应用。",
 };
 
 const quickQuestions = [
@@ -295,6 +323,37 @@ function buildTutorRequest(text: string) {
   return `${modeInstructions[answerMode.value]}\n${context}\n学生问题：${text}`;
 }
 
+function getRequestedModalities() {
+  const base = ["text"];
+  if (answerMode.value === "diagram") base.push("diagram");
+  if (answerMode.value === "video") base.push("video");
+  base.push("exercise", "interactive");
+  return Array.from(new Set(base));
+}
+
+function getCardIcon(card: TutorMultimodalCard) {
+  if (card.modality === "diagram" || card.resource_type === "mindmap") return ApartmentOutlined;
+  if (card.modality === "video" || card.resource_type === "video") return VideoCameraOutlined;
+  if (card.modality === "code" || card.resource_type === "code") return FileTextOutlined;
+  if (card.modality === "interactive" || card.resource_type === "openmaic_classroom") return PlayCircleFilled;
+  if (card.modality === "exercise" || card.resource_type === "quiz") return ThunderboltOutlined;
+  return FileTextOutlined;
+}
+
+function getCardLabel(card: TutorMultimodalCard) {
+  return resourceTypeLabels[card.resource_type] || modalityLabels[card.modality] || card.resource_type;
+}
+
+function getQuestionTypeLabel(guidance?: TutorGuidance) {
+  if (!guidance) return "";
+  const matched = guidance.supported_question_types?.find((item) => item.key === guidance.question_type);
+  return matched?.label || guidance.question_type;
+}
+
+function getCardPreview(card: TutorMultimodalCard) {
+  return card.preview_text || card.summary;
+}
+
 function sendTutorMessage(text: string, requestText = buildTutorRequest(text)) {
   const displayText = text.trim();
   if (!displayText || streaming.value) return false;
@@ -326,6 +385,15 @@ function sendTutorMessage(text: string, requestText = buildTutorRequest(text)) {
     onSources(sources: { chunk_id: number; content: string; score: number }[]) {
       assistantMsg.sources = sources;
     },
+    onGuidance(guidance: TutorGuidance) {
+      assistantMsg.guidance = guidance;
+    },
+    onMultimodalCards(cards: TutorMultimodalCard[]) {
+      assistantMsg.multimodalCards = cards;
+    },
+    onCaseEvidence(evidence: TutorCaseEvidence) {
+      assistantMsg.caseEvidence = evidence;
+    },
     onError(err: string) {
       message.error(err);
       streaming.value = false;
@@ -333,6 +401,9 @@ function sendTutorMessage(text: string, requestText = buildTutorRequest(text)) {
       if (!assistantMsg.content) chatList.value.pop();
       processPendingAssessmentTutoring();
     },
+  }, {
+    answerMode: answerMode.value,
+    modalities: getRequestedModalities(),
   });
 
   return true;
@@ -386,7 +457,7 @@ function stopStreaming() {
 }
 
 function shouldShowAnswerAssets(item: ChatMsg, idx: number) {
-  return item.role === "assistant" && idx > 0 && item.content.trim().length > 0;
+  return item.role === "assistant" && idx > 0 && Boolean(item.multimodalCards?.length);
 }
 
 onMounted(() => {
@@ -491,44 +562,69 @@ onBeforeUnmount(() => {
               <div v-if="item.role === 'assistant'" class="msg-content" v-html="renderMarkdown(item.content)"></div>
               <div v-else class="msg-content-plain">{{ item.content }}</div>
 
+              <div v-if="item.guidance" class="guidance-panel">
+                <div class="guidance-head">
+                  <span>苏格拉底式引导</span>
+                  <strong>{{ getQuestionTypeLabel(item.guidance) }}</strong>
+                </div>
+                <div class="guidance-steps">
+                  <div v-for="step in item.guidance.steps" :key="step.title" class="guidance-step">
+                    <span>{{ step.title }}</span>
+                    <p>{{ step.detail }}</p>
+                  </div>
+                </div>
+                <div class="socratic-prompts">
+                  <button
+                    v-for="prompt in item.guidance.socratic_prompts"
+                    :key="prompt"
+                    type="button"
+                    :disabled="streaming"
+                    @click="useSuggestedPrompt(prompt)"
+                  >
+                    {{ prompt }}
+                  </button>
+                </div>
+                <div v-if="item.caseEvidence" class="case-evidence">
+                  <span>答疑案例验证：{{ item.caseEvidence.total_cases }} 个案例</span>
+                  <small>{{ item.caseEvidence.matched_case_ids.join(" / ") }}</small>
+                </div>
+              </div>
+
               <div v-if="shouldShowAnswerAssets(item, idx)" class="answer-assets">
-                <article class="asset-card text-card">
-                  <div class="asset-title"><FileTextOutlined /> 文字解答</div>
-                  <p>已结合课程知识库和当前学习上下文生成分步骤说明。</p>
-                </article>
-                <article class="asset-card diagram-card">
-                  <div class="asset-title"><ApartmentOutlined /> 图解说明</div>
-                  <div class="mini-chart" aria-hidden="true">
-                    <span class="axis y-axis"></span>
-                    <span class="axis x-axis"></span>
-                    <span class="curve main"></span>
-                    <span class="curve dashed"></span>
-                    <span class="dot dot-a"></span>
-                    <span class="dot dot-b"></span>
+                <article
+                  v-for="card in item.multimodalCards"
+                  :key="`${card.resource_type}-${card.resource_id}-${card.title}`"
+                  class="asset-card evidence-card"
+                >
+                  <div class="asset-title">
+                    <component :is="getCardIcon(card)" />
+                    {{ getCardLabel(card) }}
                   </div>
-                </article>
-                <article class="asset-card video-card">
-                  <div class="asset-title"><VideoCameraOutlined /> 短视频讲解</div>
-                  <div class="video-preview">
-                    <PlayCircleFilled />
-                    <span>{{ item.mode === "video" ? "脚本已生成" : "3 分钟讲解" }}</span>
-                    <small>03:18</small>
+                  <strong>{{ card.title }}</strong>
+                  <div
+                    v-if="card.preview_format === 'markdown' || card.preview_format === 'outline'"
+                    class="asset-preview markdown-preview"
+                    v-html="renderMarkdown(getCardPreview(card))"
+                  ></div>
+                  <pre v-else-if="card.preview_format === 'code'" class="asset-preview code-preview">{{ getCardPreview(card) }}</pre>
+                  <p v-else class="asset-preview">{{ getCardPreview(card) }}</p>
+                  <div class="asset-meta">
+                    <span>{{ modalityLabels[card.modality] || card.modality }}</span>
+                    <span v-if="card.quality_score">质量 {{ card.quality_score }} 分</span>
+                    <span v-else-if="card.score">相关度 {{ (card.score * 100).toFixed(0) }}%</span>
                   </div>
-                </article>
-                <article class="asset-card action-card">
-                  <div class="asset-title"><BulbOutlined /> 薄弱点分析</div>
-                  <p>重点复习概念边界、公式含义和应用条件。</p>
-                  <button type="button" @click="useSuggestedPrompt('请分析我在这个知识点上的薄弱点')">查看详情</button>
-                </article>
-                <article class="asset-card action-card">
-                  <div class="asset-title"><RightOutlined /> 推荐下一步</div>
-                  <p>建议进入智径互动课堂，通过追问和练习完成迁移。</p>
-                  <button type="button" @click="useSuggestedPrompt('请给我下一步学习建议')">立即进入</button>
-                </article>
-                <article class="asset-card action-card">
-                  <div class="asset-title"><ThunderboltOutlined /> 巩固练习</div>
-                  <p>生成 3 道递进题，检验理解与应用能力。</p>
-                  <button type="button" @click="useSuggestedPrompt('请给我三道巩固练习题')">去练习</button>
+                  <a
+                    v-if="card.url"
+                    class="asset-link"
+                    :href="card.url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {{ card.action_label || "打开资源" }}
+                  </a>
+                  <button type="button" @click="useSuggestedPrompt(`请结合资源《${card.title}》继续用追问引导我理解`)">
+                    结合此资源追问
+                  </button>
                 </article>
               </div>
 
@@ -903,6 +999,98 @@ onBeforeUnmount(() => {
 .msg-content :deep(blockquote) { margin: 7px 0; padding-left: 9px; color: #66736c; border-left: 3px solid #176a47; }
 .msg-content-plain { white-space: pre-wrap; }
 
+.guidance-panel {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid #d8e8df;
+  border-radius: 6px;
+  background: #f7fbf8;
+}
+
+.guidance-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: #244236;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.guidance-head strong {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 5px;
+  color: #176a47;
+  background: #e3f4eb;
+  font-size: 11px;
+}
+
+.guidance-steps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.guidance-step {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid #e3eee8;
+  border-radius: 5px;
+  background: #fff;
+}
+
+.guidance-step span {
+  display: block;
+  margin-bottom: 4px;
+  color: #183127;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.guidance-step p {
+  margin: 0;
+  color: #5c6d63;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.socratic-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.socratic-prompts button {
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid #c9e3d4;
+  border-radius: 5px;
+  color: #176a47;
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.case-evidence {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px dashed #d6e8de;
+  color: #49675a;
+  font-size: 12px;
+}
+
+.case-evidence small {
+  color: #748178;
+}
+
 .answer-assets {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -928,11 +1116,66 @@ onBeforeUnmount(() => {
   font-weight: 800;
 }
 
-.asset-card p {
+.asset-preview {
   margin: 0;
   color: #5c6d63;
   font-size: 12px;
   line-height: 1.5;
+}
+
+.markdown-preview :deep(p) {
+  margin: 0 0 5px;
+}
+
+.markdown-preview :deep(h1),
+.markdown-preview :deep(h2),
+.markdown-preview :deep(h3) {
+  margin: 0 0 5px;
+  color: #183127;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.markdown-preview :deep(ul),
+.markdown-preview :deep(ol) {
+  margin: 4px 0;
+  padding-left: 16px;
+}
+
+.code-preview {
+  max-height: 92px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 5px;
+  color: #dce9e1;
+  background: #17261e;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre;
+}
+
+.evidence-card strong {
+  display: block;
+  margin-bottom: 6px;
+  color: #17211c;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.asset-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 9px;
+}
+
+.asset-meta span {
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: #4d6458;
+  background: #edf5f0;
+  font-size: 11px;
+  line-height: 1.35;
 }
 
 .diagram-card { background: linear-gradient(180deg, #fbfdfb, #f5faf7); }
@@ -974,9 +1217,14 @@ onBeforeUnmount(() => {
 .video-preview span { position: absolute; top: 8px; font-size: 12px; font-weight: 800; }
 .video-preview small { position: absolute; right: 8px; bottom: 6px; color: #fff; font-size: 11px; }
 
+.asset-link,
+.evidence-card button,
 .action-card button {
   margin-top: 10px;
   height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 0 12px;
   border: 0;
   border-radius: 5px;
@@ -985,7 +1233,15 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: 12px;
   font-weight: 700;
+  line-height: 28px;
+  text-decoration: none;
   cursor: pointer;
+}
+
+.asset-link {
+  margin-right: 6px;
+  color: #fff;
+  background: #176a47;
 }
 
 .msg-sources { margin-top: 8px; padding-top: 7px; border-top: 1px solid #edf1ef; }
@@ -1040,6 +1296,7 @@ onBeforeUnmount(() => {
 
 @media (max-width: 760px) {
   .answer-assets { grid-template-columns: 1fr; }
+  .guidance-steps { grid-template-columns: 1fr; }
   .question-tools button { flex: 1 1 30%; }
   .tutor-context { max-width: 210px; }
 }

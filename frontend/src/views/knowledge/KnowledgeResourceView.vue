@@ -12,6 +12,7 @@ import { getResourceById, recordResourceLearningEvent, type ResourceItem } from 
 import { renderMarkdown } from "@/utils/markdown";
 import { getResourceVideoUrl } from "@/utils/resourceMedia";
 import { getOpenmaicClassroomUrl } from "@/lib/openmaicResourceBundle";
+import { buildResourceQualitySummary } from "@/lib/resourceQuality";
 import MindMapViewer from "@/components/resource/MindMapViewer.vue";
 import QuizViewer from "@/components/resource/QuizViewer.vue";
 
@@ -23,6 +24,7 @@ const loading = ref(false);
 const markingComplete = ref(false);
 const viewedResourceId = ref<number | null>(null);
 const isCompleted = computed(() => resource.value?.learning_state?.completed ?? false);
+const qualitySummary = computed(() => resource.value ? buildResourceQualitySummary(resource.value) : null);
 
 const TYPE_CONFIG: Record<string, { label: string; color: string }> = {
   doc:      { label: "文档",     color: "#4a6fa5" },
@@ -187,6 +189,19 @@ onMounted(() => fetchResource());
               ? new Date(resource.created_at).toLocaleString("zh-CN")
               : "未知" }}</span>
           </div>
+          <div v-if="qualitySummary" class="rdr-quality">
+            <div>
+              <strong>{{ qualitySummary.scoreText }}</strong>
+              <span>{{ qualitySummary.levelText }}</span>
+              <em>{{ qualitySummary.riskText }}</em>
+            </div>
+            <p v-if="qualitySummary.summary">{{ qualitySummary.summary }}</p>
+            <div v-if="qualitySummary.dimensions.length" class="rdr-quality-dims">
+              <i v-for="dimension in qualitySummary.dimensions" :key="dimension.key">
+                {{ dimension.label }} {{ dimension.score }}分
+              </i>
+            </div>
+          </div>
         </div>
 
         <!-- 操作 -->
@@ -247,6 +262,14 @@ onMounted(() => fetchResource());
 .rdr-sep { color:#d9d0c0; margin:0 2px; }
 .rdr-source { font-size:13px; color:#9b8c78; }
 .rdr-time { font-size:13px; color:#b8a890; }
+.rdr-quality { margin-top:18px; padding:14px 16px; border:1px solid #d9ebe2; border-radius:10px; background:#f8fcfa; }
+.rdr-quality > div:first-child { display:flex; align-items:center; flex-wrap:wrap; gap:9px; }
+.rdr-quality strong { color:#2c2416; font-size:15px; }
+.rdr-quality span { padding:2px 8px; color:#3d8c6e; background:#e8f6ee; border-radius:999px; font-size:12px; font-weight:700; }
+.rdr-quality em { color:#6b5e4a; font-size:12px; font-style:normal; }
+.rdr-quality p { margin:9px 0 0; color:#6b5e4a; font-size:13px; line-height:1.6; }
+.rdr-quality-dims { display:flex; flex-wrap:wrap; gap:7px; margin-top:10px; }
+.rdr-quality-dims i { padding:3px 9px; color:#5b4a3a; background:#fff; border:1px solid #e8e0d5; border-radius:999px; font-size:12px; font-style:normal; }
 
 .rdr-actions { margin-top:28px; }
 .rdr-btn-outline {
