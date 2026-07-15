@@ -156,4 +156,33 @@ describe("teacher-led storyboard helpers", () => {
     expect(shots[0].type).toBe("practice");
     expect(shots[0].board_steps.map((step) => step.kind)).toEqual(["step", "summary"]);
   });
+
+  it("normalizes invalid shot and board step fields into safe values", () => {
+    const shots = normalizeVideoShots({
+      title: "异常字段",
+      fps: 30,
+      width: 1280,
+      height: 720,
+      duration_seconds: 10,
+      shots: [
+        {
+          type: "unknown" as never,
+          heading: "异常分镜",
+          narration: "异常字段也要可渲染。",
+          teacher_cue: "修正字段。",
+          board_steps: [
+            { label: "缺 kind", content: "补默认 kind" } as never,
+            { label: "坏 kind", content: "替换非法 kind", kind: "bad" as never },
+          ],
+          emphasis: [],
+          duration_seconds: Number.NaN,
+        },
+      ],
+    });
+
+    expect(shots[0].type).toBe("concept");
+    expect(shots[0].duration_seconds).toBe(10);
+    expect(shots[0].board_steps.map((step) => step.kind)).toEqual(["definition", "example"]);
+    expect(getShotAtFrame(shots, 0, 30).localFrame).toBe(0);
+  });
 });
