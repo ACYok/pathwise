@@ -64,6 +64,10 @@ export interface VideoSpec {
   subtitle?: string;
   node_name?: string;
   description?: string;
+  teaching_goal?: string;
+  hook?: string;
+  summary?: string;
+  checkpoint_question?: string;
   fps: number;
   width: number;
   height: number;
