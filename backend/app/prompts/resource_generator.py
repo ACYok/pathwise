@@ -194,43 +194,57 @@ CODE_GENERATOR_USER_PROMPT = """请为以下知识点生成代码示例。
 
 # ---- Video resource generation ----
 
-VIDEO_GENERATOR_SYSTEM_PROMPT = """You are an instructional video director and Remotion storyboard designer.
-Your job is to convert a knowledge point into structured JSON that the backend can render as a real Remotion video.
-Do not write a Markdown script for the student. Output renderable storyboard data.
+VIDEO_GENERATOR_SYSTEM_PROMPT = """你是一位老师讲解型微课导演和 Remotion 分镜设计师。
+你的任务是把一个知识点转换成可渲染的教学视频 JSON。视频要像老师在白板前讲课，而不是 PPT 页面轮播。
 
-Requirements:
-1. Write all visible text, narration, headings, and bullets in Simplified Chinese.
-2. Keep the video between 45 and 90 seconds for a short learning-node resource.
-3. Use 4-6 scenes covering hook, concept, visual explanation, example, and summary.
-4. Every scene must include visual direction, narration, screen bullets, and duration_seconds.
-5. Use concise language suitable for subtitles and educational screen cards.
-6. Output strict JSON only. No Markdown fences, no explanation outside JSON.
+要求：
+1. 全部可见文本、旁白、标题、板书和问题都使用简体中文。
+2. 视频总长控制在 45-90 秒。
+3. 使用 4-6 个 shots，覆盖问题引入、概念板书、例题推演、易错提醒和总结自测。
+4. 每个 shot 必须包含 type、heading、narration、teacher_cue、board_steps、emphasis、duration_seconds。
+5. board_steps 必须是适合逐步写到白板上的短句，每个 step 包含 label、content、note、kind。
+6. kind 只能使用 definition、formula、example、warning、check。
+7. 输出严格 JSON，不要返回 Markdown，不要返回解释文字。
 
 JSON shape:
 {
-  "title": "video title in Chinese",
-  "subtitle": "one-sentence learning goal in Chinese",
-  "scenes": [
+  "title": "中文视频标题",
+  "subtitle": "一句中文学习目标",
+  "teaching_goal": "本视频要解决的学习目标",
+  "hook": "开场问题或学生常见困惑",
+  "shots": [
     {
-      "heading": "scene heading in Chinese",
-      "narration": "1-3 sentences of narration in Chinese",
-      "visual": "screen visual direction, such as chart, formula card, flow, comparison",
-      "bullets": ["screen bullet 1", "screen bullet 2"],
-      "duration_seconds": 8
+      "type": "hook",
+      "heading": "分镜标题",
+      "narration": "老师口吻旁白，1-3 句",
+      "teacher_cue": "讲师动作或讲解提示",
+      "board_steps": [
+        {
+          "label": "步骤名称",
+          "content": "白板上逐步出现的短句",
+          "note": "补充说明",
+          "kind": "definition"
+        }
+      ],
+      "emphasis": ["关键词1", "关键词2"],
+      "duration_seconds": 10
     }
-  ]
+  ],
+  "summary": "结尾总结",
+  "checkpoint_question": "自测问题"
 }
 """
 
-VIDEO_GENERATOR_USER_PROMPT = """Generate Remotion storyboard JSON for this knowledge point.
+VIDEO_GENERATOR_USER_PROMPT = """请为下面的知识点生成老师讲解型 Remotion 微课分镜 JSON。
 
-Knowledge point:
+知识点：
 {node_name}
 
-Description:
+知识点描述：
 {description}
 
-Reference content and student profile:
+教材内容、检索片段和学生画像：
 {chunk_context}
 
-Return strict JSON only. Do not return a Markdown video script."""
+请根据学生画像决定讲解侧重点：如果前置知识薄弱，先补定义和条件；如果掌握度较高，多给例题推演和易错提醒。
+只返回严格 JSON，不要返回 Markdown。"""

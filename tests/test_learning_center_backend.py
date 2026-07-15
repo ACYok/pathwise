@@ -700,6 +700,17 @@ def test_remotion_video_resource_renders_to_playable_media(tmp_path):
     assert calls[0][0][:3] == ["npm", "run", "render:resource-video"]
 
 
+def test_video_generator_prompt_requires_teacher_led_storyboard_fields():
+    from app.prompts.resource_generator import VIDEO_GENERATOR_SYSTEM_PROMPT
+
+    assert "老师讲解型" in VIDEO_GENERATOR_SYSTEM_PROMPT
+    assert "shots" in VIDEO_GENERATOR_SYSTEM_PROMPT
+    assert "board_steps" in VIDEO_GENERATOR_SYSTEM_PROMPT
+    assert "teacher_cue" in VIDEO_GENERATOR_SYSTEM_PROMPT
+    assert "checkpoint_question" in VIDEO_GENERATOR_SYSTEM_PROMPT
+    assert "不要返回 Markdown" in VIDEO_GENERATOR_SYSTEM_PROMPT
+
+
 def test_build_video_spec_normalizes_teacher_led_shots():
     llm_text = json.dumps({
         "title": "梯度下降老师讲解",
