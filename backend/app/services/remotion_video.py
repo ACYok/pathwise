@@ -28,6 +28,9 @@ _PLACEHOLDER_TEXTS = {
     "title card with key points",
 }
 
+_SHOT_TYPES = {"hook", "concept", "example", "practice", "summary"}
+_BOARD_KINDS = {"definition", "formula", "example", "step", "warning", "summary"}
+
 
 def _extract_json(text: str) -> dict[str, Any] | None:
     content = (text or "").strip()
@@ -60,7 +63,198 @@ def _coerce_duration(value: Any, fallback: int = 8) -> int:
         duration = int(float(value))
     except (TypeError, ValueError):
         duration = fallback
-    return max(4, min(duration, 18))
+    return max(6, min(duration, 22))
+
+
+def _coerce_list(value: Any) -> list[Any]:
+    if isinstance(value, list):
+        return value
+    if value is None:
+        return []
+    return [value]
+
+
+def _coerce_choice(value: Any, choices: set[str], fallback: str) -> str:
+    text = _coerce_text(value).lower()
+    return text if text in choices else fallback
+
+
+def _coerce_board_step(raw_step: Any, fallback_label: str, fallback_kind: str = "step") -> dict[str, str] | None:
+    if isinstance(raw_step, dict):
+        label = _coerce_text(raw_step.get("label"), fallback_label)
+        content = _coerce_text(raw_step.get("content"), label)
+        note = _coerce_text(raw_step.get("note"))
+        kind = _coerce_choice(raw_step.get("kind"), _BOARD_KINDS, fallback_kind)
+    else:
+        content = _coerce_text(raw_step)
+        if not content:
+            return None
+        label = fallback_label
+        note = ""
+        kind = fallback_kind
+
+    if not content:
+        return None
+
+    step = {
+        "label": label,
+        "content": content,
+        "kind": kind,
+    }
+    if note:
+        step["note"] = note
+    return step
+
+
+def _default_board_steps(node_name: str, description: str = "") -> list[dict[str, str]]:
+    return [
+        {
+            "label": "核心",
+            "content": description or f"抓住 {node_name} 的核心概念",
+            "kind": "definition",
+        },
+        {
+            "label": "方法",
+            "content": "把定义、条件和使用步骤串成可复述的理解",
+            "kind": "step",
+        },
+        {
+            "label": "检查",
+            "content": "用一个小问题确认是否真正会用",
+            "kind": "example",
+        },
+    ]
+
+
+def _normalize_shots(raw_shots: Any, node_name: str, description: str) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    for index, raw_shot in enumerate(_coerce_list(raw_shots)[:6]):
+        shot = _normalize_shot(raw_shot, node_name, description, index)
+        if shot:
+            normalized.append(shot)
+    return normalized
+
+
+def _normalize_shot(raw_shot: Any, node_name: str, description: str, index: int = 0) -> dict[str, Any] | None:
+    if not isinstance(raw_shot, dict):
+        return None
+
+    heading_fallbacks = [
+        f"{node_name}：先看学习目标",
+        "关键概念拆解",
+        "跟着例子走一遍",
+        "本节收束",
+    ]
+    narration_fallbacks = [
+        description or f"我们先抓住 {node_name} 的核心问题，再把关键步骤串起来。",
+        f"把 {node_name} 拆成定义、条件和常见误区三部分，建立稳定的理解框架。",
+        "通过一个小例题把抽象概念落到具体步骤，判断自己是否真正会用。",
+        "最后回到学习目标，确认你需要带走的结论和下一步练习方向。",
+    ]
+    fallback_heading = heading_fallbacks[min(index, len(heading_fallbacks) - 1)]
+    fallback_narration = narration_fallbacks[min(index, len(narration_fallbacks) - 1)]
+
+    board_steps: list[dict[str, str]] = []
+    for step_index, raw_step in enumerate(_coerce_list(raw_shot.get("board_steps"))[:5]):
+        step = _coerce_board_step(raw_step, f"步骤 {step_index + 1}", "step")
+        if step:
+            board_steps.append(step)
+    if not board_steps:
+        board_steps = _default_board_steps(node_name, description)
+
+    emphasis = [_coerce_text(item) for item in _coerce_list(raw_shot.get("emphasis"))[:4]]
+    emphasis = [item for item in emphasis if item]
+
+    return {
+        "type": _coerce_choice(raw_shot.get("type"), _SHOT_TYPES, "concept"),
+        "heading": _coerce_text(raw_shot.get("heading"), fallback_heading),
+        "narration": _coerce_text(raw_shot.get("narration"), fallback_narration),
+        "teacher_cue": _coerce_text(raw_shot.get("teacher_cue"), "在白板上逐步写出关键概念，并用箭头串联推理过程。"),
+        "board_steps": board_steps,
+        "emphasis": emphasis,
+        "duration_seconds": _coerce_duration(raw_shot.get("duration_seconds"), 10),
+    }
+
+
+def _legacy_scene_to_shot(scene: dict[str, Any], node_name: str, description: str, index: int = 0) -> dict[str, Any]:
+    visual = _coerce_text(scene.get("visual"), "智径课堂知识卡片，突出本节目标与关键路径")
+    bullets = [_coerce_text(item) for item in _coerce_list(scene.get("bullets"))[:5]]
+    bullets = [item for item in bullets if item]
+    board_steps: list[dict[str, str]] = []
+    for bullet_index, bullet in enumerate(bullets):
+        step = _coerce_board_step(
+            {"label": f"要点 {bullet_index + 1}", "content": bullet, "kind": "definition" if bullet_index == 0 else "step"},
+            f"要点 {bullet_index + 1}",
+            "definition" if bullet_index == 0 else "step",
+        )
+        if step:
+            board_steps.append(step)
+
+    return {
+        "type": "concept",
+        "heading": _coerce_text(scene.get("heading"), f"{node_name}：先看学习目标"),
+        "narration": _coerce_text(
+            scene.get("narration"),
+            description or f"在智径课堂，我们先抓住 {node_name} 的核心问题，再用例子把关键步骤串起来。",
+        ),
+        "teacher_cue": f"围绕{visual}逐步讲解。",
+        "board_steps": board_steps or _default_board_steps(node_name, description),
+        "emphasis": bullets[:2],
+        "duration_seconds": _coerce_duration(scene.get("duration_seconds"), 10),
+    }
+
+
+def _default_shots(node_name: str, description: str) -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "hook",
+            "heading": f"{node_name}：先看学习目标",
+            "narration": description or f"在智径课堂，我们先抓住 {node_name} 的核心问题，再用例子把关键步骤串起来。",
+            "teacher_cue": "在白板中央写下学习目标，并标出本节的关键路径。",
+            "board_steps": _default_board_steps(node_name, description),
+            "emphasis": [node_name, "学习目标"],
+            "duration_seconds": 10,
+        },
+        {
+            "type": "concept",
+            "heading": "关键概念拆解",
+            "narration": f"把 {node_name} 拆成定义、条件和常见误区三部分，先建立稳定的理解框架。",
+            "teacher_cue": "用三栏白板依次写出定义、条件和误区。",
+            "board_steps": [
+                {"label": "定义", "content": "先说清它是什么", "kind": "definition"},
+                {"label": "条件", "content": "再说明什么时候使用", "kind": "step"},
+                {"label": "误区", "content": "最后提醒容易混淆的地方", "kind": "warning"},
+            ],
+            "emphasis": ["定义", "条件", "误区"],
+            "duration_seconds": 10,
+        },
+        {
+            "type": "example",
+            "heading": "跟着例子走一遍",
+            "narration": "通过一个小例题把抽象概念落到具体步骤，帮助你判断自己是否真正会用。",
+            "teacher_cue": "从左到右演算例题步骤，并在关键转折处停顿强调。",
+            "board_steps": [
+                {"label": "读题", "content": "找出已知条件和目标", "kind": "step"},
+                {"label": "建模", "content": "把概念对应到解题步骤", "kind": "example"},
+                {"label": "验证", "content": "检查结果是否满足题意", "kind": "step"},
+            ],
+            "emphasis": ["读题", "建模", "验证"],
+            "duration_seconds": 10,
+        },
+        {
+            "type": "summary",
+            "heading": "本节收束",
+            "narration": "最后回到学习目标，确认你需要带走的结论和下一步练习方向。",
+            "teacher_cue": "勾选本节要点，并在右下角写下检查问题。",
+            "board_steps": [
+                {"label": "结论", "content": "复述本节最重要的结论", "kind": "summary"},
+                {"label": "练习", "content": "完成一道对应练习题", "kind": "step"},
+                {"label": "掌握度", "content": "根据结果更新学习路径", "kind": "step"},
+            ],
+            "emphasis": ["结论", "练习", "掌握度"],
+            "duration_seconds": 10,
+        },
+    ]
 
 
 def _default_scenes(node_name: str, description: str) -> list[dict[str, Any]]:
@@ -100,6 +294,7 @@ def build_video_spec(llm_text: str, node_name: str, description: str = "") -> di
     """Build a safe Remotion storyboard spec from LLM output."""
     parsed = _extract_json(llm_text) or {}
     scenes = parsed.get("scenes") if isinstance(parsed.get("scenes"), list) else []
+    shots = _normalize_shots(parsed.get("shots"), node_name, description)
     normalized_scenes: list[dict[str, Any]] = []
 
     for raw_scene in scenes[:6]:
@@ -121,19 +316,44 @@ def build_video_spec(llm_text: str, node_name: str, description: str = "") -> di
             "duration_seconds": _coerce_duration(raw_scene.get("duration_seconds"), 8),
         })
 
+    if not shots and normalized_scenes:
+        shots = [
+            _legacy_scene_to_shot(scene, node_name, description, index)
+            for index, scene in enumerate(normalized_scenes)
+        ]
+
+    if not shots:
+        shots = _default_shots(node_name, description)
+
     if not normalized_scenes:
         normalized_scenes = _default_scenes(node_name, description)
+        if parsed.get("shots"):
+            normalized_scenes = [
+                {
+                    "heading": shot["heading"],
+                    "narration": shot["narration"],
+                    "visual": shot["teacher_cue"],
+                    "bullets": [step["content"] for step in shot["board_steps"]],
+                    "duration_seconds": shot["duration_seconds"],
+                }
+                for shot in shots
+            ]
 
-    duration_seconds = sum(scene["duration_seconds"] for scene in normalized_scenes)
+    duration_seconds = sum(shot["duration_seconds"] for shot in shots)
     return {
         "title": _coerce_text(parsed.get("title"), f"智径课堂：{node_name} 教学视频"),
         "subtitle": _coerce_text(parsed.get("subtitle"), f"基于知识图谱与强化学习的自适应学习系统 · {description or f'用一段短视频梳理 {node_name} 的核心脉络'}"),
+        "teaching_goal": _coerce_text(parsed.get("teaching_goal"), f"理解 {node_name} 的核心概念、关键步骤与应用方式"),
+        "hook": _coerce_text(parsed.get("hook"), f"{node_name} 为什么值得现在掌握？"),
+        "summary": _coerce_text(parsed.get("summary"), f"回顾 {node_name} 的关键结论，并把它连接到下一步练习。"),
+        "checkpoint_question": _coerce_text(parsed.get("checkpoint_question"), f"你能用自己的话说明 {node_name} 的关键步骤吗？"),
         "node_name": node_name,
         "description": description,
         "fps": 30,
         "width": 1280,
         "height": 720,
         "duration_seconds": duration_seconds,
+        "shots": shots,
         "scenes": normalized_scenes,
     }
 

@@ -700,6 +700,80 @@ def test_remotion_video_resource_renders_to_playable_media(tmp_path):
     assert calls[0][0][:3] == ["npm", "run", "render:resource-video"]
 
 
+def test_build_video_spec_normalizes_teacher_led_shots():
+    llm_text = json.dumps({
+        "title": "梯度下降老师讲解",
+        "subtitle": "用一次参数更新理解梯度下降",
+        "teaching_goal": "理解梯度下降如何沿着损失下降方向更新参数",
+        "hook": "为什么模型会自己变得更准？",
+        "shots": [
+            {
+                "type": "concept",
+                "heading": "先写出核心想法",
+                "narration": "我们先把梯度下降看成沿着坡度往低处走。",
+                "teacher_cue": "在白板左侧写下目标函数，在右侧标出下降方向。",
+                "board_steps": [
+                    {
+                        "label": "目标",
+                        "content": "让损失函数 J(theta) 变小",
+                        "note": "每次只走一小步",
+                        "kind": "definition",
+                    },
+                    {
+                        "label": "方向",
+                        "content": "沿负梯度方向更新参数",
+                        "kind": "formula",
+                    },
+                ],
+                "emphasis": ["损失函数", "负梯度"],
+                "duration_seconds": 14,
+            }
+        ],
+        "summary": "梯度下降就是按坡度信息逐步降低损失。",
+        "checkpoint_question": "如果学习率太大，参数更新会发生什么？",
+    }, ensure_ascii=False)
+
+    spec = build_video_spec(llm_text, node_name="梯度下降", description="机器学习中的参数优化方法")
+
+    assert spec["teaching_goal"] == "理解梯度下降如何沿着损失下降方向更新参数"
+    assert spec["hook"] == "为什么模型会自己变得更准？"
+    assert spec["summary"] == "梯度下降就是按坡度信息逐步降低损失。"
+    assert spec["checkpoint_question"] == "如果学习率太大，参数更新会发生什么？"
+    assert len(spec["shots"]) == 1
+    shot = spec["shots"][0]
+    assert shot["type"] == "concept"
+    assert shot["teacher_cue"].startswith("在白板左侧")
+    assert shot["emphasis"] == ["损失函数", "负梯度"]
+    assert shot["board_steps"][0]["label"] == "目标"
+    assert shot["board_steps"][1]["kind"] == "formula"
+    assert spec["duration_seconds"] == 14
+
+
+def test_build_video_spec_converts_legacy_scenes_to_teacher_led_shots():
+    llm_text = json.dumps({
+        "title": "旧格式视频",
+        "subtitle": "旧格式也要能播放",
+        "scenes": [
+            {
+                "heading": "拆开核心概念",
+                "narration": "先看定义，再看使用条件。",
+                "visual": "三栏结构图",
+                "bullets": ["定义", "条件", "误区"],
+                "duration_seconds": 10,
+            }
+        ],
+    }, ensure_ascii=False)
+
+    spec = build_video_spec(llm_text, node_name="进程调度", description="操作系统调度策略")
+
+    assert "shots" in spec
+    assert spec["shots"][0]["heading"] == "拆开核心概念"
+    assert spec["shots"][0]["type"] == "concept"
+    assert spec["shots"][0]["teacher_cue"] == "围绕三栏结构图逐步讲解。"
+    assert [step["content"] for step in spec["shots"][0]["board_steps"]] == ["定义", "条件", "误区"]
+    assert spec["shots"][0]["board_steps"][0]["kind"] == "definition"
+
+
 def test_build_video_spec_uses_defaults_without_placeholders():
     spec = build_video_spec(
         '{"scenes":[{"bullets":["??","  ","observe change"],"duration_seconds":6}]}',
