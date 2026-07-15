@@ -34,10 +34,55 @@ describe("teacher-led storyboard helpers", () => {
           emphasis: ["等待", "先服务谁"],
           duration_seconds: 12,
         },
+        {
+          type: "concept",
+          heading: "调度不是只追求快",
+          narration: "调度策略要同时考虑公平、效率和响应速度。",
+          teacher_cue: "把公平、效率、响应写成三列。",
+          board_steps: [
+            { label: "效率", content: "让 CPU 尽量少空闲", kind: "definition" },
+            { label: "公平", content: "不能让某些进程长期等待", kind: "warning" },
+          ],
+          emphasis: ["公平", "效率", "响应"],
+          duration_seconds: 12,
+        },
+        {
+          type: "example",
+          heading: "用短作业优先走一遍",
+          narration: "先处理预计运行时间短的进程，平均等待时间可能下降。",
+          teacher_cue: "写出 P1、P2、P3 的运行时间并排序。",
+          board_steps: [
+            { label: "输入", content: "P1=8 分钟，P2=2 分钟，P3=1 分钟", kind: "example" },
+            { label: "排序", content: "短作业优先：P3 → P2 → P1", kind: "step" },
+          ],
+          emphasis: ["短作业优先", "平均等待"],
+          duration_seconds: 12,
+        },
+        {
+          type: "summary",
+          heading: "收束到一个判断",
+          narration: "选择调度算法时，要说明目标，也要说明牺牲了什么。",
+          teacher_cue: "把三条结论勾选出来，最后留出自测问题。",
+          board_steps: [
+            { label: "结论", content: "调度算法是在不同指标之间做取舍", kind: "summary" },
+            { label: "自测", content: "短作业优先为什么可能不公平？", kind: "check" },
+          ],
+          emphasis: ["取舍", "自测"],
+          duration_seconds: 12,
+        },
       ],
     };
 
-    expect(normalizeVideoShots(spec)[0].teacher_cue).toContain("白板");
+    expect(spec.teaching_goal).toContain("权衡");
+    expect(spec.hook).toContain("CPU");
+    expect(spec.summary).toContain("公平");
+    expect(spec.checkpoint_question).toContain("短作业优先");
+
+    const shots = normalizeVideoShots(spec);
+
+    expect(shots.map((shot) => shot.type)).toEqual(["hook", "concept", "example", "summary"]);
+    expect(shots.every((shot) => shot.board_steps.length > 0)).toBe(true);
+    expect(shots[0].teacher_cue).toContain("白板");
   });
 
   it("converts legacy scenes into teacher-led shots", () => {
