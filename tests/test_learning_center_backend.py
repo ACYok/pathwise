@@ -785,6 +785,33 @@ def test_build_video_spec_converts_legacy_scenes_to_teacher_led_shots():
     assert spec["shots"][0]["board_steps"][0]["kind"] == "definition"
 
 
+def test_build_video_spec_preserves_prompt_allowed_check_board_step_kind():
+    llm_text = json.dumps({
+        "shots": [
+            {
+                "type": "summary",
+                "heading": "总结自测",
+                "narration": "最后用一个问题检查自己是否理解。",
+                "teacher_cue": "在白板右侧写下自测问题。",
+                "board_steps": [
+                    {
+                        "label": "自测",
+                        "content": "用自己的话复述关键步骤",
+                        "note": "检查是否真正理解",
+                        "kind": "check",
+                    }
+                ],
+                "emphasis": ["自测"],
+                "duration_seconds": 8,
+            }
+        ]
+    }, ensure_ascii=False)
+
+    spec = build_video_spec(llm_text, node_name="自测", description="检查理解")
+
+    assert spec["shots"][0]["board_steps"][0]["kind"] == "check"
+
+
 def test_build_video_spec_ignores_non_finite_durations():
     spec = build_video_spec(
         json.dumps({

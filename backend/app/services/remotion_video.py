@@ -30,7 +30,7 @@ _PLACEHOLDER_TEXTS = {
 }
 
 _SHOT_TYPES = {"hook", "concept", "example", "practice", "summary"}
-_BOARD_KINDS = {"definition", "formula", "example", "step", "warning", "summary"}
+_BOARD_KINDS = {"definition", "formula", "example", "warning", "check"}
 
 
 def _extract_json(text: str) -> dict[str, Any] | None:
