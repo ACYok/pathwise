@@ -38,6 +38,7 @@ async def tutor_stream(
                 answer_mode=req.answer_mode,
                 question_type=req.question_type,
                 modalities=req.modalities,
+                attachments=[item.model_dump() for item in req.attachments],
             ):
                 yield f"event: {event['event']}\ndata: {json.dumps(event['data'], ensure_ascii=False)}\n\n"
         except Exception as e:

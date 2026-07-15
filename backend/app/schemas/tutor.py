@@ -3,6 +3,15 @@
 from pydantic import BaseModel, Field
 
 
+class TutorAttachment(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    mime_type: str = Field(default="application/octet-stream", max_length=120)
+    modality: str | None = Field(default=None, max_length=30)
+    size: int | None = Field(default=None, ge=0)
+    content_text: str | None = Field(default=None, max_length=8000)
+    description: str | None = Field(default=None, max_length=1000)
+
+
 class TutorChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     course_id: int = Field(..., ge=1)
@@ -11,6 +20,7 @@ class TutorChatRequest(BaseModel):
     answer_mode: str | None = Field(default=None, max_length=30)
     question_type: str | None = Field(default=None, max_length=30)
     modalities: list[str] = Field(default_factory=list)
+    attachments: list[TutorAttachment] = Field(default_factory=list, max_length=4)
 
 
 class ConversationItem(BaseModel):

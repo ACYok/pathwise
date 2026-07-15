@@ -167,7 +167,7 @@ def build_socratic_reply_instruction(packet: dict) -> str:
 
 
 def _normalize_modalities(values: Iterable[str] | None) -> list[str]:
-    allowed = {"text", "diagram", "video", "code", "exercise", "interactive"}
+    allowed = {"text", "diagram", "video", "code", "exercise", "interactive", "image", "audio", "file"}
     normalized = []
     for value in values or []:
         text = str(value or "").strip()
@@ -211,6 +211,9 @@ def _build_socratic_guidance(question_type: str, modalities: list[str]) -> dict:
         "code": "代码实践",
         "exercise": "习题验证",
         "interactive": "互动课堂",
+        "image": "学生图片/截图",
+        "audio": "学生语音",
+        "file": "学生文件",
     }
     return {
         "style": "socratic",

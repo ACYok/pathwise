@@ -13,6 +13,11 @@ from app.models.student_profile import StudentProfile
 from app.prompts.tutor import TUTOR_SYSTEM_PROMPT, TUTOR_USER_PROMPT
 from app.services.knowledge import search_knowledge
 from app.services.llm import chat_stream
+from app.services.tutor_attachments import (
+    attachment_modalities,
+    build_tutor_attachment_context,
+    normalize_tutor_attachments,
+)
 from app.services.tutor_guidance import build_socratic_reply_instruction, build_tutor_guidance_packet
 
 logger = logging.getLogger(__name__)
@@ -28,6 +33,7 @@ async def tutor_chat_stream(
     answer_mode: str | None = None,
     question_type: str | None = None,
     modalities: list[str] | None = None,
+    attachments: list[dict] | None = None,
 ) -> AsyncIterator[dict]:
     """SSE 流式辅导对话。
 
@@ -75,8 +81,12 @@ async def tutor_chat_stream(
             except Exception:
                 node_context = f"正在学习节点 #{node_id}"
 
+    normalized_attachments = normalize_tutor_attachments(attachments)
+    attachment_context = build_tutor_attachment_context(normalized_attachments)
+    retrieval_query = f"{message}\n{attachment_context}" if attachment_context else message
+
     # 3. RAG 召回
-    chunks = search_knowledge(db, message, course_id=course_id, top_k=3)
+    chunks = search_knowledge(db, retrieval_query, course_id=course_id, top_k=3)
     chunk_context = ""
     sources = []
     if chunks:
@@ -96,6 +106,9 @@ async def tutor_chat_stream(
         requested_modalities.append("diagram")
     if answer_mode == "video" and "video" not in requested_modalities:
         requested_modalities.append("video")
+    for modality in attachment_modalities(normalized_attachments):
+        if modality not in requested_modalities:
+            requested_modalities.append(modality)
     if "text" not in requested_modalities:
         requested_modalities.insert(0, "text")
     guidance_packet = build_tutor_guidance_packet(
@@ -113,7 +126,9 @@ async def tutor_chat_stream(
     user_prompt = TUTOR_USER_PROMPT.format(
         profile_context=profile_context or "暂无画像信息",
         node_context=node_context,
-        chunk_context=chunk_context or "暂无相关教材内容",
+        chunk_context="\n\n".join(
+            item for item in [chunk_context or "暂无相关教材内容", attachment_context] if item
+        ),
         question=f"{message}\n\n## 辅导方式要求\n{build_socratic_reply_instruction(guidance_packet)}",
     )
 
@@ -125,7 +140,16 @@ async def tutor_chat_stream(
     messages.append({"role": "user", "content": user_prompt})
 
     # 5. 保存用户消息
-    _save_message(db, user_id, course_id, node_id, "user", message)
+    _save_message(
+        db,
+        user_id,
+        course_id,
+        node_id,
+        "user",
+        message,
+        context_json=json.dumps({"attachments": normalized_attachments}, ensure_ascii=False)
+        if normalized_attachments else None,
+    )
 
     # 6. 流式输出
     full_answer = ""
@@ -151,6 +175,7 @@ async def tutor_chat_stream(
             "guidance": guidance_packet["guidance"],
             "multimodal_cards": guidance_packet["multimodal_cards"],
             "case_evidence": guidance_packet["case_evidence"],
+            "input_attachments": normalized_attachments,
         }, ensure_ascii=False),
     )
 

@@ -5,10 +5,11 @@ import { ref, nextTick, onMounted, onBeforeUnmount, watch, computed } from "vue"
 import { message } from "ant-design-vue";
 import { useAuthStore } from "@/stores/auth";
 import { renderMarkdown } from "@/utils/markdown";
-import { streamTutorChat, getConversations, type ConversationItem } from "@/api/tutor";
+import { streamTutorChat, getConversations, type ConversationItem, type TutorAttachment } from "@/api/tutor";
+import { buildTutorAttachmentFromFile } from "@/lib/tutorAttachments";
 import { getCurrentPath, type PathNode } from "@/api/path";
 import { listCourses, type CourseItem } from "@/api/courses";
-import { BookOutlined } from "@ant-design/icons-vue";
+import { BookOutlined, UploadOutlined } from "@ant-design/icons-vue";
 
 const authStore = useAuthStore();
 
@@ -20,10 +21,13 @@ interface ChatMsg {
   role: string;
   content: string;
   sources?: { chunk_id: number; content: string; score: number }[];
+  attachments?: TutorAttachment[];
 }
 
 const chatList = ref<ChatMsg[]>([]);
 const inputText = ref("");
+const pendingAttachments = ref<TutorAttachment[]>([]);
+const fileInputRef = ref<HTMLInputElement | null>(null);
 const streaming = ref(false);
 const chatContainer = ref<HTMLElement | null>(null);
 const history = ref<{ role: string; content: string }[]>([]);
@@ -127,21 +131,23 @@ function selectNode(nodeId: number) {
 
 async function sendMessage() {
   const text = inputText.value.trim();
-  if (!text || streaming.value) return;
+  if ((!text && pendingAttachments.value.length === 0) || streaming.value) return;
   if (!selectedCourseId.value) {
     message.warning("请先选择课程");
     return;
   }
 
-  chatList.value.push({ role: "user", content: text });
+  const attachments = [...pendingAttachments.value];
+  chatList.value.push({ role: "user", content: text || "请根据我上传的附件进行辅导", attachments });
   inputText.value = "";
+  pendingAttachments.value = [];
   streaming.value = true;
 
   const assistantMsg: ChatMsg = { role: "assistant", content: "" };
   chatList.value.push(assistantMsg);
   scrollToBottom();
 
-  abortController.value = streamTutorChat(text, selectedCourseId.value, selectedNodeId.value, history.value, {
+  abortController.value = streamTutorChat(text || "请根据我上传的附件进行辅导", selectedCourseId.value, selectedNodeId.value, history.value, {
     onToken(token: string) {
       assistantMsg.content += token;
       scrollToBottom();
@@ -164,6 +170,9 @@ async function sendMessage() {
         chatList.value.pop();
       }
     },
+  }, {
+    modalities: Array.from(new Set(["text", ...attachments.map((item) => item.modality || "file")])),
+    attachments,
   });
 }
 
@@ -178,6 +187,36 @@ function toggleSources(idx: number) {
 function useQuickQuestion(q: string) {
   inputText.value = q;
   sendMessage();
+}
+
+async function onAttachmentSelected(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const files = Array.from(input.files || []);
+  input.value = "";
+  if (!files.length) return;
+  const remaining = Math.max(0, 4 - pendingAttachments.value.length);
+  if (!remaining) {
+    message.warning("一次最多上传 4 个附件");
+    return;
+  }
+  const attachments = await Promise.all(files.slice(0, remaining).map((file) => buildTutorAttachmentFromFile(file)));
+  pendingAttachments.value = [...pendingAttachments.value, ...attachments];
+  message.success(`已添加 ${attachments.length} 个附件`);
+}
+
+function removeAttachment(index: number) {
+  pendingAttachments.value.splice(index, 1);
+}
+
+function attachmentLabel(attachment: TutorAttachment) {
+  const labels: Record<string, string> = {
+    image: "图片",
+    audio: "语音",
+    video: "视频",
+    code: "代码",
+    file: "文件",
+  };
+  return labels[attachment.modality || "file"] || attachment.modality || "文件";
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -257,6 +296,11 @@ function stopStreaming() {
             <div class="msg-bubble">
               <div v-if="item.role === 'assistant'" v-html="renderMarkdown(item.content)"></div>
               <div v-else>{{ item.content }}</div>
+              <div v-if="item.role !== 'assistant' && item.attachments?.length" class="input-attachments">
+                <span v-for="attachment in item.attachments" :key="`${attachment.name}-${attachment.size}`">
+                  {{ attachment.name }} · {{ attachmentLabel(attachment) }}
+                </span>
+              </div>
 
               <!-- 引用来源 -->
               <div v-if="item.sources && item.sources.length > 0" class="sources-area">
@@ -284,11 +328,32 @@ function stopStreaming() {
 
       <!-- 输入区 -->
       <div class="input-bar">
+        <div v-if="pendingAttachments.length" class="pending-attachments">
+          <button
+            v-for="(attachment, index) in pendingAttachments"
+            :key="`${attachment.name}-${attachment.size}`"
+            type="button"
+            @click="removeAttachment(index)"
+          >
+            {{ attachment.name }} · {{ attachmentLabel(attachment) }} ×
+          </button>
+        </div>
         <div class="input-row">
+          <input
+            ref="fileInputRef"
+            type="file"
+            multiple
+            class="sr-only-file"
+            accept="image/*,audio/*,video/*,.txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.py,.js,.ts,.tsx,.vue,.sql,.pdf"
+            @change="onAttachmentSelected"
+          />
+          <a-button size="small" shape="circle" class="attach-btn" @click="fileInputRef?.click()">
+            <UploadOutlined />
+          </a-button>
           <a-textarea
             v-model:value="inputText"
             :disabled="false"
-            placeholder="输入你的问题..."
+            placeholder="输入问题，也可以上传截图、语音、视频或代码文件..."
             :rows="1"
             :auto-size="{ minRows: 1, maxRows: 4 }"
             class="input-field"
@@ -299,7 +364,7 @@ function stopStreaming() {
             type="primary"
             shape="circle"
             size="small"
-            :disabled="!inputText.trim()"
+            :disabled="!inputText.trim() && pendingAttachments.length === 0"
             @click="sendMessage"
             class="send-btn"
           >
@@ -491,6 +556,35 @@ function stopStreaming() {
   color: #fff;
 }
 
+.input-attachments,
+.pending-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.input-attachments span,
+.pending-attachments button {
+  min-height: 24px;
+  padding: 3px 8px;
+  border: 1px solid #d8def8;
+  border-radius: 6px;
+  color: #4659b5;
+  background: #f1f3ff;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.pending-attachments {
+  max-width: 800px;
+  margin: 0 auto 8px;
+}
+
+.pending-attachments button {
+  cursor: pointer;
+}
+
 /* 引用来源 */
 .sources-area {
   margin-top: 10px;
@@ -574,6 +668,21 @@ function stopStreaming() {
   max-width: 800px;
   margin: 0 auto;
   transition: border-color 0.2s;
+}
+
+.sr-only-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.attach-btn {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
 }
 
 .input-row:focus-within {

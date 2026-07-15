@@ -21,10 +21,12 @@ import {
 import { message } from "ant-design-vue";
 import {
   streamTutorChat,
+  type TutorAttachment,
   type TutorCaseEvidence,
   type TutorGuidance,
   type TutorMultimodalCard,
 } from "@/api/tutor";
+import { buildTutorAttachmentFromFile } from "@/lib/tutorAttachments";
 import { renderMarkdown } from "@/utils/markdown";
 import {
   clampFabPosition,
@@ -60,6 +62,7 @@ interface ChatMsg {
   guidance?: TutorGuidance;
   multimodalCards?: TutorMultimodalCard[];
   caseEvidence?: TutorCaseEvidence;
+  attachments?: TutorAttachment[];
 }
 
 const open = ref(false);
@@ -70,6 +73,9 @@ const chatBodyRef = ref<HTMLElement | null>(null);
 const showSources = ref<Set<number>>(new Set());
 const history = ref<{ role: string; content: string }[]>([]);
 const answerMode = ref<AnswerMode>("text");
+const pendingAttachments = ref<TutorAttachment[]>([]);
+const fileInputRef = ref<HTMLInputElement | null>(null);
+const fileInputAccept = ref("");
 const pendingAssessmentTutoringEvent = ref<AssessmentTutoringEvent | null>(null);
 let abortCtrl: AbortController | null = null;
 const FAB_STORAGE_KEY = "tutorAssistantFabPosition";
@@ -101,9 +107,11 @@ const answerModes = [
 ];
 
 const inputActions = [
-  { key: "image", label: "上传图片", icon: UploadOutlined },
-  { key: "voice", label: "语音输入", icon: AudioOutlined },
-  { key: "screenshot", label: "截图提问", icon: CameraOutlined },
+  { key: "image", label: "上传图片", icon: UploadOutlined, accept: "image/*" },
+  { key: "voice", label: "语音输入", icon: AudioOutlined, accept: "audio/*" },
+  { key: "screenshot", label: "截图提问", icon: CameraOutlined, accept: "image/*" },
+  { key: "video", label: "视频提问", icon: VideoCameraOutlined, accept: "video/*" },
+  { key: "file", label: "上传文件", icon: FileTextOutlined, accept: ".txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.py,.js,.ts,.tsx,.vue,.sql,.pdf" },
 ];
 
 const modalityLabels: Record<string, string> = {
@@ -113,6 +121,9 @@ const modalityLabels: Record<string, string> = {
   code: "代码实践",
   exercise: "习题验证",
   interactive: "互动课堂",
+  image: "学生图片",
+  audio: "学生语音",
+  file: "学生文件",
 };
 
 const resourceTypeLabels: Record<string, string> = {
@@ -327,6 +338,9 @@ function getRequestedModalities() {
   const base = ["text"];
   if (answerMode.value === "diagram") base.push("diagram");
   if (answerMode.value === "video") base.push("video");
+  pendingAttachments.value.forEach((item) => {
+    if (item.modality) base.push(item.modality);
+  });
   base.push("exercise", "interactive");
   return Array.from(new Set(base));
 }
@@ -356,13 +370,14 @@ function getCardPreview(card: TutorMultimodalCard) {
 
 function sendTutorMessage(text: string, requestText = buildTutorRequest(text)) {
   const displayText = text.trim();
-  if (!displayText || streaming.value) return false;
+  if ((!displayText && pendingAttachments.value.length === 0) || streaming.value) return false;
   if (!props.courseId) {
     message.error("请先选择课程或进入课程学习页面");
     return false;
   }
 
-  chatList.value.push({ role: "user", content: displayText });
+  const attachments = [...pendingAttachments.value];
+  chatList.value.push({ role: "user", content: displayText || "请根据我上传的附件进行辅导", attachments });
   streaming.value = true;
 
   const assistantMsg: ChatMsg = { role: "assistant", content: "", question: displayText, mode: answerMode.value };
@@ -404,7 +419,9 @@ function sendTutorMessage(text: string, requestText = buildTutorRequest(text)) {
   }, {
     answerMode: answerMode.value,
     modalities: getRequestedModalities(),
+    attachments,
   });
+  pendingAttachments.value = [];
 
   return true;
 }
@@ -440,8 +457,31 @@ function useSuggestedPrompt(prompt: string) {
   nextTick(() => scrollToBottom());
 }
 
-function handleInputAction(label: string) {
-  message.info(`${label}能力将结合多模态模型接入；你也可以先用文字描述图片、语音或截图中的问题。`);
+function handleInputAction(item: { label: string; accept: string }) {
+  fileInputAccept.value = item.accept;
+  nextTick(() => fileInputRef.value?.click());
+}
+
+async function onAttachmentSelected(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const files = Array.from(input.files || []);
+  input.value = "";
+  if (!files.length) return;
+
+  const remaining = Math.max(0, 4 - pendingAttachments.value.length);
+  if (!remaining) {
+    message.warning("一次最多上传 4 个附件");
+    return;
+  }
+
+  const selected = files.slice(0, remaining);
+  const attachments = await Promise.all(selected.map((file) => buildTutorAttachmentFromFile(file)));
+  pendingAttachments.value = [...pendingAttachments.value, ...attachments];
+  message.success(`已添加 ${attachments.length} 个附件`);
+}
+
+function removeAttachment(index: number) {
+  pendingAttachments.value.splice(index, 1);
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -541,12 +581,20 @@ onBeforeUnmount(() => {
             :key="item.key"
             type="button"
             :disabled="streaming"
-            @click="handleInputAction(item.label)"
+            @click="handleInputAction(item)"
           >
             <component :is="item.icon" />
             <span>{{ item.label }}</span>
           </button>
         </div>
+        <input
+          ref="fileInputRef"
+          type="file"
+          multiple
+          class="sr-only-file"
+          :accept="fileInputAccept"
+          @change="onAttachmentSelected"
+        />
 
         <div ref="chatBodyRef" class="tutor-body">
           <div
@@ -561,6 +609,11 @@ onBeforeUnmount(() => {
             <div class="msg-bubble">
               <div v-if="item.role === 'assistant'" class="msg-content" v-html="renderMarkdown(item.content)"></div>
               <div v-else class="msg-content-plain">{{ item.content }}</div>
+              <div v-if="item.role !== 'assistant' && item.attachments?.length" class="input-attachments">
+                <span v-for="attachment in item.attachments" :key="`${attachment.name}-${attachment.size}`">
+                  {{ attachment.name }} · {{ modalityLabels[attachment.modality || 'file'] || attachment.modality || '文件' }}
+                </span>
+              </div>
 
               <div v-if="item.guidance" class="guidance-panel">
                 <div class="guidance-head">
@@ -664,7 +717,7 @@ onBeforeUnmount(() => {
           <div class="mode-pill">{{ modeLabel }}</div>
           <a-textarea
             v-model:value="inputText"
-            placeholder="输入你在学习中遇到的问题..."
+            placeholder="输入问题，也可以上传截图、语音、视频或代码文件..."
             :rows="1"
             :auto-size="{ minRows: 1, maxRows: 3 }"
             class="tutor-input"
@@ -675,7 +728,7 @@ onBeforeUnmount(() => {
             type="primary"
             shape="circle"
             size="small"
-            :disabled="!inputText.trim()"
+            :disabled="!inputText.trim() && pendingAttachments.length === 0"
             @click="sendMessage"
           >
             <SendOutlined />
@@ -684,6 +737,16 @@ onBeforeUnmount(() => {
             <CloseOutlined />
           </a-button>
         </footer>
+        <div v-if="pendingAttachments.length" class="pending-attachments">
+          <button
+            v-for="(attachment, index) in pendingAttachments"
+            :key="`${attachment.name}-${attachment.size}`"
+            type="button"
+            @click="removeAttachment(index)"
+          >
+            {{ attachment.name }} · {{ modalityLabels[attachment.modality || 'file'] || attachment.modality || '文件' }} ×
+          </button>
+        </div>
       </section>
     </div>
   </Teleport>
@@ -931,6 +994,14 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 
+.sr-only-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .tutor-body {
   flex: 1;
   min-height: 0;
@@ -998,6 +1069,37 @@ onBeforeUnmount(() => {
 .msg-content :deep(ul), .msg-content :deep(ol) { margin: 5px 0; padding-left: 18px; }
 .msg-content :deep(blockquote) { margin: 7px 0; padding-left: 9px; color: #66736c; border-left: 3px solid #176a47; }
 .msg-content-plain { white-space: pre-wrap; }
+
+.input-attachments,
+.pending-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.input-attachments span,
+.pending-attachments button {
+  min-height: 24px;
+  padding: 3px 8px;
+  border: 1px solid #cfe4d8;
+  border-radius: 5px;
+  color: #245f43;
+  background: #edf8f1;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.pending-attachments {
+  margin-top: 0;
+  padding: 0 14px 10px;
+  border-top: 1px solid #e4ebe7;
+  background: #fff;
+}
+
+.pending-attachments button {
+  cursor: pointer;
+}
 
 .guidance-panel {
   margin-top: 10px;

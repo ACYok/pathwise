@@ -61,10 +61,20 @@ export interface TutorCaseEvidence {
   };
 }
 
+export interface TutorAttachment {
+  name: string;
+  mime_type: string;
+  modality?: "image" | "audio" | "video" | "file" | "code" | string | null;
+  size?: number | null;
+  content_text?: string;
+  description?: string;
+}
+
 export interface TutorChatOptions {
   answerMode?: "text" | "diagram" | "video";
   questionType?: string;
   modalities?: string[];
+  attachments?: TutorAttachment[];
 }
 
 export interface ConversationItem {
@@ -104,6 +114,7 @@ export function streamTutorChat(
       answer_mode: options.answerMode,
       question_type: options.questionType,
       modalities: options.modalities || [],
+      attachments: options.attachments || [],
     }),
     signal: controller.signal,
   })
