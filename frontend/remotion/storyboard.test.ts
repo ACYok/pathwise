@@ -7,6 +7,39 @@ import {
 } from "./storyboard";
 
 describe("teacher-led storyboard helpers", () => {
+  it("accepts a teacher-led default spec with shots", () => {
+    const spec: VideoSpec = {
+      title: "智径课堂：进程调度",
+      subtitle: "像老师讲课一样理解调度策略",
+      node_name: "进程调度",
+      description: "操作系统中的 CPU 分配策略",
+      teaching_goal: "理解调度为什么需要权衡等待时间和响应时间",
+      hook: "为什么有的程序会一直等不到 CPU？",
+      summary: "调度算法是在公平、效率和响应之间做权衡。",
+      checkpoint_question: "短作业优先可能造成什么问题？",
+      fps: 30,
+      width: 1280,
+      height: 720,
+      duration_seconds: 48,
+      shots: [
+        {
+          type: "hook",
+          heading: "先看一个排队问题",
+          narration: "把 CPU 想象成一个只能服务一个人的窗口。",
+          teacher_cue: "在白板左侧画出等待队列。",
+          board_steps: [
+            { label: "场景", content: "多个进程同时等待 CPU", kind: "definition" },
+            { label: "问题", content: "先服务谁会影响整体体验", kind: "warning" },
+          ],
+          emphasis: ["等待", "先服务谁"],
+          duration_seconds: 12,
+        },
+      ],
+    };
+
+    expect(normalizeVideoShots(spec)[0].teacher_cue).toContain("白板");
+  });
+
   it("converts legacy scenes into teacher-led shots", () => {
     const spec: VideoSpec = {
       title: "旧格式",
