@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from urllib import error, request
 
+from app.core.config import settings
+
 
 def _openmaic_error_message(result: dict) -> str:
     for key in ("error", "message", "details"):
@@ -125,8 +127,8 @@ def _build_generate_classroom_payload(spec: dict) -> dict:
 
 
 class OpenmaicClient:
-    def __init__(self, base_url: str = "http://localhost:3000", timeout: float = 30.0):
-        self.base_url = base_url.rstrip("/")
+    def __init__(self, base_url: str | None = None, timeout: float = 30.0):
+        self.base_url = (base_url or settings.openmaic_base_url).rstrip("/")
         self.timeout = timeout
 
     def _request_json(self, method: str, path: str, payload: dict | None = None) -> dict:

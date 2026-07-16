@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode
 from app.models.resource import ResourceItem
 from app.models.student_profile import Course, StudentProfile
+from app.core.config import settings
 from app.services.openmaic_client import OpenmaicClient
 from app.services.resource import (
     OPENMAIC_CLASSROOM_RESOURCE_TYPE,
@@ -247,8 +248,10 @@ def _extract_classroom_url(result: dict, classroom_id: str) -> str:
         or ""
     )
     if url:
-        return url
-    return f"http://localhost:3000/classroom/{classroom_id}" if classroom_id else ""
+        if url.startswith(("http://", "https://")):
+            return url
+        return f"{settings.openmaic_public_base_url.rstrip('/')}/{url.lstrip('/')}"
+    return f"{settings.openmaic_public_base_url.rstrip('/')}/classroom/{classroom_id}" if classroom_id else ""
 
 
 def _extract_scenes_count(result: dict) -> int | None:

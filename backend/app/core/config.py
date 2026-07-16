@@ -5,6 +5,7 @@ class Settings(BaseSettings):
     # Application
     app_env: str = "development"
     app_secret_key: str = "change-me"
+    cors_origins: str = "http://localhost:5173,http://localhost:3000"
 
     # JWT
     jwt_secret_key: str = "jwt-secret-change-me"
@@ -57,12 +58,23 @@ class Settings(BaseSettings):
     mineru_api_token: str = ""
     mineru_base_url: str = "https://api.mineru.com"
 
+    # OpenMAIC
+    # The backend uses the internal URL inside Docker, while generated resource
+    # metadata should store the public browser URL.
+    openmaic_base_url: str = "http://localhost:3000"
+    openmaic_public_base_url: str = "http://localhost:3000"
+
     @property
     def database_url(self) -> str:
         return (
             f"mysql+pymysql://{self.mysql_user}:{self.mysql_password}"
             f"@{self.mysql_host}:{self.mysql_port}/{self.mysql_database}"
         )
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        origins = [origin.strip() for origin in self.cors_origins.split(",")]
+        return [origin for origin in origins if origin]
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
 

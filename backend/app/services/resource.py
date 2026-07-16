@@ -19,6 +19,7 @@ from app.agents.resource_agents import (
 )
 from app.agents.base import AgentInput
 from app.agents.resource_quality_evaluator import ResourceQualityEvaluatorAgent
+from app.core.config import settings
 from app.core.database import SessionLocal
 from app.models.resource import ResourceTask, ResourceItem
 from app.models.assessment import FeedbackEvent, ResourceLearningEvent
@@ -41,7 +42,7 @@ AGENT_CLASSES = {
 
 OPENMAIC_CLASSROOM_RESOURCE_TYPE = "openmaic_classroom"
 AUXILIARY_RESOURCE_TYPES = {OPENMAIC_CLASSROOM_RESOURCE_TYPE}
-OPENMAIC_CLASSROOM_BASE_URL = "http://localhost:3000"
+OPENMAIC_CLASSROOM_BASE_URL = settings.openmaic_public_base_url.rstrip("/")
 OPENMAIC_CLASSROOM_DATA_DIR = Path(__file__).resolve().parents[3] / "OpenMAIC" / "data" / "classrooms"
 
 STALE_PENDING_RESOURCE_TASK_AFTER = timedelta(minutes=1)
