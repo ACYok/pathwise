@@ -1,5 +1,8 @@
 FROM node:22-alpine AS builder
 
+RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories
+RUN npm config set registry https://registry.npmmirror.com
+
 WORKDIR /app
 
 ARG VITE_OPENMAIC_PUBLIC_BASE_URL=http://localhost:3000
