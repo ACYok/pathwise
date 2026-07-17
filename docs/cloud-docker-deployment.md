@@ -24,6 +24,9 @@ cp .env.prod.example .env.prod
    - 把 `classroom.example.com` 改成课堂域名。
    - 替换 `APP_SECRET_KEY`、`JWT_SECRET_KEY`、MySQL、Neo4j、MinIO 密码。
    - 填入 `DEEPSEEK_API_KEY`，如需资源质量评估再填 `RESOURCE_EVAL_API_KEY`。
+   - `OPENMAIC_BASE_URL` 保持容器内地址 `http://openmaic:3000`。
+   - `OPENMAIC_PUBLIC_BASE_URL` 填浏览器可访问的课堂地址，例如 `http://服务器IP:3000` 或 `https://classroom.example.com`。
+   - `OPENMAIC_ALLOWED_FRAME_ANCESTORS` 填主学习系统地址，例如 `http://服务器IP` 或 `https://app.example.com`，用于允许主应用 iframe 嵌入课堂。
 
 3. 修改 `deploy/nginx.conf`：
    - 将两个 `server_name` 改成真实域名。
@@ -53,6 +56,24 @@ curl http://classroom.example.com
 
 - `http://app.example.com`
 - `http://classroom.example.com`
+
+## 重新部署范围
+
+修复前后端或 OpenMAIC 代码后，优先只重建业务服务：
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build frontend backend openmaic nginx
+```
+
+一般不用重新部署或重建这些基础服务：`mysql`、`redis`、`neo4j`、`etcd`、`minio`、`milvus`。也不要删除这些持久化卷：`mysql-data`、`redis-data`、`neo4j-data`、`neo4j-logs`、`etcd-data`、`minio-data`、`milvus-data`、`backend-storage`、`openmaic-data`。
+
+部署前先在服务器查询当前状态：
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.prod ps
+docker compose -f docker-compose.prod.yml --env-file .env.prod config --services
+docker volume ls
+```
 
 ## 生产注意事项
 

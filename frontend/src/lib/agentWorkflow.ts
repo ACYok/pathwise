@@ -9,6 +9,7 @@ export const EXECUTABLE_AGENT_IDS = new Set([
   'mindmap_generator',
   'code_generator',
   'video_generator',
+  'resource_quality_evaluator',
   'node_evaluator',
   'reinforcer',
   'path_adjuster',
@@ -118,6 +119,18 @@ const TOOL_META: Record<string, WorkflowItemMeta> = {
   video_metadata_normalizer: {
     label: '视频元数据整理器',
     description: '整理视频地址、时长和资源关联信息。',
+  },
+  external_llm_evaluator: {
+    label: '外部质检模型',
+    description: '调用独立评估模型，对生成资源进行二次审查。',
+  },
+  quality_rubric: {
+    label: '质量评分量表',
+    description: '按事实依据、知识匹配、个性化、格式规范和学习价值进行评分。',
+  },
+  hallucination_risk_checker: {
+    label: '幻觉风险审查器',
+    description: '检查资源内容是否存在缺少教材依据、概念偏差或不可靠表述。',
   },
   llm_learning_evaluator: {
     label: '学习效果评估器',
@@ -241,6 +254,10 @@ const MEMORY_META: Record<string, WorkflowItemMeta> = {
   video_specs: {
     label: '视频规格',
     description: '视频模板、分镜和渲染参数。',
+  },
+  quality_evaluation_reports: {
+    label: '质量评估报告',
+    description: '资源质量评分、幻觉风险、缺失知识点和修改建议。',
   },
   assessment_history: {
     label: '评估历史',

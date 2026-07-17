@@ -82,6 +82,7 @@ services:
       DEEPSEEK_MODELS: ${OPENMAIC_DEEPSEEK_MODELS:-deepseek-chat}
       ACCESS_CODE: ${OPENMAIC_ACCESS_CODE:-}
       ALLOW_PRIVATE_NETWORK: ${OPENMAIC_ALLOW_PRIVATE_NETWORK:-false}
+      ALLOWED_FRAME_ANCESTORS: ${OPENMAIC_ALLOWED_FRAME_ANCESTORS:-}
     volumes:
       - openmaic-data:/app/data
     restart: unless-stopped

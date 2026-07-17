@@ -11,6 +11,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.core.config import settings
 from app.core.database import Base
 from app.models.learning_path import LearningPath, LearningPathNode
 from app.models.resource import ResourceItem
@@ -393,6 +394,38 @@ def test_get_personalized_classroom_status_saves_nested_camel_case_openmaic_resu
     assert saved.metadata_json["classroom_id"] == "cls-1"
     assert saved.metadata_json["classroom_url"] == "http://openmaic/classroom/cls-1"
     assert saved.metadata_json["scenes_count"] == 4
+
+
+def test_get_personalized_classroom_status_rewrites_internal_openmaic_url_to_public_origin(monkeypatch):
+    monkeypatch.setattr(settings, "openmaic_base_url", "http://openmaic:3000")
+    monkeypatch.setattr(settings, "openmaic_public_base_url", "http://121.41.122.116:3000")
+    CLASSROOM_RUNS.clear()
+    client = FakeOpenmaicClient(start_result={"job_id": "job-public-url"})
+    with _new_db() as db:
+        _seed_classroom_inputs(db)
+        start = start_personalized_classroom_generation(
+            db,
+            user_id=7,
+            course_id=2,
+            knowledge_node_id="linear-regression",
+            node_name="Linear Regression",
+            force_regenerate=True,
+            client=client,
+        )
+        client.status_result = {
+            "status": "succeeded",
+            "classroom_id": "classroom-public",
+            "classroom_url": "http://openmaic:3000/classroom/classroom-public",
+            "scenes_count": 2,
+        }
+
+        result = get_personalized_classroom_status(db, start["run_id"], user_id=7, client=client)
+        saved = db.get(ResourceItem, result["resource_id"])
+
+    assert result["status"] == "ready"
+    assert result["classroom_url"] == "http://121.41.122.116:3000/classroom/classroom-public"
+    assert saved.content == "http://121.41.122.116:3000/classroom/classroom-public"
+    assert saved.metadata_json["classroom_url"] == "http://121.41.122.116:3000/classroom/classroom-public"
 
 
 def test_get_personalized_classroom_status_recovers_run_from_token_after_restart():

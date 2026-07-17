@@ -47,6 +47,7 @@ describe('agentWorkflow', () => {
   it('separates executable agents from orchestration service stages', () => {
     expect(agentNodeKind('doc_generator')).toBe('executable')
     expect(agentNodeKind('path_planner')).toBe('executable')
+    expect(agentNodeKind('resource_quality_evaluator')).toBe('executable')
     expect(agentNodeKind('knowledge_graph')).toBe('orchestration')
     expect(agentNodeKind('profile_builder')).toBe('orchestration')
   })
@@ -57,5 +58,9 @@ describe('agentWorkflow', () => {
     expect(toolMeta('course_graph_loader').description).toContain('知识点')
     expect(memoryMeta('resource_generation_history').label).toBe('资源生成历史')
     expect(memoryMeta('resource_generation_history').description).toContain('生成')
+    expect(toolMeta('external_llm_evaluator').label).toBe('外部质检模型')
+    expect(toolMeta('quality_rubric').description).toContain('评分')
+    expect(toolMeta('hallucination_risk_checker').label).toBe('幻觉风险审查器')
+    expect(memoryMeta('quality_evaluation_reports').label).toBe('质量评估报告')
   })
 })

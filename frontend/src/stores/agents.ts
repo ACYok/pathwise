@@ -61,6 +61,8 @@ export const useAgentStore = defineStore('agents', () => {
       message: event.message,
       last_event_time: event.timestamp,
       event_type: event.event_type,
+      tools: existing?.tools,
+      memory: existing?.memory,
       run_id: event.run_id,
     })
 

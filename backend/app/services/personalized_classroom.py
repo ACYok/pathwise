@@ -8,6 +8,7 @@ import json
 import re
 import time
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -249,9 +250,21 @@ def _extract_classroom_url(result: dict, classroom_id: str) -> str:
     )
     if url:
         if url.startswith(("http://", "https://")):
-            return url
+            return _rewrite_internal_openmaic_url(url)
         return f"{settings.openmaic_public_base_url.rstrip('/')}/{url.lstrip('/')}"
     return f"{settings.openmaic_public_base_url.rstrip('/')}/classroom/{classroom_id}" if classroom_id else ""
+
+
+def _rewrite_internal_openmaic_url(url: str) -> str:
+    internal = urlsplit(settings.openmaic_base_url.rstrip("/"))
+    current = urlsplit(url)
+    if (
+        current.scheme == internal.scheme
+        and current.netloc == internal.netloc
+    ):
+        public = urlsplit(settings.openmaic_public_base_url.rstrip("/"))
+        return urlunsplit((public.scheme, public.netloc, current.path, current.query, current.fragment))
+    return url
 
 
 def _extract_scenes_count(result: dict) -> int | None:

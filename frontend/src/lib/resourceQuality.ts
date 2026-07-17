@@ -39,12 +39,18 @@ const RISK_LABELS: Record<string, string> = {
   medium: "中",
   high: "高",
   unknown: "未知",
+  none: "未发现明显风险",
+  review: "需复核",
 };
 
 const DIMENSION_LABELS: Record<string, string> = {
   accuracy: "准确性",
   completeness: "完整性",
+  factual_grounding: "事实依据",
+  knowledge_alignment: "知识点匹配",
   personalization: "个性化匹配",
+  format_validity: "格式规范",
+  learning_value: "学习价值",
   pedagogy: "教学设计",
   clarity: "表达清晰",
   usability: "可用性",
@@ -92,6 +98,11 @@ function evaluationSummary(evaluation: Record<string, unknown>) {
 }
 
 function hallucinationRisk(evaluation: Record<string, unknown>, metadata: Record<string, unknown>) {
+  const risks = evaluation.hallucination_risks;
+  if (Array.isArray(risks)) {
+    if (risks.length === 0) return RISK_LABELS.none;
+    return RISK_LABELS.review;
+  }
   const risk = String(evaluation.hallucination_risk || metadata.hallucination_risk || "unknown");
   return RISK_LABELS[risk] || risk;
 }
