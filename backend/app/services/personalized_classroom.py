@@ -8,7 +8,6 @@ import json
 import re
 import time
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -20,6 +19,7 @@ from app.core.config import settings
 from app.services.openmaic_client import OpenmaicClient
 from app.services.resource import (
     OPENMAIC_CLASSROOM_RESOURCE_TYPE,
+    normalize_openmaic_classroom_url,
     record_resource_learning_event,
     save_openmaic_classroom_resource,
 )
@@ -136,7 +136,11 @@ def _find_existing_classroom_resource(
 
 def _classroom_url_from_resource(resource: ResourceItem) -> str | None:
     metadata = resource.metadata_json if isinstance(resource.metadata_json, dict) else {}
-    return metadata.get("classroom_url") or resource.content
+    classroom_id = str(metadata.get("classroom_id") or "").strip()
+    return normalize_openmaic_classroom_url(
+        str(metadata.get("classroom_url") or resource.content or ""),
+        classroom_id,
+    )
 
 
 def _resource_bundle(resources: list[ResourceItem]) -> dict:
@@ -256,15 +260,7 @@ def _extract_classroom_url(result: dict, classroom_id: str) -> str:
 
 
 def _rewrite_internal_openmaic_url(url: str) -> str:
-    internal = urlsplit(settings.openmaic_base_url.rstrip("/"))
-    current = urlsplit(url)
-    if (
-        current.scheme == internal.scheme
-        and current.netloc == internal.netloc
-    ):
-        public = urlsplit(settings.openmaic_public_base_url.rstrip("/"))
-        return urlunsplit((public.scheme, public.netloc, current.path, current.query, current.fragment))
-    return url
+    return normalize_openmaic_classroom_url(url)
 
 
 def _extract_scenes_count(result: dict) -> int | None:

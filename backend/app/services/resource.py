@@ -6,6 +6,7 @@ import logging
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
@@ -44,9 +45,35 @@ OPENMAIC_CLASSROOM_RESOURCE_TYPE = "openmaic_classroom"
 AUXILIARY_RESOURCE_TYPES = {OPENMAIC_CLASSROOM_RESOURCE_TYPE}
 OPENMAIC_CLASSROOM_BASE_URL = settings.openmaic_public_base_url.rstrip("/")
 OPENMAIC_CLASSROOM_DATA_DIR = Path(__file__).resolve().parents[3] / "OpenMAIC" / "data" / "classrooms"
+INTERNAL_OPENMAIC_HOSTS = {"openmaic", "localhost", "127.0.0.1", "0.0.0.0"}
 
 STALE_PENDING_RESOURCE_TASK_AFTER = timedelta(minutes=1)
 STALE_RUNNING_RESOURCE_TASK_AFTER = timedelta(minutes=10)
+
+
+def normalize_openmaic_classroom_url(url: str | None, classroom_id: str | None = None) -> str:
+    raw_url = (url or "").strip()
+    public_base = settings.openmaic_public_base_url.rstrip("/")
+    if not raw_url:
+        return f"{public_base}/classroom/{classroom_id}" if classroom_id else ""
+
+    if raw_url.startswith("/"):
+        return f"{public_base}/{raw_url.lstrip('/')}"
+
+    current = urlsplit(raw_url)
+    if not current.scheme or not current.netloc:
+        return f"{public_base}/{raw_url.lstrip('/')}"
+
+    internal = urlsplit(settings.openmaic_base_url.rstrip("/"))
+    is_configured_internal = (
+        current.scheme == internal.scheme
+        and current.netloc == internal.netloc
+    )
+    is_common_internal = current.hostname in INTERNAL_OPENMAIC_HOSTS and (not current.port or current.port == 3000)
+    if is_configured_internal or is_common_internal:
+        public = urlsplit(public_base)
+        return urlunsplit((public.scheme, public.netloc, current.path, current.query, current.fragment))
+    return raw_url
 
 
 async def evaluate_resource_quality(
@@ -584,15 +611,29 @@ def trigger_resource_generation(
 
 
 def _serialize_resource_item(item: ResourceItem, resource_filter: dict | None = None) -> dict:
+    content = item.content
+    metadata_json = item.metadata_json
+    if item.resource_type == OPENMAIC_CLASSROOM_RESOURCE_TYPE:
+        metadata = dict(item.metadata_json or {}) if isinstance(item.metadata_json, dict) else {}
+        classroom_id = str(metadata.get("classroom_id") or "").strip()
+        classroom_url = normalize_openmaic_classroom_url(
+            str(metadata.get("classroom_url") or content or ""),
+            classroom_id,
+        )
+        if classroom_url:
+            content = classroom_url
+            metadata["classroom_url"] = classroom_url
+        metadata_json = metadata
+
     data = {
         "id": item.id,
         "user_id": item.user_id,
         "knowledge_node_id": item.knowledge_node_id,
         "resource_type": item.resource_type,
         "title": item.title,
-        "content": item.content,
+        "content": content,
         "file_path": item.file_path,
-        "metadata_json": item.metadata_json,
+        "metadata_json": metadata_json,
         "difficulty": item.difficulty,
         "source_model": item.source_model,
         "created_at": item.created_at.isoformat() if item.created_at else None,
@@ -727,10 +768,17 @@ def _clone_openmaic_classroom_resource_for_node(
     node_name: str | None,
 ) -> ResourceItem:
     metadata = dict(source.metadata_json or {})
+    classroom_id = str(metadata.get("classroom_id") or _openmaic_resource_classroom_id(source)).strip()
+    classroom_url = normalize_openmaic_classroom_url(
+        str(metadata.get("classroom_url") or source.content or ""),
+        classroom_id,
+    )
     metadata.update({
         "user_id": user_id,
         "node_name": node_name or metadata.get("node_name") or knowledge_node_id,
         "knowledge_node_id": knowledge_node_id,
+        "classroom_id": classroom_id or metadata.get("classroom_id"),
+        "classroom_url": classroom_url or metadata.get("classroom_url"),
         "reused_from_resource_id": source.id,
     })
     resource = ResourceItem(
@@ -740,7 +788,7 @@ def _clone_openmaic_classroom_resource_for_node(
         course_id=course_id,
         resource_type=OPENMAIC_CLASSROOM_RESOURCE_TYPE,
         title=f"{node_name or knowledge_node_id} 智径互动课堂",
-        content=source.content,
+        content=classroom_url or source.content,
         file_path=source.file_path,
         metadata_json=metadata,
         difficulty=source.difficulty,
@@ -967,6 +1015,7 @@ def save_openmaic_classroom_resource(
     extra_metadata: dict | None = None,
 ) -> dict:
     """Persist the OpenMAIC classroom index as a normal node resource."""
+    classroom_url = normalize_openmaic_classroom_url(classroom_url, classroom_id)
     existing_items = db.execute(
         select(ResourceItem)
         .where(
