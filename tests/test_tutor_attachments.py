@@ -42,3 +42,19 @@ def test_normalize_tutor_attachments_limits_count_and_text_size():
     assert len(attachments) == 4
     assert len(attachments[0]["content_text"]) <= 4003
 
+
+def test_normalize_tutor_attachments_preserves_safe_image_data_url_and_vision_summary():
+    attachments = normalize_tutor_attachments([
+        {
+            "name": "question.png",
+            "mime_type": "image/png",
+            "image_data_url": "data:image/png;base64,aW1hZ2U=",
+            "vision_summary": "图中展示了一道梯度下降损失曲线题。",
+        }
+    ])
+
+    assert attachments[0]["modality"] == "image"
+    assert attachments[0]["image_data_url"] == "data:image/png;base64,aW1hZ2U="
+    context = build_tutor_attachment_context(attachments)
+    assert "图像识别" in context
+    assert "梯度下降损失曲线" in context

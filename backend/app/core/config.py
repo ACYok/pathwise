@@ -51,6 +51,16 @@ class Settings(BaseSettings):
     resource_eval_timeout_seconds: float = 30.0
     resource_eval_thinking_type: str = "disabled"
 
+    # Intelligent tutor multimodal services
+    tutor_vision_api_key: str = ""
+    tutor_vision_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    tutor_vision_model: str = "qwen3.7-plus"
+    tutor_vision_timeout_seconds: float = 30.0
+    tutor_image_api_key: str = ""
+    tutor_image_base_url: str = "https://dashscope.aliyuncs.com"
+    tutor_image_model: str = "qwen-image-2.0-pro"
+    tutor_image_timeout_seconds: float = 60.0
+
     # HuggingFace
     hf_endpoint: str = ""
 

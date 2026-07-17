@@ -20,9 +20,11 @@ import {
 } from "@ant-design/icons-vue";
 import { message } from "ant-design-vue";
 import {
+  generateTutorImage,
   streamTutorChat,
   type TutorAttachment,
   type TutorCaseEvidence,
+  type TutorGeneratedImage,
   type TutorGuidance,
   type TutorMultimodalCard,
 } from "@/api/tutor";
@@ -63,6 +65,8 @@ interface ChatMsg {
   multimodalCards?: TutorMultimodalCard[];
   caseEvidence?: TutorCaseEvidence;
   attachments?: TutorAttachment[];
+  generatedImages?: TutorGeneratedImage[];
+  generatingImage?: boolean;
 }
 
 const open = ref(false);
@@ -368,6 +372,41 @@ function getCardPreview(card: TutorMultimodalCard) {
   return card.preview_text || card.summary;
 }
 
+function buildGeneratedImagePrompt(item: ChatMsg) {
+  const question = item.question || lastUserQuestion.value;
+  const answer = item.content.replace(/\s+/g, " ").slice(0, 1200);
+  return [
+    "请生成一张适合机器学习课程智能辅导的教学配图。",
+    "画面要清晰、信息密度适中，适合嵌入学习对话。",
+    `当前学习上下文：${props.contextLabel || props.nodeName || "课程学习"}`,
+    `学生问题：${question}`,
+    `导师讲解摘要：${answer}`,
+    "请避免无意义装饰，优先呈现概念关系、公式直觉、图表或步骤结构。",
+  ].join("\n");
+}
+
+async function generateImageForMessage(item: ChatMsg) {
+  if (!props.courseId || item.generatingImage || !item.content.trim()) return;
+  item.generatingImage = true;
+  try {
+    const image = await generateTutorImage({
+      prompt: buildGeneratedImagePrompt(item),
+      course_id: props.courseId,
+      node_id: props.nodeId,
+      width: 1024,
+      height: 576,
+    });
+    item.generatedImages = [...(item.generatedImages || []), image];
+    message.success("教学配图已生成");
+    scrollToBottom();
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : "图片生成失败";
+    message.error(detail);
+  } finally {
+    item.generatingImage = false;
+  }
+}
+
 function sendTutorMessage(text: string, requestText = buildTutorRequest(text)) {
   const displayText = text.trim();
   if ((!displayText && pendingAttachments.value.length === 0) || streaming.value) return false;
@@ -609,6 +648,25 @@ onBeforeUnmount(() => {
             <div class="msg-bubble">
               <div v-if="item.role === 'assistant'" class="msg-content" v-html="renderMarkdown(item.content)"></div>
               <div v-else class="msg-content-plain">{{ item.content }}</div>
+              <div v-if="item.role === 'assistant' && idx > 0 && item.content" class="tutor-image-tools">
+                <button
+                  type="button"
+                  :disabled="streaming || item.generatingImage"
+                  @click="generateImageForMessage(item)"
+                >
+                  <CameraOutlined />
+                  {{ item.generatingImage ? "生成中..." : "生成教学配图" }}
+                </button>
+              </div>
+              <div v-if="item.generatedImages?.length" class="generated-images">
+                <figure
+                  v-for="image in item.generatedImages"
+                  :key="`${image.url}-${image.width}-${image.height}`"
+                >
+                  <img :src="image.url" alt="智能辅导生成的教学配图" loading="lazy" />
+                  <figcaption>{{ image.model }} · {{ image.width }}×{{ image.height }}</figcaption>
+                </figure>
+              </div>
               <div v-if="item.role !== 'assistant' && item.attachments?.length" class="input-attachments">
                 <span v-for="attachment in item.attachments" :key="`${attachment.name}-${attachment.size}`">
                   {{ attachment.name }} · {{ modalityLabels[attachment.modality || 'file'] || attachment.modality || '文件' }}
@@ -1076,6 +1134,61 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
+}
+
+.tutor-image-tools {
+  margin-top: 8px;
+  display: flex;
+  justify-content: flex-start;
+}
+
+.tutor-image-tools button {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 11px;
+  border: 1px solid #cfe3d8;
+  border-radius: 6px;
+  color: #176a47;
+  background: #f5fbf7;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tutor-image-tools button:disabled {
+  color: #8aa094;
+  cursor: not-allowed;
+  background: #f3f6f4;
+}
+
+.generated-images {
+  margin-top: 10px;
+  display: grid;
+  gap: 9px;
+}
+
+.generated-images figure {
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid #dce9e2;
+  border-radius: 6px;
+  background: #f9fcfa;
+}
+
+.generated-images img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #edf3ef;
+}
+
+.generated-images figcaption {
+  padding: 6px 8px;
+  color: #66736c;
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .input-attachments span,

@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { dispatchTutorStreamEvent, type TutorChatCallbacks } from "./tutor";
+import client from "./client";
+import { dispatchTutorStreamEvent, generateTutorImage, type TutorChatCallbacks } from "./tutor";
+
+vi.mock("./client", () => ({
+  default: {
+    post: vi.fn(),
+  },
+}));
 
 describe("dispatchTutorStreamEvent", () => {
   it("dispatches structured guidance and multimodal tutor evidence events", () => {
@@ -52,5 +59,33 @@ describe("dispatchTutorStreamEvent", () => {
     expect(callbacks.onCaseEvidence).toHaveBeenCalledWith(expect.objectContaining({
       total_cases: 5,
     }));
+  });
+
+  it("requests tutor image generation through the backend API", async () => {
+    vi.mocked(client.post).mockResolvedValueOnce({
+      data: {
+        code: 0,
+        message: "ok",
+        data: {
+          url: "https://example.com/image.png",
+          width: 1024,
+          height: 576,
+          model: "qwen-image-2.0-pro",
+        },
+      },
+    });
+
+    const result = await generateTutorImage({
+      prompt: "生成一张梯度下降损失曲线教学图",
+      course_id: 1,
+      node_id: null,
+    });
+
+    expect(client.post).toHaveBeenCalledWith("/api/tutor/image", {
+      prompt: "生成一张梯度下降损失曲线教学图",
+      course_id: 1,
+      node_id: null,
+    });
+    expect(result.url).toBe("https://example.com/image.png");
   });
 });

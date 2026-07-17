@@ -32,4 +32,17 @@ describe("tutorAttachments", () => {
       content_text: "# 梯度下降\nloss 发散",
     }));
   });
+
+  it("builds the transport payload with image data when available", async () => {
+    const attachment = await buildTutorAttachmentFromFile(
+      new File(["image-bytes"], "question.png", { type: "image/png" }),
+    );
+
+    expect(attachment).toEqual(expect.objectContaining({
+      name: "question.png",
+      mime_type: "image/png",
+      modality: "image",
+    }));
+    expect(attachment.image_data_url).toMatch(/^data:image\/png;base64,/);
+  });
 });

@@ -24,6 +24,9 @@ cp .env.prod.example .env.prod
    - 把 `classroom.example.com` 改成课堂域名。
    - 替换 `APP_SECRET_KEY`、`JWT_SECRET_KEY`、MySQL、Neo4j、MinIO 密码。
    - 填入 `DEEPSEEK_API_KEY`，如需资源质量评估再填 `RESOURCE_EVAL_API_KEY`。
+   - OpenMAIC 千问 TTS 填 `OPENMAIC_TTS_QWEN_API_KEY`，默认模型由 OpenMAIC 内置为 `qwen3-tts-flash`。
+   - 智能辅导图文识别填 `TUTOR_VISION_API_KEY`，默认 `TUTOR_VISION_MODEL=qwen3.7-plus`。
+   - 智能辅导图片生成填 `TUTOR_IMAGE_API_KEY`，默认 `TUTOR_IMAGE_MODEL=qwen-image-2.0-pro`。
    - `OPENMAIC_BASE_URL` 保持容器内地址 `http://openmaic:3000`。
    - `OPENMAIC_PUBLIC_BASE_URL` 填浏览器可访问的课堂地址，例如 `http://服务器IP:3000` 或 `https://classroom.example.com`。
    - `OPENMAIC_ALLOWED_FRAME_ANCESTORS` 填主学习系统地址，例如 `http://服务器IP` 或 `https://app.example.com`，用于允许主应用 iframe 嵌入课堂。

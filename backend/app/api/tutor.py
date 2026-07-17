@@ -8,9 +8,10 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.schemas.tutor import TutorChatRequest
+from app.schemas.tutor import TutorChatRequest, TutorImageRequest
 from app.services import auth as auth_service
 from app.services import tutor as tutor_service
+from app.services.tutor_multimodal import generate_tutor_image
 from app.services.tutor_guidance import get_tutor_validation_cases
 
 router = APIRouter(prefix="/api/tutor", tags=["智能辅导"])
@@ -45,6 +46,17 @@ async def tutor_stream(
             yield f"event: error\ndata: {json.dumps({'detail': str(e)}, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
+@router.post("/image")
+async def generate_image(
+    req: TutorImageRequest,
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    auth_service.get_current_user(cred.credentials, db)
+    result = await generate_tutor_image(req.prompt, width=req.width, height=req.height)
+    return {"code": 0, "message": "ok", "data": result}
 
 
 @router.get("/conversations")

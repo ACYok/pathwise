@@ -2,6 +2,7 @@ import type { TutorAttachment } from "@/api/tutor";
 
 const TEXT_READ_LIMIT = 8000;
 const TEXT_FILE_LIMIT = 128 * 1024;
+const IMAGE_FILE_LIMIT = 2 * 1024 * 1024;
 
 const CODE_EXTENSIONS = new Set([".py", ".js", ".ts", ".tsx", ".vue", ".java", ".cpp", ".c", ".sql", ".ipynb"]);
 const TEXT_EXTENSIONS = new Set([".txt", ".md", ".markdown", ".csv", ".json", ".yaml", ".yml", ".log"]);
@@ -34,6 +35,8 @@ export async function buildTutorAttachmentFromFile(file: File): Promise<TutorAtt
 
   if (shouldReadTutorFileAsText(file)) {
     attachment.content_text = trimAttachmentText(await file.text());
+  } else if (attachment.modality === "image" && file.size <= IMAGE_FILE_LIMIT) {
+    attachment.image_data_url = await readFileAsDataUrl(file);
   }
 
   return attachment;
@@ -46,4 +49,25 @@ function trimAttachmentText(value: string) {
 function getFileSuffix(name: string) {
   const dotIndex = name.lastIndexOf(".");
   return dotIndex >= 0 ? name.slice(dotIndex).toLowerCase() : "";
+}
+
+async function readFileAsDataUrl(file: File): Promise<string> {
+  const base64 = arrayBufferToBase64(await file.arrayBuffer());
+  return `data:${file.type || "application/octet-stream"};base64,${base64}`;
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  if (typeof btoa === "function") {
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    for (let index = 0; index < bytes.length; index += 1) {
+      binary += String.fromCharCode(bytes[index]);
+    }
+    return btoa(binary);
+  }
+  const nodeBuffer = (globalThis as typeof globalThis & {
+    Buffer?: { from(input: ArrayBuffer): { toString(encoding: string): string } };
+  }).Buffer;
+  if (!nodeBuffer) throw new Error("Base64 encoding is not available");
+  return nodeBuffer.from(buffer).toString("base64");
 }

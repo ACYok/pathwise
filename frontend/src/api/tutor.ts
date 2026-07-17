@@ -61,12 +61,28 @@ export interface TutorCaseEvidence {
   };
 }
 
+export interface TutorGeneratedImage {
+  url: string;
+  width: number;
+  height: number;
+  model: string;
+}
+
+export interface TutorImageRequest {
+  prompt: string;
+  course_id: number;
+  node_id?: number | null;
+  width?: number;
+  height?: number;
+}
+
 export interface TutorAttachment {
   name: string;
   mime_type: string;
   modality?: "image" | "audio" | "video" | "file" | "code" | string | null;
   size?: number | null;
   content_text?: string;
+  image_data_url?: string;
   description?: string;
 }
 
@@ -208,6 +224,14 @@ export function getConversations(
     "/api/tutor/conversations",
     { params: { course_id: courseId, node_id: nodeId, limit } }
   );
+}
+
+export async function generateTutorImage(request: TutorImageRequest): Promise<TutorGeneratedImage> {
+  const { data } = await client.post<{ code: number; message: string; data: TutorGeneratedImage }>(
+    "/api/tutor/image",
+    request,
+  );
+  return data.data;
 }
 
 export function clearConversations(courseId: number) {

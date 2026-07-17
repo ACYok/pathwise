@@ -19,6 +19,7 @@ from app.services.tutor_attachments import (
     normalize_tutor_attachments,
 )
 from app.services.tutor_guidance import build_socratic_reply_instruction, build_tutor_guidance_packet
+from app.services.tutor_multimodal import enrich_tutor_attachments_with_vision
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +82,9 @@ async def tutor_chat_stream(
             except Exception:
                 node_context = f"正在学习节点 #{node_id}"
 
-    normalized_attachments = normalize_tutor_attachments(attachments)
+    normalized_attachments = await enrich_tutor_attachments_with_vision(
+        normalize_tutor_attachments(attachments)
+    )
     attachment_context = build_tutor_attachment_context(normalized_attachments)
     retrieval_query = f"{message}\n{attachment_context}" if attachment_context else message
 
