@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   OPENMAIC_CLASSROOM_RESOURCE_TYPE,
   buildOpenmaicResourceBundle,
@@ -17,6 +17,11 @@ const baseResource = {
 };
 
 describe("openmaic resource bundle", () => {
+  afterEach(() => {
+    vi.resetModules();
+    vi.unstubAllEnvs();
+  });
+
   it("resolves a saved OpenMAIC classroom URL from node resources", () => {
     const resource = {
       ...baseResource,
@@ -32,6 +37,40 @@ describe("openmaic resource bundle", () => {
 
     expect(getOpenmaicClassroomUrl(resource)).toBe("http://localhost:3000/classroom/class-1");
     expect(findOpenmaicClassroomResource([resource])?.id).toBe(10);
+  });
+
+  it("rewrites Docker-internal OpenMAIC URLs to the public origin", async () => {
+    vi.stubEnv("VITE_OPENMAIC_PUBLIC_BASE_URL", "http://121.41.122.116:3000");
+    vi.resetModules();
+    const helpers = await import("./openmaicResourceBundle");
+    const resource = {
+      ...baseResource,
+      id: 12,
+      resource_type: helpers.OPENMAIC_CLASSROOM_RESOURCE_TYPE,
+      title: "AI Classroom",
+      content: "http://openmaic:3000/classroom/class-2",
+      metadata_json: {
+        classroom_id: "class-2",
+        classroom_url: "http://openmaic:3000/classroom/class-2",
+      },
+    };
+
+    expect(helpers.getOpenmaicClassroomUrl(resource)).toBe("http://121.41.122.116:3000/classroom/class-2");
+  });
+
+  it("falls back to classroom id when an old classroom resource has no URL", () => {
+    const resource = {
+      ...baseResource,
+      id: 13,
+      resource_type: OPENMAIC_CLASSROOM_RESOURCE_TYPE,
+      title: "AI Classroom",
+      content: "",
+      metadata_json: {
+        classroom_id: "class-3",
+      },
+    };
+
+    expect(getOpenmaicClassroomUrl(resource)).toBe("http://localhost:3000/classroom/class-3");
   });
 
   it("does not treat a normal resource URL as a reusable OpenMAIC classroom", () => {

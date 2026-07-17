@@ -28,6 +28,7 @@ describe("openmaic api helpers", () => {
 
     expect(helpers.getClassroomUrl("class-1")).toBe("https://classroom.example.com/classroom/class-1");
     expect(helpers.resolveClassroomUrl({ url: "/classroom/class-2" })).toBe("https://classroom.example.com/classroom/class-2");
+    expect(helpers.resolveClassroomUrl({ url: "http://openmaic:3000/classroom/class-3" })).toBe("https://classroom.example.com/classroom/class-3");
   });
 
   it("supports a reverse-proxy path prefix for local single-domain deployments", async () => {

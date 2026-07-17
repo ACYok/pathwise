@@ -1,4 +1,5 @@
 import type { ResourceItem } from "@/api/resource";
+import { resolveClassroomUrl } from "@/api/openmaic";
 import { getResourceVideoUrl } from "@/utils/resourceMedia";
 
 export const OPENMAIC_CLASSROOM_RESOURCE_TYPE = "openmaic_classroom";
@@ -57,9 +58,12 @@ function resourceContentForOpenmaic(resource: ResourceItem): string {
 
 export function getOpenmaicClassroomUrl(resource?: ResourceItem | null): string {
   if (!resource || resource.resource_type !== OPENMAIC_CLASSROOM_RESOURCE_TYPE) return "";
+  const classroomId = readMetadataString(resource, ["classroom_id", "classroomId", "id"]);
   const metadataUrl = readMetadataString(resource, ["classroom_url", "classroomUrl", "url"]);
-  if (metadataUrl) return metadataUrl;
-  return (resource.content || "").trim();
+  return resolveClassroomUrl({
+    classroomId,
+    url: metadataUrl || (resource.content || "").trim(),
+  });
 }
 
 export function findOpenmaicClassroomResource(resources: ResourceItem[]): ResourceItem | null {
