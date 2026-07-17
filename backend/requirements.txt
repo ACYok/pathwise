@@ -25,6 +25,8 @@ pymilvus>=2.3.0
 
 # Embedding — BGE-M3 本地加载
 FlagEmbedding>=1.2.0
+transformers==4.44.2
+tokenizers==0.19.1
 
 # Graph DB
 neo4j>=5.0.0
