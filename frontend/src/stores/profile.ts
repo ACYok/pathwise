@@ -17,5 +17,9 @@ export const useProfileStore = defineStore("profile", () => {
     profile.value = data;
   }
 
-  return { profile, hasProfile, setProfile };
+  function clearProfile() {
+    profile.value = null;
+  }
+
+  return { profile, hasProfile, setProfile, clearProfile };
 });

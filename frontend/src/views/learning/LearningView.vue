@@ -17,6 +17,7 @@ import {
 import { message, Modal } from "ant-design-vue";
 import { h } from "vue";
 import { listCourses, type CourseItem } from "@/api/courses";
+import { getProfileDashboard, type ProfileDashboardData } from "@/api/profile";
 import {
   adjustPath,
   getCourseProgress,
@@ -39,6 +40,7 @@ import { getPathAdjustmentSuccessMessage } from "@/lib/pathAdjustment";
 import { buildRecommendedLearningActions, type RecommendedLearningAction } from "@/lib/recommendedLearningActions";
 import { buildLearningPathRoute, type LearningPathRouteNode } from "@/lib/learningPathGraph";
 import { buildNodeStudyLocation, isCompletedLearningNode } from "@/lib/learningNodeMode";
+import { getProfileCompletionGate } from "@/lib/profileCompletionGate";
 import { useCourseStore } from "@/stores/course";
 
 const route = useRoute();
@@ -50,6 +52,8 @@ const path = ref<LearningPath | null>(null);
 const progress = ref<CourseProgress | null>(null);
 const graph = ref<GraphData>({ nodes: [], edges: [] });
 const assessment = ref<CourseAssessmentResult | null>(null);
+const profileDashboard = ref<ProfileDashboardData | null>(null);
+const profileChecked = ref(false);
 const loading = ref(false);
 const adjusting = ref(false);
 const masterySelfAssessmentVisible = ref(false);
@@ -138,6 +142,10 @@ const selfAssessmentProgress = computed(() => {
   const assessed = selfAssessmentItems.value.filter((item) => item.level !== "unknown").length;
   return Math.round((assessed / total) * 100);
 });
+const profileGate = computed(() =>
+  getProfileCompletionGate(profileDashboard.value?.profile, profileChecked.value),
+);
+const requiresProfileCollection = computed(() => profileGate.value.checked && !profileGate.value.ready);
 
 const strategyLabels: Record<string, string> = {
   quick_review: "快速复习",
@@ -243,26 +251,38 @@ function handlePathRouteNodeClick(node: LearningPathRouteNode) {
     : pathNodeMap.value.get(node.id);
   if (pathNode && pathNode.status !== "locked") goToStudy(pathNode);
 }
+function goToProfileCollection() {
+  router.push("/profile/chat");
+}
+
 async function fetchAll() {
   if (!courseId.value) {
     path.value = null;
     progress.value = null;
     graph.value = { nodes: [], edges: [] };
     assessment.value = null;
+    profileDashboard.value = null;
+    profileChecked.value = false;
     return;
   }
   loading.value = true;
+  profileChecked.value = false;
   try {
-    const [pathRes, progressRes, graphRes, assessmentRes] = await Promise.all([
+    const [pathRes, progressRes, graphRes, assessmentRes, profileRes] = await Promise.all([
       getCurrentPath(courseId.value).catch(() => null),
       getCourseProgress(courseId.value).catch(() => null),
       getGraphData(courseId.value, true).catch(() => null),
       getCourseAssessment(courseId.value).catch(() => null),
+      getProfileDashboard(courseId.value).catch(() => null),
     ]);
     path.value = pathRes?.data?.code === 0 ? pathRes.data.data : null;
     progress.value = progressRes?.data?.code === 0 ? progressRes.data.data : null;
     if (graphRes?.data?.code === 0 && graphRes.data.data) graph.value = graphRes.data.data;
     if (assessmentRes?.data?.code === 0) assessment.value = assessmentRes.data.data;
+    profileDashboard.value = profileRes?.data?.code === 0 && profileRes.data.data
+      ? profileRes.data.data
+      : null;
+    profileChecked.value = profileRes?.data?.code === 0;
   } finally {
     loading.value = false;
   }
@@ -319,6 +339,11 @@ function buildSelfAssessmentItemsFromGraph() {
 
 async function startPlanningWithSelfAssessment() {
   if (!courseId.value) return;
+  if (profileChecked.value && !profileGate.value.ready) {
+    message.info("请先完成画像采集，再生成学习路径。");
+    goToProfileCollection();
+    return;
+  }
   loading.value = true;
   try {
     const [graphRes, statusRes] = await Promise.all([
@@ -376,6 +401,11 @@ async function submitSelfAssessmentAndPlan() {
 }
 
 function regeneratePath() {
+  if (profileChecked.value && !profileGate.value.ready) {
+    message.info("请先完成画像采集，再重新规划学习路径。");
+    goToProfileCollection();
+    return;
+  }
   Modal.confirm({
     title: "重新生成学习路径？",
     icon: () => h(EditOutlined),
@@ -455,14 +485,30 @@ onMounted(async () => {
           </a-select>
         </div>
         <div class="heading-actions">
-          <a-button v-if="path" :loading="adjusting" @click="handleAdjust"><ReloadOutlined />调整路径</a-button>
-          <a-button v-if="path && primaryActionNode" type="primary" @click="goToStudy()"><PlayCircleFilled />{{ primaryActionText }}</a-button>
-          <a-button v-else-if="path && goalAchieved" type="primary" disabled><CheckCircleFilled />目标已达成</a-button>
-          <a-button v-else type="primary" size="large" @click="startPlanningWithSelfAssessment">生成学习路径</a-button>
+          <a-button v-if="requiresProfileCollection" type="primary" size="large" @click="goToProfileCollection">
+            完成画像采集
+          </a-button>
+          <template v-else>
+            <a-button v-if="path" :loading="adjusting" @click="handleAdjust"><ReloadOutlined />调整路径</a-button>
+            <a-button v-if="path && primaryActionNode" type="primary" @click="goToStudy()"><PlayCircleFilled />{{ primaryActionText }}</a-button>
+            <a-button v-else-if="path && goalAchieved" type="primary" disabled><CheckCircleFilled />目标已达成</a-button>
+            <a-button v-else type="primary" size="large" @click="startPlanningWithSelfAssessment">生成学习路径</a-button>
+          </template>
         </div>
       </header>
 
-      <template v-if="path">
+      <section v-if="requiresProfileCollection && !loading" class="profile-required surface">
+        <div class="profile-required__icon"><ApartmentOutlined /></div>
+        <div>
+          <h2>{{ profileGate.title }}</h2>
+          <p>{{ profileGate.description }}</p>
+        </div>
+        <a-button type="primary" size="large" @click="goToProfileCollection">
+          {{ profileGate.actionText }}
+        </a-button>
+      </section>
+
+      <template v-else-if="path">
         <section class="stats-card surface">
           <div class="stat progress-stat">
             <div class="stat-icon green"><ApartmentOutlined /></div>
@@ -724,6 +770,10 @@ onMounted(async () => {
 .milestone-card { min-height: 300px; }.milestone-body { gap: 24px; }.progress-ring { --progress: 0deg; width: 120px; height: 120px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 50%; background: conic-gradient(#168653 var(--progress), #e6ebe8 0); position: relative; }.progress-ring::after { content: ""; position: absolute; inset: 10px; background: #fff; border-radius: 50%; }.progress-ring span { position: relative; z-index: 1; font-size: 24px; font-weight: 800; }
 .milestones { flex: 1; }.milestones div { display: grid; grid-template-columns: 20px 1fr auto; gap: 8px; padding: 8px 0; color: #7a8780; }.milestones .done { color: #168653; }.milestones .active { color: #ef9518; }.milestones b { font-size: 11px; font-weight: 500; }.reward { margin-top: 18px; padding: 12px; color: #835719; border: 1px solid #f0dcc0; border-radius: 8px; }.reward b { color: #e88a13; }
 .regenerate { margin-top: 14px; color: #7b8781; background: transparent; border: 0; cursor: pointer; }
+.profile-required { max-width: 780px; margin: 72px auto; padding: 34px 36px; display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; align-items: center; gap: 22px; }
+.profile-required__icon { width: 58px; height: 58px; display: grid; place-items: center; color: #168653; background: #eaf6ef; border-radius: 14px; font-size: 28px; }
+.profile-required h2 { margin: 0 0 8px; font-size: 23px; }
+.profile-required p { margin: 0; color: #66756d; line-height: 1.7; }
 .empty-path { max-width: 680px; margin: 80px auto; padding: 72px 32px; text-align: center; }.empty-path > span { color: #168653; font-size: 60px; }.empty-path h2 { margin: 20px 0 8px; }.empty-path p { margin: 0 0 28px; color: #718078; }
 .self-assessment-panel { display: flex; flex-direction: column; gap: 16px; }
 .self-assessment-summary { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 16px 18px; background: #f5fbf7; border: 1px solid #dbeae2; border-radius: 10px; }
@@ -738,5 +788,5 @@ onMounted(async () => {
 .self-assessment-node span { color: #7a8880; font-size: 12px; }
 .self-assessment-options { white-space: nowrap; }
 @media (max-width: 1180px) { .stats-card { grid-template-columns: repeat(3, 1fr); }.stat { border-bottom: 1px solid #edf1ef; }.dashboard-grid { grid-template-columns: 1fr; }.current-card, .milestone-card { min-height: auto; } }
-@media (max-width: 760px) { .self-assessment-row { grid-template-columns: 1fr; align-items: stretch; }.self-assessment-options { white-space: normal; } }
+@media (max-width: 760px) { .profile-required { grid-template-columns: 1fr; text-align: center; justify-items: center; }.self-assessment-row { grid-template-columns: 1fr; align-items: stretch; }.self-assessment-options { white-space: normal; } }
 </style>

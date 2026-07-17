@@ -11,6 +11,9 @@ describe("LearningView self assessment planning gate", () => {
     expect(viewSource).toContain("submitSelfAssessmentAndPlan");
     expect(viewSource).toContain("saveSelfAssessment");
     expect(viewSource).toContain("知识点摸底");
+    expect(viewSource).toContain("requiresProfileCollection");
+    expect(viewSource).toContain("完成画像采集");
+    expect(viewSource).toContain("goToProfileCollection");
     expect(viewSource).toContain("@click=\"startPlanningWithSelfAssessment\"");
     expect(viewSource).not.toContain("@click=\"createPath\">开始规划</a-button>");
   });

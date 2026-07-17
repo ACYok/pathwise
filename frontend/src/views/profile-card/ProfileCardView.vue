@@ -45,6 +45,10 @@ import {
   type ProfileDashboardGoal,
 } from "@/api/profile";
 import { getUserDisplayName } from "@/views/login/loginAccount";
+import {
+  isLearningProfileComplete,
+  resolveDashboardProfile,
+} from "@/lib/profileCompletionGate";
 
 use([RadarChart, TooltipComponent, CanvasRenderer]);
 
@@ -66,7 +70,10 @@ const goalForm = reactive({
 });
 
 const courseId = computed(() => courseStore.activeCourseId);
-const profile = computed(() => dashboard.value?.profile || profileStore.profile);
+const profile = computed(() =>
+  resolveDashboardProfile(dashboard.value?.profile, profileStore.profile, dashboard.value !== null),
+);
+const profileReady = computed(() => isLearningProfileComplete(profile.value));
 const displayName = computed(() => getUserDisplayName(authStore.user) || "同学");
 const avatarLetter = computed(() => displayName.value.slice(0, 1).toUpperCase());
 const joinedAt = computed(() => {
@@ -330,8 +337,10 @@ async function loadProfileData() {
     throw new Error(response.data.message || "学习画像加载失败");
   }
   dashboard.value = response.data.data;
-  if (response.data.data.profile) {
+  if (isLearningProfileComplete(response.data.data.profile)) {
     profileStore.setProfile(response.data.data.profile);
+  } else {
+    profileStore.clearProfile();
   }
 }
 
@@ -444,16 +453,16 @@ onMounted(async () => {
         <a-button type="primary" @click="retryLoad">重新加载</a-button>
       </section>
 
-      <div v-else-if="!profile && !loading" class="empty-state">
+      <div v-else-if="!profileReady && !loading" class="empty-state">
         <div class="empty-state__icon"><IdcardOutlined /></div>
         <h2>尚未完成画像采集</h2>
-        <p>与 AI 导师对话，生成你的专属学习画像。</p>
+        <p>新账号暂无学习画像。请先完成画像采集，系统会据此生成学习路径、推荐资源和学习建议。</p>
         <a-button type="primary" size="large" @click="router.push('/profile/chat')">
           前往画像采集
         </a-button>
       </div>
 
-      <template v-else-if="!loading">
+      <template v-else-if="profileReady && !loading">
         <section class="panel profile-overview">
           <div class="panel-heading">
             <h1 class="panel-title">
