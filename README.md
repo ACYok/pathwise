@@ -38,7 +38,7 @@ cd 26soft
 AI 互动课堂独立维护，需单独 clone 到本项目目录：
 
 ```bash
-git clone <你的OpenMAIC仓库地址> OpenMAIC
+git clone https://gitee.com/jiang-feng-yok/openmaic.git OpenMAIC
 ```
 
 ### 3. 配置后端环境变量
