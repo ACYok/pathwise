@@ -46,6 +46,7 @@ AUXILIARY_RESOURCE_TYPES = {OPENMAIC_CLASSROOM_RESOURCE_TYPE}
 OPENMAIC_CLASSROOM_BASE_URL = settings.openmaic_public_base_url.rstrip("/")
 OPENMAIC_CLASSROOM_DATA_DIR = Path(__file__).resolve().parents[3] / "OpenMAIC" / "data" / "classrooms"
 INTERNAL_OPENMAIC_HOSTS = {"openmaic", "localhost", "127.0.0.1", "0.0.0.0"}
+INTERNAL_OPENMAIC_PORT = 3000
 
 STALE_PENDING_RESOURCE_TASK_AFTER = timedelta(minutes=1)
 STALE_RUNNING_RESOURCE_TASK_AFTER = timedelta(minutes=10)
@@ -69,7 +70,7 @@ def normalize_openmaic_classroom_url(url: str | None, classroom_id: str | None =
         current.scheme == internal.scheme
         and current.netloc == internal.netloc
     )
-    is_common_internal = current.hostname in INTERNAL_OPENMAIC_HOSTS and (not current.port or current.port == 3000)
+    is_common_internal = current.hostname in INTERNAL_OPENMAIC_HOSTS and current.port == INTERNAL_OPENMAIC_PORT
     if is_configured_internal or is_common_internal:
         public = urlsplit(public_base)
         return urlunsplit((public.scheme, public.netloc, current.path, current.query, current.fragment))
