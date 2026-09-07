@@ -8,6 +8,7 @@
     "build": "vue-tsc && vite build",
     "preview": "vite preview",
     "test": "vitest",
+    "typecheck": "vue-tsc --noEmit",
     "render:resource-video": "node remotion/render-resource-video.mjs"
   },
   "dependencies": {

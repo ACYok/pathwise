@@ -1,0 +1,20 @@
+# 智径课堂 - 项目级 Python 工程配置
+# 用途：开发工具链（ruff 静态检查 / pytest 运行约定）
+# 说明：运行时依赖仍由 backend/requirements.txt 管理
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+exclude = [
+    "OpenMAIC/**",
+    "backend/storage/**",
+]
+
+[tool.ruff.lint]
+# E4/E7/E9 语法与空格、F pyflakes、I import 排序、UP pyupgrade、B bugbear、SIM 简化
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -8,7 +8,7 @@
 |------|------|
 | 前端 | Vue 3 + TypeScript + Ant Design Vue + Vite |
 | 后端 | FastAPI + SQLAlchemy + LangGraph |
-| 大模型 | DeepSeek |
+| 大模型 | DeepSeek（主）｜讯飞星火（资源质量评估）｜通义千问（导师图片理解/配图生成） |
 | 向量模型 | BGE-M3（本地加载） |
 | 向量数据库 | Milvus Standalone（Docker） |
 | 图数据库 | Neo4j |
