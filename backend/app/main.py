@@ -84,7 +84,7 @@ async def lifespan(app: FastAPI):
     ensure_student_profile_schema(engine)
     ensure_resource_schema(engine)
     ensure_learning_path_schema(engine)
-    # 棰勫姞杞?BGE-M3 鍚戦噺妯″瀷 + ChromaDB collection锛堥伩鍏嶉娆¤姹傝秴鏃讹級
+    # 棰勫姞杞?BGE-M3 鍚戦噺妯″瀷 + Milvus collection锛堥伩鍏嶉娆¤姹傝秴鏃讹級
     loop = asyncio.get_event_loop()
     await loop.run_in_executor(None, _preload_models)
     yield

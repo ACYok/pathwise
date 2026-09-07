@@ -4,14 +4,9 @@
 > 试点课程：机器学习，后续扩展至多门课程
 > 开发严格遵守本文件约定，如需修改规范，先更新本文件再改代码
 
-## 对话风格
+## 对话要求
 
 每次对话称呼用户为**兄弟**。
-
----
-
-## 对话要求
-每次对话都称呼用户为**兄弟**。
 
 ## 1. 项目概述
 
@@ -33,7 +28,7 @@
 | 后端 | FastAPI | 业务接口、Agent 编排、知识库构建、模型调用（异步长任务用后台线程，Celery 预留） |
 | 多智能体编排 | LangGraph | 多 Agent 状态流转与分支控制 |
 | 大模型 | DeepSeek（主）｜讯飞星火（资源质量评估）｜通义千问（导师图片理解/生成） | 画像抽取、知识整理、路径规划、资源生成 |
-| 文档解析 | MinerU API | 教材 PDF/PPT 结构化抽取（可选，API Token 在 .env） |
+| 文档解析 | MinerU API | 教材 PDF/PPT 结构化抽取（Token 在 .env）；失败或无 Token 时回退本地 PyPDF2 文本解析 |
 | 向量模型 | BGE-M3 (FlagEmbedding) | 本地加载 BAAI/bge-m3，模型存放 storage/models/bge-m3 |
 | 向量数据库 | Milvus Standalone (Docker) | 向量索引与语义召回，按 course_id 分区隔离 |
 | 图数据库 | Neo4j | 课程知识节点与关系边存储 |
@@ -151,6 +146,7 @@
 │   │   ├── models/bge-m3/       # BGE-M3 模型文件（4.3GB）
 │   │   ├── materials/           # 上传的教材文件
 │   │   └── resources/           # 生成的资源文件（文档/视频/图片）
+│   ├── migrations/              # 表结构增量 SQL（00N_描述.sql，见 §6.2）
 │   ├── .env                     # 环境配置（不提交 git）
 │   └── requirements.txt
 ├── OpenMAIC/                    # AI 互动课堂（Next.js 项目，独立部署）
@@ -180,20 +176,21 @@ OpenMAIC（THU-MAIC 开源项目）是一个基于多智能体的 AI 互动课�
 
 ### 智能辅导集成架构
 
-智能辅导采用**双入口**设计：
+智能辅导采用**全局唯一入口**（整页版已并入并停用：`/tutor` 路由重定向 `/dashboard`，`views/tutor` 已删除）：
 
 | 入口 | 形态 | 说明 |
 |------|------|------|
-| **TutorChatWidget** | 学习页面右下角浮动助手 | 全局唯一辅导入口，学习时随时唤起（整页 TutorView 已并入，不再单独挂路由） |
+| **TutorChatWidget** | 登录后全站右下角可拖拽悬浮助手 | 全局唯一辅导入口，由 `AppLayout` 挂载，上下文随路由自动切换 |
 
-**TutorChatWidget 交互方式：**
-- NodeStudyView 右下角显示悬浮胶囊按钮（"AI 助手"）
-- 点击从右侧滑出 420px 面板，自动带入当前学习节点上下文
-- 面板内 SSE 流式对话，Markdown 渲染，RAG 引用来源可折叠
-- 首次打开预置快捷提问（解释概念、举例、知识关联、实际应用）
-- 关闭面板后对话历史保留，组件位于 [TutorChatWidget.vue](frontend/src/components/tutor/TutorChatWidget.vue)
+**TutorChatWidget 交互方式（组件位于 [TutorChatWidget.vue](frontend/src/components/tutor/TutorChatWidget.vue)）：**
+- 上下文由 `lib/tutorContext.ts` 按当前路由解析：学习节点页 → 自动带入当前节点上下文（node 模式）；课程相关页 → 当前课程（course 模式）；其余 → 全局（global 模式，无课程时提示先选择课程）
+- 面板锚定悬浮胶囊展开（默认约 620×574px，随视口自适应；胶囊可拖拽，位置记忆在 localStorage）
+- 面板内 SSE 流式对话 + Markdown 渲染；RAG 引用来源可折叠查看；提供文字 / 图解 / 视频三种回答模式，支持上传截图、语音、视频、代码与文档附件
+- 空对话时预置快捷提问（解释概念、举例、知识关联、实际应用）
+- 对话逐条落库 `ConversationLog`（`GET /api/tutor/conversations` 可查）；关闭面板不清空当前会话，但页面刷新后组件不恢复历史（恢复逻辑尚未接入组件）
 
-**后端 API：** 统一走 `/api/tutor/stream` SSE 流式接口，RAG 召回 Milvus 教材内容后由 DeepSeek 生成回答（支持图片识别与配图等多模态能力）。
+**后端链路（`services/tutor.py` 直接实现，不经 LangGraph；`agents/tutor.py` 的 TutorAgent 仅被 Agent 编排复用）：**
+`/api/tutor/stream` 单接口串联：查画像 → 查节点上下文（Neo4j）→ 附件视觉理解（通义千问，`services/tutor_multimodal.py`）→ RAG 召回 Milvus 教材片段（top 3）→ 苏格拉底式引导包（guidance / 资源卡片 / 验收用例，`services/tutor_guidance.py`）→ DeepSeek 流式生成。SSE 事件顺序：`sources` → `guidance` → `multimodal_cards` → `case_evidence` → `token`* → `done`。另有 `POST /api/tutor/image` 配图生成、`GET /api/tutor/cases` 校验用例。
 
 ### 文件命名规范
 
@@ -207,53 +204,20 @@ OpenMAIC（THU-MAIC 开源项目）是一个基于多智能体的 AI 互动课�
 
 ---
 
-## 4. 开发实现顺序（严格按阶段推进）
+## 4. 开发状态与开发流程
 
-### 第一阶段：基础框架 + 账号认证 + 学习画像 ✅
-1. 初始化前后端项目骨架 ✅
-2. 创建 MySQL 核心表（`user`, `student_profile`, `student_profile_version`, `course`） ✅
-3. 实现用户注册/登入接口（JWT 认证） ✅
-4. 实现对话接口 `POST /api/chat/stream`（SSE 流式） ✅
-5. 实现 DeepSeek 调用层（统一封装，支持流式输出） ✅
-6. 实现画像对话采集 → 特征抽取 → 画像固化全流程 ✅
-7. 前端登入/注册页面 + 画像卡片展示 + 对话界面 ✅
+### 4.1 项目现状
 
-### 第二阶段：课程知识库 ✅
-1. 创建知识库相关表（`course_material`, `course_material_chunk`, `course_knowledge_base`） ✅
-2. 实现教材上传 → MinerU API 解析 → 语义分块 → MySQL 存储 ✅
-3. 实现 BGE-M3 向量化 → ChromaDB 索引写入 ✅
-4. 实现知识检索接口（ChromaDB 语义召回 + MySQL 关键词混合） ✅
-5. 前端知识库管理界面（拖拽上传 + 文件列表 + 搜索） ✅
+主体功能已全部完成：画像构建、课程知识库、知识图谱、Agent 编排、学习路径、资源生成、AI 互动课堂、智能辅导、评估与反馈闭环、统计仪表盘。当前处于**功能维护与完善阶段**，不再按阶段推进。
 
-### 第三阶段：课程知识图谱 + Agent 编排框架 ✅
-1. 创建 Neo4j 节点定义（`KnowledgeNode`, `RELATION`） ✅
-2. 实现 DeepSeek 抽取知识点与关系 → Neo4j 写入 ✅
-3. 实现图谱查询接口 → 前端可视化（ECharts 力导向图） ✅
-4. 搭建 LangGraph Supervisor + Agent 基类 + 消息协议 ✅
+### 4.2 标准开发流程（每次改动必须遵循）
 
-### 第四阶段：学习路径规划 + 资源生成 + AI 课堂 ✅
-1. 创建学习路径相关表（`learning_path`, `learning_path_node`, `learning_path_branch`, `student_course_progress`） ✅
-2. 实现路径规划 Agent → 基于画像+图谱生成个性化路径节点 ✅
-3. 实现学习节点状态机（`locked→active→branching/passed→completed`） ✅
-4. 实现评价分支机制（不牢固→创建补强分支→巩固完成→重新评价） ✅
-5. 前端一二级学习页面（路径总览 + 节点学习页 + 资源 Tab + AI 课堂 iframe） ✅
-6. 创建资源相关表（`resource_task`, `resource_item`） ✅
-7. 实现 5 类资源生成 Agent：文档/题库/导图/代码/视频脚本 ✅
-8. 资源生成服务（ChromaDB 取数 → 后台线程并发生成 → 前端轮询展示） ✅
-9. 集成 OpenMAIC AI 互动课堂（自动生成 + 轮询 + iframe 嵌入） ✅
+1. **动手前**：先定位涉及的后端模型/接口与前端页面，读懂现有代码，确认改动不重复已有能力
+2. **后端改动**：改 SQLAlchemy 模型 → 同步建表 SQL → 改 API 路由 → 补对应测试
+3. **前端改动**：遵循 §9 规范 → 跑 `npm run typecheck` 无错误
+4. **收尾**：按 §15 验收标准自查 → 影响目录树/接口清单时同步本文档对应章节 → 按 §14 提交
 
-### 第五阶段：智能辅导 + 评估 + 反馈闭环 + 收尾 ✅
-1. 实现智能辅导 Agent（RAG 召回 + SSE 流式对话 + 对话历史） ✅
-2. 实现学习效果评估（LLM 多维节点评估 + 分支评估 + 代码练习评估 + 课程级评估） ✅
-3. 实现反馈闭环（评估结果 → 画像增量更新 → StudentProfileVersion 版本记录） ✅
-4. 前端 TutorChatWidget 浮动助手 + TutorView 独立页面 + 答题评估 + 代码练习 + 课程评估 ✅
-5. 整体联调、测试、部署文档、演示视频（待完成）
-
-### 第六阶段：评估体系完善 ✅
-1. 补强分支评估重构（副本节点独立评估，通过直接解锁下一个节点） ✅
-2. 评估与补强内容生成分离（评估只打分，内容在进入副本时懒加载生成） ✅
-3. 评估 Prompt 优化（四步评分法，正确率→分数映射，画像不参与打分） ✅
-4. 代码练习功能（在线编写+运行 Python，代码质量影响 application 维度） ✅
+> 本章只记录流程规范，不记录已完成功能明细；新增功能不需要也不应该更新本章。
 
 ---
 
@@ -310,48 +274,16 @@ OpenMAIC（THU-MAIC 开源项目）是一个基于多智能体的 AI 互动课�
 | **Redis** | 会话缓存、Celery broker（预留，当前未启用） |
 | **本地文件系统** | 上传教材、生成资源文件、导出文件 |
 
-### 6.2 MySQL 核心表（已实现 26 张，下表为按域列出的关键字段参考）
+### 6.2 MySQL 表结构权威源
 
-```sql
--- 认证
-user (id, username, hashed_password, nickname, avatar_url, is_active, created_at, updated_at)
+全部 26 张业务表以 **SQLAlchemy 模型为唯一真相**，位于 `backend/app/models/`（10 个模型模块），表清单见 §3 目录树。
 
--- 画像
-student_profile (id, user_id, major, grade, knowledge_base, learning_goal, learning_pace,
-    cognitive_style, weak_points, resource_preference, status, created_at, updated_at)
-student_profile_version (id, profile_id, version, changes_json, source, created_at)
+**表结构变更流程（增表/改表，三步缺一不可）：**
+1. 改对应模型文件（`backend/app/models/*.py`）
+2. 新增模型类必须被 `app/main.py` 顶部 import 注册（建表以 `main.py` 的 `create_all` + `ensure_*_schema` 为准，不依赖 `models/__init__.py` 导出）
+3. 在 `backend/migrations/` 追加增量 SQL（文件名按编号递增：`00N_描述.sql`）
 
--- 课程
-course (id, name, description, status, created_at)
-
--- 知识库
-course_knowledge_base (id, course_id, name, status, created_at)
-course_material (id, course_id, knowledge_base_id, file_name, file_path, file_type, file_size, status, uploaded_at)
-course_material_chunk (id, material_id, chunk_index, content, page_range, token_count, vector_id, created_at)
-
--- 学习路径
-learning_path (id, user_id, course_id, knowledge_base_id, status, created_at)
-learning_path_node (id, path_id, knowledge_node_id, order_index, status,
-    suggested_duration_minutes, unlocked_at, completed_at)
-learning_path_branch (id, node_id, reason, status, created_at)
-
--- 课程进度
-student_course_progress (id, user_id, course_id, current_node_id,
-    completed_nodes_count, total_nodes_count, status, started_at, completed_at)
-
--- 资源
-resource_task (id, knowledge_node_id, resource_type, status, error_msg, created_at, completed_at)
-resource_item (id, task_id, knowledge_node_id, course_id, knowledge_base_id,
-    material_id, chunk_id, resource_type, difficulty, title, content, file_path,
-    metadata_json, version, source_model, status, created_at)
-
--- 评估与反馈
-conversation_log (id, user_id, course_id, node_id, role, content, context_json, source_model, created_at)
-course_learning_assessment (id, user_id, course_id, path_id, overall_score,
-    dimension_scores_json, strength_areas_text, weakness_areas_text, recommendation_text, assessed_at, created_at)
-feedback_event (id, user_id, course_id, event_type, node_id, source_data_json, result_data_json, created_at)
-path_node_resource_map (id, path_node_id, resource_item_id, resource_type, created_at)
-```
+- 字段级细节以模型类属性为准，本文档不维护字段副本；跨模块引用以模型外键/relationship 为准
 
 ### 6.3 资源元数据（每个 resource_item 必须包含）
 
@@ -387,86 +319,21 @@ locked → active → [评估: 掌握] → passed → 解锁下一个 → ... �
 
 ---
 
-## 8. 关键接口
+## 8. 接口规范
 
-### 认证
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | `/api/auth/register` | 用户注册 |
-| POST | `/api/auth/login` | 用户登入，返回 JWT |
-| POST | `/api/auth/refresh` | 刷新 Access Token |
-| GET | `/api/auth/me` | 获取当前用户信息 |
+### 8.1 接口权威源
 
-### 画像
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | `/api/chat/stream` | 画像采集对话（SSE 流式） |
-| GET | `/api/profile/me` | 查询当前学生画像 |
+- 接口实现位于 `backend/app/api/`，各模块职责与路径前缀见 §3 目录树；**完整端点清单以运行时 FastAPI 文档为准**（启动后端后访问 `http://localhost:8000/docs`），本文档不维护端点明细
+- 核心调用链（跨模块联调按此约定）：
+  - 画像对话 `POST /api/chat/stream`（SSE）；智能辅导 `POST /api/tutor/stream`（SSE，RAG 问答）
+  - 资源生成：`POST /api/resource/generate` 触发后台生成 → 前端轮询 `GET /api/resource/status/{knowledge_node_id}`
+  - 补强内容懒加载：`POST /api/path/branch/{id}/generate-content`（见 §7）
 
-### 知识库
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | `/api/knowledge/upload` | 上传教材 PDF（后台异步处理） |
-| GET | `/api/knowledge/search?q=&top_k=` | 知识检索（语义+关键词混合） |
-| GET | `/api/knowledge/materials` | 查询材料列表 |
+### 8.2 接口协议（所有接口必须遵守）
 
-### 知识图谱
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| GET | `/api/knowledge-graph?course_id=` | 获取课程知识图谱 |
-| GET | `/api/knowledge-graph/node/{id}` | 查询知识点详情+邻居 |
-| POST | `/api/knowledge-graph/build` | 构建知识图谱（后台线程） |
-| GET | `/api/knowledge-graph/build/status` | 查询构建状态 |
-| DELETE | `/api/knowledge-graph?course_id=` | 清除图谱 |
-
-### 学习路径
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | `/api/path/plan` | 生成个性化学习路径 |
-| GET | `/api/path/current?course_id=` | 获取当前路径 |
-| GET | `/api/path/{path_id}` | 查询路径详情 |
-| POST | `/api/path/node/{id}/evaluate` | 评价节点（passed/need_reinforce） |
-| POST | `/api/path/branch/{id}/evaluate` | 评价补强分支（passed/need_reinforce） |
-| POST | `/api/path/branch/{id}/generate-content` | 生成补强分支个性化学习内容 |
-| GET | `/api/path/progress/course?course_id=` | 查询课程进度 |
-
-### 资源生成
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | `/api/resource/generate` | 触发资源生成（后台线程） |
-| GET | `/api/resource/node/{knowledge_node_id}` | 获取节点资源列表 |
-| GET | `/api/resource/status/{knowledge_node_id}` | 查询生成状态 |
-
-### 智能辅导
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | `/api/tutor/stream` | SSE 流式辅导（RAG 问答） |
-| GET | `/api/tutor/conversations` | 查询对话历史 |
-| DELETE | `/api/tutor/conversations` | 清除对话历史 |
-
-### 评估
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | `/api/assessment/node` | LLM 多维评估节点（答题记录 + 代码练习结果） |
-| POST | `/api/assessment/branch` | LLM 多维评估补强分支 |
-| POST | `/api/assessment/course` | 触发课程综合评估 |
-| GET | `/api/assessment/course` | 获取最新课程评估 |
-
-### 代码执行
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | `/api/code/run` | 在线执行 Python 代码（沙箱，10s 超时，危险代码拦截） |
-
-### 反馈
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| GET | `/api/feedback/events` | 获取反馈事件历史 |
-| POST | `/api/feedback/apply` | 手动触发反馈生效到画像 |
-
-### 接口规范
 - **REST 响应统一格式：** `{ "code": 0, "message": "ok", "data": {} }`
-- **SSE 事件类型：** `profile_update` | `knowledge_chunk` | `resource_progress` | `agent_status` | `done` | `error`
-- 长耗时操作（资源生成、知识库构建）返回后台执行状态，前端轮询
+- **SSE 流式接口**：事件类型以各端点实现为准（前端解析逻辑见 `api/*.ts`）；示例 `/api/tutor/stream` 顺序输出 `sources` → `guidance` → `multimodal_cards` → `case_evidence` → `token`* → `done`，异常统一 `error` 事件
+- 长耗时操作返回后台执行状态，前端轮询，禁止同步阻塞等待
 - 所有日期时间使用 ISO 8601 格式
 - 所有接口（除注册/登入/刷新）需 JWT 认证
 
@@ -485,23 +352,22 @@ locked → active → [评估: 掌握] → passed → 解锁下一个 → ... �
 - 页面组件放在 `views/`，通用组件放在 `components/`
 - 异步数据加载必须处理 loading / error / empty 三种状态
 
-### 9.3 路由设计
-- `/login` — 登入/注册页面
-- `/dashboard` — 首页仪表盘（新用户引导+老用户数据）
-- `/profile/chat` — 画像采集对话（ChatGPT 式+持久化）
-- `/profile/card` — 学习画像卡片（雷达图+版本历史）
-- `/knowledge` — 课程知识库（多课程+知识点树）
-- `/knowledge-graph` — 课程知识图谱浏览
-- `/learning/:courseId` — 三段式学习路径（概览+时间轴+候选图）
-- `/learning/:courseId/node/:nodeId` — 节点学习（两栏布局）
-- `/tutor` — 智能辅导问答
-- `/statistics` — 学习统计
-- `/settings` — 用户设置
+### 9.3 路由设计（真实路由以 router/index.ts 为准）
+- `/login` — 登入/注册
+- `/dashboard` — 首页仪表盘（`/` 与已废弃的 `/tutor` 均重定向至此）
+- `/profile/chat` / `/profile/card` — 画像采集对话 / 画像卡片
+- `/knowledge` / `/knowledge/resource/:resourceId` — 知识工作区 / 资源阅读详情
+- `/knowledge-graph` — 知识图谱浏览
+- `/learning/:courseId` / `/learning/:courseId/node/:nodeId` / `/study-center` — 学习中心
+- `/assessments` — 评估历史
+- `/agents/workflow` — Agent 编排看板
+- `/statistics` / `/settings` / `/notifications` — 学习统计 / 设置 / 通知中心
+- 新增页面 = 在 `views/` 建页面目录 + 到 `router/index.ts` 注册路由，两处缺一不可
 
 ### 9.4 路由守卫
-- 未登入用户访问任何页面均重定向到 `/login`
-- 登入后自动跳转到 `/profile/chat`
-- 在 Pinia store 中维护 `user` 和 `token` 状态，页面刷新时从 localStorage 恢复
+- 守卫逻辑在 `router/index.ts` 的 `beforeEach`：无 token 访问受保护页 → `/login`；已登录访问 `/login` → `/dashboard`
+- 登录成功后由 `LoginView` 跳转 `/`（重定向到 `/dashboard`），落地页逻辑以该文件为准
+- `user` / `token` 由 Pinia store 维护，页面刷新时从 localStorage 恢复（读写入口 `utils/token.ts`）
 
 ### 9.5 前端架构要点
 - **全局课程上下文**：`stores/course.ts` 维护 `activeCourseId`，替换所有硬编码 `courseId=1`
@@ -526,6 +392,7 @@ locked → active → [评估: 掌握] → passed → 解锁下一个 → ... �
 - 数据库操作使用 SQLAlchemy ORM，禁止拼接 SQL 字符串
 - 长耗时操作使用后台线程（`threading.Thread`），Celery 任务队列待后续接入
 - 环境变量通过 `app/core/config.py` 统一读取，禁止在其他文件中直接 `os.getenv`
+- 静态检查使用 ruff（配置见根 `pyproject.toml`，行宽 120），提交前 `ruff check` 无错误
 
 ### 10.2 代码组织
 - `api/` 只处理请求参数校验和响应组装，不写业务逻辑
@@ -569,43 +436,19 @@ locked → active → [评估: 掌握] → passed → 解锁下一个 → ... �
 
 ## 12. 本地开发环境
 
-所有服务直接本地安装运行，不使用 Docker。
+中间件混合部署：**MySQL / Redis / Neo4j 本地直接安装运行**；**Milvus 用根目录 `docker compose up -d` 启动**（etcd + minio + milvus 三个容器，`docker compose down` 停止）。
 
-| 服务 | 版本 | 端口 | 说明 |
-|------|------|------|------|
-| MySQL | 8.x | 3306 | 数据库名 `learning_profile` |
-| Redis | 7.x | 6379 | 预留（当前代码未使用） |
-| Milvus Standalone | v2.4.0 (Docker) | 19530 | 向量索引与语义召回 |
-| Neo4j | 5.x 社区版 | 7687(Bolt) / 7474(HTTP) | 图数据库 |
-| OpenMAIC | Next.js 16 | 3000 | AI 互动课堂，iframe 嵌入学习页面（可选） |
+| 服务 | 端口 | 用途 | 启动方式 |
+|------|------|------|----------|
+| MySQL 8.x | 3306 | 主业务库 `learning_profile` | 本地服务 |
+| Redis 7.x | 6379 | 预留（当前代码未实际连接） | 本地服务 |
+| Neo4j 5.x | 7687 / 7474 | 知识图谱 | 本地服务 |
+| Milvus v2.4.0 | 19530 | 向量索引与语义召回 | 根目录 `docker compose up -d` |
+| OpenMAIC (Next.js 16) | 3000 | AI 互动课堂（可选） | 见 §13 |
 
-配置通过 `backend/.env` 管理，模板为 `backend/.env.example`（复制并替换 CHANGE_ME 即可）。关键项如下：
+配置全部从 `backend/.env` 读取，以 `backend/.env.example` 为**唯一权威源**（含每项用途注释）：复制为 `.env` 并替换 `CHANGE_ME` 即可。新增配置项必须同步 `.env.example`，禁止硬编码。
 
-```env
-MYSQL_HOST=localhost
-MYSQL_PORT=3306
-MYSQL_USER=root
-MYSQL_PASSWORD=
-MYSQL_DATABASE=learning_profile
-NEO4J_URI=bolt://localhost:7687
-NEO4J_USER=neo4j
-NEO4J_PASSWORD=
-MILVUS_URI=http://localhost:19530
-MILVUS_DIM=1024
-APP_SECRET_KEY=CHANGE_ME
-JWT_SECRET_KEY=CHANGE_ME
-DEEPSEEK_API_KEY=
-DEEPSEEK_BASE_URL=https://api.deepseek.com
-MINERU_API_TOKEN=<your-mineru-token>
-MINERU_BASE_URL=https://mineru.net
-HF_ENDPOINT=https://hf-mirror.com
-# 可选能力：讯飞星火（资源质量评估）、通义千问（导师图片理解/配图生成）
-RESOURCE_EVAL_API_KEY=
-TUTOR_VISION_API_KEY=
-TUTOR_IMAGE_API_KEY=
-```
-
-BGE-M3 模型存放于 `backend/storage/models/bge-m3/`（约 4.3GB），首次需通过 ModelScope 下载：
+BGE-M3 向量模型存放于 `backend/storage/models/bge-m3/`（约 4.3GB，不入库），首次需手动下载：
 ```python
 from modelscope import snapshot_download
 snapshot_download('BAAI/bge-m3', local_dir='backend/storage/models/bge-m3')
@@ -616,11 +459,13 @@ snapshot_download('BAAI/bge-m3', local_dir='backend/storage/models/bge-m3')
 ## 13. 常用命令
 
 ```bash
-# 后端
+# 基础设施（Milvus：etcd + minio + milvus 三个容器）
+docker compose up -d          # 停止用 docker compose down
+
+# 后端（先复制 backend/.env.example → backend/.env 并替换 CHANGE_ME）
 cd backend
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
-# Celery worker（预留，当前异步任务走 threading.Thread，本地开发无需启动）
 
 # 前端
 cd frontend
@@ -632,9 +477,11 @@ cd OpenMAIC
 pnpm install
 pnpm dev
 
-# 测试
-cd backend && pytest -v
+# 测试与静态检查（在仓库根目录执行，测试用例位于根 tests/）
+pytest -v
+ruff check
 cd frontend && npm run test
+cd frontend && npm run typecheck
 ```
 
 ---
@@ -649,34 +496,31 @@ cd frontend && npm run test
 
 ---
 
-## 15. 开发检查清单
+## 15. 任务完成验收标准（每次改动必查）
 
-- [x] 画像维度 ≥ 6（8 个维度：专业、年级、知识基础、学习目标、学习节奏、认知风格、薄弱点、资源偏好）
-- [x] 资源类型 ≥ 5（文档、导图、题库、代码案例、视频脚本）
-- [x] Agent 数量 ≥ 5（路径规划 + 文档 + 题库 + 导图 + 代码 + 视频 + 辅导 + 评估 + 补强 + 课程评估 = 10 个）
-- [x] 所有资源从课程知识库取数生成（Milvus 语义召回）
-- [x] 学习路径线性推进，节点状态机正确流转（locked→active→branching/passed→completed）
-- [x] 前端不直接访问数据库、模型 API、向量库、图数据库
-- [x] 流式输出可用（SSE），长任务有进度提示（轮询）
-- [ ] 异步任务走 Celery（当前使用 threading.Thread）
-- [x] 所有接口返回统一 JSON 格式 `{code, message, data}`
-- [x] 无硬编码配置，密钥不提交 git
-- [x] 智能辅导 Agent 基于 RAG 召回 + 流式对话
-- [x] 节点评估支持 LLM 多维评分 + 代码练习评估 + 自动补强生成
-- [x] 补强分支（副本节点）独立评估，通过直接解锁下一个节点
-- [x] 评估与补强内容生成分离，副本内容在学生进入时懒加载
-- [x] 在线代码执行（Python 沙箱 + 安全扫描）
-- [x] 反馈闭环：评估结果 → 画像增量更新 → StudentProfileVersion 版本记录
-- [x] 课程级综合评估 + 反馈事件审计追踪
-- [x] 评估 Prompt 优化：四步评分法，正确率→分数映射，画像不参与打分
-- [x] ChromaDB → Milvus Standalone (Docker) 迁移，按 course_id 分区隔离
-- [x] 画像对话持久化（chat_conversation/chat_message 表 + SSE 流式保存）
-- [x] 教材知识点 LLM 提取（course_knowledge_point 表 + 章节树 API）
-- [x] 多课程管理（course CRUD + 级联删除 + 上传自动创建课程）
-- [x] 学习时长追踪（study_session 表 + 统计 API）
-- [x] 前端 Academic Green 统一设计（绿色品牌+慕课风格布局）
-- [x] 仪表盘全功能（7区域：目标/快捷/复习/建议/日历/摘要/薄弱）
-- [x] 动态学习路径（三段式布局+候选节点关系图+路径调整历史）
+每次开发任务完成后，对照**本次改动范围**逐条自查（不检查无关功能，避免清单随功能膨胀）：
+
+1. 本次改动的后端接口已跑通（本地请求或对应测试），前端已过 `npm run typecheck`
+2. 后端改动通过根目录 `pytest` 与 `ruff check`，符合 §8 接口规范 / §10 错误处理
+3. 无硬编码配置、无密钥入库；新增配置项已同步 `backend/.env.example`
+4. 表结构变更已按 §6.2 流程同步（模型 + `main.py` 注册 + migrations SQL）
+5. 影响目录树/接口清单/资源元数据时，已同步本文档 §3/§6 对应内容
+6. 只提交本任务相关改动，commit 符合 §14 Git 规范
+
+> 本清单为范围无关的固定验收项；是否覆盖某项由"本次是否触及"决定，不需要把全部功能逐一验证。
+
+---
+
+## 16. 相关文档索引
+
+| 文档 | 用途 | 位置 |
+|------|------|------|
+| 部署说明 | 服务器/云部署操作 | `docs/部署说明.md`、`docs/cloud-docker-deployment.md` |
+| 测试说明 | 测试环境与用例说明 | `docs/测试说明.md` |
+| OpenMAIC 课堂 | 课堂集成细节与代理配置 | `docs/openmaic-personalized-classroom.md` |
+| 需求与赛题 | 竞赛要求与验收口径 | `赛题解读.md` |
+
+> 上表只做索引，部署/测试细节不写入本文档；被问及对应主题时先读取相关文档再回答。
 
 <!-- superpowers-zh:begin (do not edit between these markers) -->
 # Superpowers-ZH 中文增强版
