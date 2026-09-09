@@ -4,125 +4,64 @@
 
 ## 技术栈
 
-| 层级 | 技术 |
-|------|------|
-| 前端 | Vue 3 + TypeScript + Ant Design Vue + Vite |
-| 后端 | FastAPI + SQLAlchemy + LangGraph |
-| 大模型 | DeepSeek（主）｜讯飞星火（资源质量评估）｜通义千问（导师图片理解/配图生成） |
-| 向量模型 | BGE-M3（本地加载） |
-| 向量数据库 | Milvus Standalone（Docker） |
-| 图数据库 | Neo4j |
-| 关系数据库 | MySQL 8 |
-| AI 互动课堂 | OpenMAIC（Next.js 16，独立仓库） |
+前端 Vue 3 + TS、后端 FastAPI + LangGraph、向量 Milvus + BGE-M3、图谱 Neo4j、MySQL 8、课堂 OpenMAIC。完整清单见 [docs/技术栈.md](docs/技术栈.md)。
 
-## 环境要求
-
-- Python 3.11
-- Node.js 18+（推荐 20+）
-- pnpm
-- Docker Desktop
-- MySQL 8.x
-- Neo4j 5.x 社区版
-
-## 快速开始
-
-### 1. 克隆主仓库
+## 获取代码
 
 ```bash
 git clone https://gitee.com/jiang-feng-yok/26soft.git
 cd 26soft
+git clone https://gitee.com/jiang-feng-yok/openmaic.git OpenMAIC   # 互动课堂（独立仓库）
 ```
 
-### 2. 克隆 OpenMAIC（独立仓库）
+## 快速开始
 
-AI 互动课堂独立维护，需单独 clone 到本项目目录：
+两种启动方式任选其一，完整步骤与排错见 [docs/部署说明.md](docs/部署说明.md)。
+
+### 方式一：Docker 一键启动（推荐，适合快速验收）
+
+无需手动安装数据库，一条命令拉起全部服务（nginx + 前后端 + OpenMAIC + MySQL + Neo4j + Milvus）：
 
 ```bash
-git clone https://gitee.com/jiang-feng-yok/openmaic.git OpenMAIC
+cp .env.prod.example .env.local.deploy   # 把域名/IP 改成本地地址（localhost）
+docker compose --env-file .env.local.deploy -f docker-compose.prod.yml up -d --build
 ```
 
-### 3. 配置后端环境变量
+启动后访问 http://localhost/（前端）、http://localhost:3000/（课堂）。停止：`docker compose --env-file .env.local.deploy -f docker-compose.prod.yml down`。
+
+### 方式二：源码逐个启动（适合开发调试）
+
+需本机已装 MySQL 8 与 Neo4j 5（Redis 当前未启用，可跳过）。首次准备：
 
 ```bash
-cd backend
-cp .env.example .env
-# 编辑 .env，把 CHANGE_ME 替换成真实密钥
+cd backend && cp .env.example .env        # 替换 CHANGE_ME
+# 建库（仅首次）：CREATE DATABASE learning_profile CHARACTER SET utf8mb4;
+# 下载 BGE-M3 向量模型（约 4.3G，仅首次）：
+# pip install modelscope && python -c "from modelscope import snapshot_download; snapshot_download('BAAI/bge-m3', local_dir='backend/storage/models/bge-m3')"
 ```
 
-### 4. 安装后端依赖
+逐个启动：
 
 ```bash
-python -m venv .venv
-# Windows
-.venv\Scripts\activate
-# macOS / Linux
-source .venv/bin/activate
-
-pip install -r requirements.txt
+docker compose up -d                        # ① Milvus 向量库
+cd backend && pip install -r requirements.txt && uvicorn app.main:app --reload --port 8000   # ② 后端
+cd frontend && npm install && npm run dev   # ③ 前端 → http://localhost:5173
+cd OpenMAIC && pnpm install && pnpm dev     # ④ 课堂（可选）
 ```
 
-### 5. 创建数据库
+## 环境要求
 
-```sql
-CREATE DATABASE learning_profile CHARACTER SET utf8mb4;
-```
+| 启动方式 | 需要 |
+|---------|------|
+| Docker 一键 | Docker Desktop（或 Engine + Compose v2） |
+| 源码逐个 | Python 3.11、Node.js 18+、pnpm、Docker Desktop、MySQL 8.x、Neo4j 5.x |
 
-> 表结构由后端启动时自动创建，无需手动建表。
+## 文档
 
-### 6. 下载 BGE-M3 向量模型（约 4.3G）
+- 开发规范与约束：[CLAUDE.md](CLAUDE.md)
+- 贡献与文档同步：[CONTRIBUTING.md](CONTRIBUTING.md)
+- 全部文档索引：[docs/README.md](docs/README.md)
 
-```bash
-pip install modelscope
-python -c "from modelscope import snapshot_download; snapshot_download('BAAI/bge-m3', local_dir='backend/storage/models/bge-m3')"
-```
+## 贡献
 
-### 7. 安装前端与 OpenMAIC 依赖
-
-```bash
-cd frontend && npm install
-cd ../OpenMAIC && pnpm install
-```
-
-### 8. 配置 OpenMAIC 环境变量
-
-```bash
-cd OpenMAIC
-cp .env.example .env.local
-# 填写 DEEPSEEK_API_KEY 和 DEEPSEEK_MODELS=deepseek-chat
-```
-
-## 启动项目
-
-依次启动 5 个终端：
-
-**① Milvus（向量库）** —— 项目根目录，先启动 Docker Desktop
-```bash
-docker compose up -d
-```
-
-**② Neo4j（图数据库）**
-```bash
-neo4j console
-```
-
-**③ 后端**
-```bash
-cd backend
-python -m uvicorn app.main:app --reload --port 8000
-```
-
-**④ 前端**
-```bash
-cd frontend
-npm run dev
-```
-
-**⑤ OpenMAIC（可选）**
-```bash
-cd OpenMAIC
-pnpm dev
-```
-
-启动完成后访问 **http://localhost:5173**
-
-> 注：Redis 当前代码尚未实际使用（异步任务暂用线程池），本地开发无需单独启动。
+见 [CONTRIBUTING.md](CONTRIBUTING.md)。

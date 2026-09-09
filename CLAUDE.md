@@ -226,30 +226,8 @@ locked → active → [评估: 掌握] → passed → 解锁下一个 → ... �
 
 ## 12. 本地开发环境
 
-中间件混合部署：**MySQL / Redis / Neo4j 本地直接安装运行**；**Milvus 用根目录 `docker compose up -d` 启动**（etcd + minio + milvus 三个容器，`docker compose down` 停止）。
-
-| 服务 | 端口 | 用途 | 启动方式 |
-|------|------|------|----------|
-| MySQL 8.x | 3306 | 主业务库 `learning_profile` | 本地服务 |
-| Redis 7.x | 6379 | 预留（当前代码未实际连接） | 本地服务 |
-| Neo4j 5.x | 7687 / 7474 | 知识图谱 | 本地服务 |
-| Milvus v2.4.0 | 19530 | 向量索引与语义召回 | 根目录 `docker compose up -d` |
-| OpenMAIC (Next.js 16) | 3000 | AI 互动课堂（可选） | 见 §13 |
-
-配置全部从 `backend/.env` 读取，以 `backend/.env.example` 为**唯一权威源**（含每项用途注释）：复制为 `.env` 并替换 `CHANGE_ME` 即可。新增配置项必须同步 `.env.example`，禁止硬编码。
-
-BGE-M3 向量模型存放于 `backend/storage/models/bge-m3/`（约 4.3GB，不入库），首次需手动下载：
-```python
-from modelscope import snapshot_download
-snapshot_download('BAAI/bge-m3', local_dir='backend/storage/models/bge-m3')
-```
-
-### 生产部署（可选）
-
-服务器部署用根目录 `docker-compose.prod.yml`（nginx + frontend + backend + openmaic 四服务），不套用上表本地安装方式：
-- 反向代理见 `deploy/nginx.conf`：主域 `/` → frontend、`/api/` `/media/` → backend、课堂子域或 `:3000` → openmaic
-- 生产环境变量以根目录 `.env.prod.example` 为模板，服务器复制为 `.env.prod` 并替换占位符
-- 完整步骤见 `docs/部署说明.md`
+- 配置一律从 `backend/.env` 读取，以 `backend/.env.example` 为**唯一权威源**；新增配置项必须同步 `.env.example`，禁止硬编码
+- 环境搭建、中间件启动与 BGE-M3 模型下载见 [README.md](README.md)「快速开始」；生产服务器部署见 [docs/部署说明.md](docs/部署说明.md)
 
 ---
 
@@ -275,8 +253,10 @@ pnpm install
 pnpm dev
 
 # 测试与静态检查（在仓库根目录执行，测试用例位于根 tests/）
+pip install ruff        # 首次需安装 ruff
 pytest -v
 ruff check
+python scripts/check_docs.py   # 文档一致性检查
 cd frontend && npm run test
 cd frontend && npm run typecheck
 ```
@@ -303,6 +283,6 @@ cd frontend && npm run typecheck
 4. 表结构变更已按 §6.2 流程同步（模型 + `main.py` 注册 + migrations SQL）
 5. 影响目录树/接口清单/资源元数据时，已同步本文档 §3/§6 对应内容
 6. 只提交本任务相关改动，commit 符合 §14 Git 规范
-7. 新增/删除目录、接口、模型、表、Agent 或配置项时，已同步 §2/§3/§6/§12 对应内容，并用 `ls` 核对真实结构与 §3 目录树一致（防文档漂移）
+7. 新增/删除目录、接口、模型、表、Agent 或配置项时，已同步 §2/§3/§6/§12 对应内容，并跑 `python scripts/check_docs.py` 通过（防文档漂移）
 
 > 本清单为范围无关的固定验收项；是否覆盖某项由"本次是否触及"决定，不需要把全部功能逐一验证。
