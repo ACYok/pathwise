@@ -29,7 +29,7 @@
 | 多智能体编排 | LangGraph | 多 Agent 状态流转与分支控制 |
 | 大模型 | DeepSeek（主）｜讯飞星火（资源质量评估）｜通义千问（导师图片理解/生成） | 画像抽取、知识整理、路径规划、资源生成 |
 | 文档解析 | MinerU API | 教材 PDF/PPT 结构化抽取（Token 在 .env）；失败或无 Token 时回退本地 PyPDF2 文本解析 |
-| 向量模型 | BGE-M3 (FlagEmbedding) | 本地加载 BAAI/bge-m3，模型存放 storage/models/bge-m3 |
+| 向量模型 | BGE-M3 (FlagEmbedding) | 本地加载 BAAI/bge-m3，模型存放 backend/storage/models/bge-m3 |
 | 向量数据库 | Milvus Standalone (Docker) | 向量索引与语义召回，按 course_id 分区隔离 |
 | 图数据库 | Neo4j | 课程知识节点与关系边存储 |
 | AI 互动课堂 | OpenMAIC (Next.js 16 + React 19) | 多智能体沉浸式互动课堂，iframe 嵌入学习页面，按知识节点自动生成 |
@@ -145,7 +145,8 @@
 │   ├── storage/                 # 本地存储（不提交 git）
 │   │   ├── models/bge-m3/       # BGE-M3 模型文件（4.3GB）
 │   │   ├── materials/           # 上传的教材文件
-│   │   └── resources/           # 生成的资源文件（文档/视频/图片）
+│   │   ├── chroma/              # 早期 Chroma 向量库遗留（已迁 Milvus，暂保留）
+│   │   └── rl/                  # DQN 路径规划模型权重（dqn_*.pt）
 │   ├── migrations/              # 表结构增量 SQL（00N_描述.sql，见 §6.2）
 │   ├── .env                     # 环境配置（不提交 git）
 │   └── requirements.txt
@@ -155,7 +156,17 @@
 │   ├── lib/                     # 核心逻辑（生成管道、编排、存储、提供者配置）
 │   ├── .env.local               # 环境配置（DeepSeek API Key + 端口等，不提交 git）
 │   └── package.json
-└── docs/                        # 文档
+├── storage/                     # 根目录本地存储（不提交 git）：milvus/ rl/ video_specs/ videos/
+├── deploy/                      # 生产部署配置：nginx.conf
+├── tests/                       # 测试用例（根目录 pytest 运行，见 §13）
+├── docs/                        # 文档
+├── docker-compose.yml           # Milvus 本地编排（etcd + minio + milvus，见 §12）
+├── docker-compose.prod.yml      # 生产部署编排（nginx + frontend + backend + openmaic）
+├── .env                         # 本地讯飞星火资源评估密钥（不提交 git，对应 §2 资源质量评估）
+├── .env.prod.example            # 生产环境配置模板（服务器复制为 .env.prod）
+├── pyproject.toml               # ruff 静态检查配置（行宽 120）
+├── README.md                    # 项目说明
+└── 赛题开发项目文档.md / 赛题解读.md  # 竞赛背景资料
 ```
 
 ### OpenMAIC 集成架构
@@ -176,7 +187,7 @@ OpenMAIC（THU-MAIC 开源项目）是一个基于多智能体的 AI 互动课�
 
 ### 智能辅导集成架构
 
-智能辅导采用**全局唯一入口**（整页版已并入并停用：`/tutor` 路由重定向 `/dashboard`，`views/tutor` 已删除）：
+智能辅导采用**全局唯一入口**：
 
 | 入口 | 形态 | 说明 |
 |------|------|------|
@@ -206,18 +217,14 @@ OpenMAIC（THU-MAIC 开源项目）是一个基于多智能体的 AI 互动课�
 
 ## 4. 开发状态与开发流程
 
-### 4.1 项目现状
 
-主体功能已全部完成：画像构建、课程知识库、知识图谱、Agent 编排、学习路径、资源生成、AI 互动课堂、智能辅导、评估与反馈闭环、统计仪表盘。当前处于**功能维护与完善阶段**，不再按阶段推进。
-
-### 4.2 标准开发流程（每次改动必须遵循）
+### 4.1 标准开发流程（每次改动必须遵循）
 
 1. **动手前**：先定位涉及的后端模型/接口与前端页面，读懂现有代码，确认改动不重复已有能力
 2. **后端改动**：改 SQLAlchemy 模型 → 同步建表 SQL → 改 API 路由 → 补对应测试
 3. **前端改动**：遵循 §9 规范 → 跑 `npm run typecheck` 无错误
 4. **收尾**：按 §15 验收标准自查 → 影响目录树/接口清单时同步本文档对应章节 → 按 §14 提交
 
-> 本章只记录流程规范，不记录已完成功能明细；新增功能不需要也不应该更新本章。
 
 ---
 
@@ -232,28 +239,9 @@ OpenMAIC（THU-MAIC 开源项目）是一个基于多智能体的 AI 互动课�
 - `run(input: AgentInput) -> AgentOutput` — 统一执行入口
 - `status: AgentStatus` — 运行状态（idle / running / done / error）
 
-### 5.2 Agent 清单
 
-#### 已实现
 
-| Agent | agent_id | 关键输入 | 关键输出 | 文件 |
-|-------|----------|---------|---------|------|
-| **路径规划 Agent** | `path_planner` | 学生画像、Neo4j 知识图谱 | `learning_path` + 有序 `learning_path_node` | [path_planner.py](backend/app/agents/path_planner.py) |
-| **文档生成 Agent** | `doc_generator` | 知识节点、Milvus 向量片段、画像 | Markdown 讲解文档 | [resource_agents.py](backend/app/agents/resource_agents.py) |
-| **题库生成 Agent** | `quiz_generator` | 知识节点、向量片段 | JSON 题目（选择/填空/简答） | [resource_agents.py](backend/app/agents/resource_agents.py) |
-| **导图生成 Agent** | `mindmap_generator` | 知识节点、向量片段 | Markdown 思维导图大纲 | [resource_agents.py](backend/app/agents/resource_agents.py) |
-| **代码生成 Agent** | `code_generator` | 知识节点、向量片段 | Python 代码示例+注释 | [resource_agents.py](backend/app/agents/resource_agents.py) |
-| **视频脚本 Agent** | `video_generator` | 知识节点、向量片段 | 教学视频脚本（Markdown/Remotion 渲染） | [resource_agents.py](backend/app/agents/resource_agents.py) |
-| **智能辅导 Agent** | `tutor` | 问题、Milvus 向量片段、画像、节点上下文 | RAG 辅导回答+来源引用 | [tutor.py](backend/app/agents/tutor.py) |
-| **节点评估 Agent** | `node_evaluator` | 答题记录 + 代码练习、向量片段、画像 | 多维评分（概念/细节/应用）+薄弱点+建议 | [evaluator.py](backend/app/agents/evaluator.py) |
-| **补强生成 Agent** | `reinforcer` | 薄弱点、向量片段 | Markdown 补强学习材料 | [evaluator.py](backend/app/agents/evaluator.py) |
-| **课程评估 Agent** | `course_assessor` | 各节点评估汇总、画像 | 课程综合评分+强项/弱项+建议 | [evaluator.py](backend/app/agents/evaluator.py) |
-
-#### 待实现
-
-> 注：阅读材料、多模态配图、教师讲解视频等能力已并入上表对应的资源生成 Agent（Remotion/多模态渲染链路），按需作为扩展能力补充。
-
-### 5.3 Agent 执行规则
+### 5.2 Agent 执行规则
 
 - 所有资源生成 Agent 必须从课程知识库取数（Milvus 语义召回），严禁脱离知识库凭空生成
 - 路径规划 Agent 先于资源 Agent 执行，产出学习节点后，资源 Agent 并行生成
@@ -342,7 +330,7 @@ locked → active → [评估: 掌握] → passed → 解锁下一个 → ... �
 ## 9. 前端开发规范
 
 ### 9.1 设计系统
-- 品牌色：Academic Green `#2d8c5e`，参考中国大学 MOOC 风格
+- 品牌色：Academic Green `#2d8c5e`
 - 背景：`#f5f6f7` 浅灰白，卡片：`#ffffff`
 - 字体：PingFang SC / Microsoft YaHei 系统字体栈
 - **单一颜色来源**：`styles/tokens.css`（CSS 自定义属性）→ `styles/antdTokens.ts`（读取 CSS 变量生成 Ant Design 主题 token）→ `App.vue` 的 `<a-config-provider :theme="getAntdThemeTokens()">`
@@ -454,6 +442,13 @@ from modelscope import snapshot_download
 snapshot_download('BAAI/bge-m3', local_dir='backend/storage/models/bge-m3')
 ```
 
+### 生产部署（可选）
+
+服务器部署用根目录 `docker-compose.prod.yml`（nginx + frontend + backend + openmaic 四服务），不套用上表本地安装方式：
+- 反向代理见 `deploy/nginx.conf`：主域 `/` → frontend、`/api/` `/media/` → backend、课堂子域或 `:3000` → openmaic
+- 生产环境变量以根目录 `.env.prod.example` 为模板，服务器复制为 `.env.prod` 并替换占位符
+- 完整步骤见 `docs/部署说明.md`、`docs/cloud-docker-deployment.md`
+
 ---
 
 ## 13. 常用命令
@@ -506,62 +501,6 @@ cd frontend && npm run typecheck
 4. 表结构变更已按 §6.2 流程同步（模型 + `main.py` 注册 + migrations SQL）
 5. 影响目录树/接口清单/资源元数据时，已同步本文档 §3/§6 对应内容
 6. 只提交本任务相关改动，commit 符合 §14 Git 规范
+7. 新增/删除目录、接口、模型、表、Agent 或配置项时，已同步 §2/§3/§6/§12 对应内容，并用 `ls` 核对真实结构与 §3 目录树一致（防文档漂移）
 
 > 本清单为范围无关的固定验收项；是否覆盖某项由"本次是否触及"决定，不需要把全部功能逐一验证。
-
----
-
-## 16. 相关文档索引
-
-| 文档 | 用途 | 位置 |
-|------|------|------|
-| 部署说明 | 服务器/云部署操作 | `docs/部署说明.md`、`docs/cloud-docker-deployment.md` |
-| 测试说明 | 测试环境与用例说明 | `docs/测试说明.md` |
-| OpenMAIC 课堂 | 课堂集成细节与代理配置 | `docs/openmaic-personalized-classroom.md` |
-| 需求与赛题 | 竞赛要求与验收口径 | `赛题解读.md` |
-
-> 上表只做索引，部署/测试细节不写入本文档；被问及对应主题时先读取相关文档再回答。
-
-<!-- superpowers-zh:begin (do not edit between these markers) -->
-# Superpowers-ZH 中文增强版
-
-本项目已安装 superpowers-zh 技能框架（20 个 skills）。
-
-## 核心规则
-
-1. **收到任务时，先检查是否有匹配的 skill** — 哪怕只有 1% 的可能性也要检查
-2. **设计先于编码** — 收到功能需求时，先用 brainstorming skill 做需求分析
-3. **测试先于实现** — 写代码前先写测试（TDD）
-4. **验证先于完成** — 声称完成前必须运行验证命令
-
-## 可用 Skills
-
-Skills 位于 `.claude/skills/` 目录，每个 skill 有独立的 `SKILL.md` 文件。
-
-- **brainstorming**: 在任何创造性工作之前必须使用此技能——创建功能、构建组件、添加功能或修改行为。在实现之前先探索用户意图、需求和设计。
-- **chinese-code-review**: 中文 review 沟通参考——话术模板、分级标注（必须修复/建议修改/仅供参考）、国内团队常见反模式应对。仅在用户显式 /chinese-code-review 时调用，不要根据上下文自动触发。
-- **chinese-commit-conventions**: 中文 commit 与 changelog 配置参考——Conventional Commits 中文适配、commitlint/husky/commitizen 中文模板、conventional-changelog 中文配置。仅在用户显式 /chinese-commit-conventions 时调用，不要根据上下文自动触发。
-- **chinese-documentation**: 中文文档排版参考——中英文空格、全半角标点、术语保留、链接格式、中文文案排版指北约定。仅在用户显式 /chinese-documentation 时调用，不要根据上下文自动触发。
-- **chinese-git-workflow**: 国内 Git 平台配置参考——Gitee、Coding.net、极狐 GitLab、CNB 的 SSH/HTTPS/凭据/CI 接入差异与镜像同步配置。仅在用户显式 /chinese-git-workflow 时调用，不要根据上下文自动触发。
-- **dispatching-parallel-agents**: 当面对 2 个以上可以独立进行、无共享状态或顺序依赖的任务时使用
-- **executing-plans**: 当你有一份书面实现计划需要在单独的会话中执行，并设有审查检查点时使用
-- **finishing-a-development-branch**: 当实现完成、所有测试通过、需要决定如何集成工作时使用——通过提供合并、PR 或清理等结构化选项来引导开发工作的收尾
-- **mcp-builder**: MCP 服务器构建方法论 — 系统化构建生产级 MCP 工具，让 AI 助手连接外部能力
-- **receiving-code-review**: 收到代码审查反馈后、实施建议之前使用，尤其当反馈不明确或技术上有疑问时——需要技术严谨性和验证，而非敷衍附和或盲目执行
-- **requesting-code-review**: 完成任务、实现重要功能或合并前使用，用于验证工作成果是否符合要求
-- **subagent-driven-development**: 当在当前会话中执行包含独立任务的实现计划时使用
-- **systematic-debugging**: 遇到任何 bug、测试失败或异常行为时使用，在提出修复方案之前执行
-- **test-driven-development**: 在实现任何功能或修复 bug 时使用，在编写实现代码之前
-- **using-git-worktrees**: 当需要开始与当前工作区隔离的功能开发，或在执行实现计划之前使用——通过原生工具或 git worktree 回退机制确保隔离工作区存在
-- **using-superpowers**: 在开始任何对话时使用——确立如何查找和使用技能，要求在任何响应（包括澄清性问题）之前调用 Skill 工具
-- **verification-before-completion**: 在宣称工作完成、已修复或测试通过之前使用，在提交或创建 PR 之前——必须运行验证命令并确认输出后才能声称成功；始终用证据支撑断言
-- **workflow-runner**: 在 Claude Code / OpenClaw / Cursor 中直接运行 agency-orchestrator YAML 工作流——无需 API key，使用当前会话的 LLM 作为执行引擎。当用户提供 .yaml 工作流文件或要求多角色协作完成任务时触发。
-- **writing-plans**: 当你有规格说明或需求用于多步骤任务时使用，在动手写代码之前
-- **writing-skills**: 当创建新技能、编辑现有技能或在部署前验证技能是否有效时使用
-
-## 如何使用
-
-当任务匹配某个 skill 时，使用 `Skill` 工具加载对应 skill 并严格遵循其流程。绝不要用 Read 工具读取 SKILL.md 文件。
-
-如果你认为哪怕只有 1% 的可能性某个 skill 适用于你正在做的事情，你必须调用该 skill 检查。
-<!-- superpowers-zh:end -->
