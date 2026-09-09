@@ -1,5 +1,6 @@
 # 基于大模型的个性化资源生成与学习多智能体系统
 
+> 项目简称：**智径课堂**
 > 竞赛项目：高等教育 AI Native 多智能体协同学习系统
 > 试点课程：机器学习，后续扩展至多门课程
 > 开发严格遵守本文件约定，如需修改规范，先更新本文件再改代码
@@ -10,198 +11,17 @@
 
 ## 1. 项目概述
 
-构建一个以机器学习课程为试点、基于大模型的多智能体协同学习系统。从学生对话入口开始，自动构建学习画像，搭建课程知识库与知识图谱，由路径规划 Agent 生成学习路径，并驱动文档、导图、题库、视频等资源 Agent 并行生成个性化学习资源，形成"画像-知识库-路径-资源-评估-画像更新"的闭环。
-
-**项目目标：**
-- 提升学生获取学习资源的效率
-- 提高资源与学生能力、目标之间的匹配度
-- 用多智能体协作替代单一问答式助手
-- 支持从机器学习试点扩展到多课程学习场景
+「智径课堂」——高等教育 AI Native 多智能体协同学习系统，以机器学习课程为试点，形成"画像-知识库-路径-资源-评估-画像更新"闭环。项目背景、技术栈与快速开始见 [README.md](README.md)。
 
 ---
 
 ## 2. 技术栈
 
-| 层级 | 方案 | 用途 |
-|------|------|------|
-| 前端 | Vue 3 + TypeScript + Ant Design Vue | 独立前端项目，负责页面、交互、多模态渲染 |
-| 后端 | FastAPI | 业务接口、Agent 编排、知识库构建、模型调用（异步长任务用后台线程，Celery 预留） |
-| 多智能体编排 | LangGraph | 多 Agent 状态流转与分支控制 |
-| 大模型 | DeepSeek（主）｜讯飞星火（资源质量评估）｜通义千问（导师图片理解/生成） | 画像抽取、知识整理、路径规划、资源生成 |
-| 文档解析 | MinerU API | 教材 PDF/PPT 结构化抽取（Token 在 .env）；失败或无 Token 时回退本地 PyPDF2 文本解析 |
-| 向量模型 | BGE-M3 (FlagEmbedding) | 本地加载 BAAI/bge-m3，模型存放 backend/storage/models/bge-m3 |
-| 向量数据库 | Milvus Standalone (Docker) | 向量索引与语义召回，按 course_id 分区隔离 |
-| 图数据库 | Neo4j | 课程知识节点与关系边存储 |
-| AI 互动课堂 | OpenMAIC (Next.js 16 + React 19) | 多智能体沉浸式互动课堂，iframe 嵌入学习页面，按知识节点自动生成 |
-| 关系数据库 | MySQL | 所有结构化业务数据 |
-| 缓存/队列 | Redis | 会话缓存 + Celery broker（预留，当前未启用） |
-| 认证 | JWT (python-jose + passlib) | 无状态认证，Access Token + Refresh Token |
-| 实时通信 | SSE | 流式返回 + 任务状态推送（WebSocket 未启用） |
-| 文件存储 | 本地文件系统 | 视频、图片、导出文件 |
-
----
+技术栈与数据存储分布详见 [docs/技术栈.md](docs/技术栈.md)。
 
 ## 3. 项目结构
 
-```
-26soft/
-├── frontend/                    # Vue 3 前端项目
-│   ├── src/
-│   │   ├── views/               # 页面视图（每个页面一个目录，路由以 router/index.ts 为准）
-│   │   │   ├── login/ profile-chat/ profile-card/   # 登录、画像对话、画像卡
-│   │   │   ├── dashboard/       # 首页仪表盘
-│   │   │   ├── knowledge/       # 知识工作区 + 资源阅读详情
-│   │   │   ├── knowledge-graph/ # 知识图谱可视化（SVG 分组画布）
-│   │   │   ├── learning/        # 学习中心（LearningView 路径总览 / NodeStudyView 节点学习 / StudyCenterEntry 入口）
-│   │   │   ├── assessment/      # 评估历史
-│   │   │   ├── statistics/ settings/ notifications/  # 统计 / 设置 / 通知中心
-│   │   │   ├── agents/          # Agent 编排可视化看板
-│   │   │   └── not-found/       # 404
-│   │   ├── components/          # 通用组件（跨页面复用）
-│   │   │   ├── common/          # AppLayout 主布局、ErrorBoundary
-│   │   │   ├── resource/        # MindMapViewer, QuizViewer, ResourceCardGrid
-│   │   │   ├── assessment/      # CodePracticeCard 代码练习
-│   │   │   ├── agents/          # AgentCard、PipelineCanvas 编排画布
-│   │   │   └── tutor/           # TutorChatWidget 全局悬浮助手（唯一辅导入口）
-│   │   ├── api/                 # API 请求封装（与后端接口一一对应）
-│   │   │   ├── client.ts        # Axios 实例（自动带 JWT，401 刷新重试）
-│   │   │   ├── auth.ts / chat.ts / courses.ts / dashboard.ts / feedback.ts
-│   │   │   ├── knowledge.ts / knowledgeGraph.ts / mastery.ts / path.ts / profile.ts
-│   │   │   ├── resource.ts / tutor.ts / assessment.ts / classroom.ts / agents.ts
-│   │   │   └── openmaic.ts      # OpenMAIC 课堂 URL 解析
-│   │   ├── lib/                 # 纯函数逻辑层（图谱布局、目标进度、辅导上下文、资源包打包等，单元测试就近存放）
-│   │   ├── stores/              # Pinia 状态管理（auth, profile, course, chat, tutor, agents）
-│   │   ├── router/              # 路由配置 + 登录守卫
-│   │   ├── types/               # TypeScript 类型定义
-│   │   └── utils/               # 工具函数
-│   └── package.json
-├── backend/                     # FastAPI 后端项目
-│   ├── app/
-│   │   ├── api/                 # API 路由（18 个模块，全部继承 HTTPBearer 鉴权）
-│   │   │   ├── auth.py          # 认证接口（注册/登录/刷新/me）
-│   │   │   ├── chat.py          # 画像对话 SSE 流式 + 对话持久化
-│   │   │   ├── conversation.py  # 对话管理 CRUD
-│   │   │   ├── courses.py       # 课程管理 CRUD + 级联删除
-│   │   │   ├── knowledge.py     # 知识库接口（上传/检索/知识点/材料删除）
-│   │   │   ├── knowledge_graph.py # 知识图谱接口（构建/查询/删除）
-│   │   │   ├── path_planner.py  # 学习路径接口（规划/评价/分支/进度/补强/调整）
-│   │   │   ├── profile.py       # 学生画像接口（查询/版本历史/雷达图）
-│   │   │   ├── resource.py      # 资源生成接口（生成/查询/状态/学习事件）
-│   │   │   ├── tutor.py         # 智能辅导接口（SSE 流式 + 图片生成 + 历史）
-│   │   │   ├── assessment.py    # 评估接口（节点/分支/课程评估 + 历史）
-│   │   │   ├── feedback.py      # 反馈闭环接口
-│   │   │   ├── statistics.py    # 学习统计（会话/概览/趋势/日历/诊断）
-│   │   │   ├── dashboard.py     # 首页仪表盘聚合 + 每日目标
-│   │   │   ├── code.py          # 代码执行接口（在线运行 Python 代码）
-│   │   │   ├── agents.py        # Agent 状态监控 SSE + LangGraph 编排
-│   │   │   ├── classroom.py     # 个性化互动课堂（OpenMAIC 封装）
-│   │   │   └── mastery.py       # 学生掌握度自评接口
-│   │   ├── core/                # 核心配置
-│   │   │   ├── config.py        # 配置读取（从 .env 加载）
-│   │   │   ├── database.py      # MySQL 连接管理
-│   │   │   ├── milvus.py        # Milvus 向量库客户端（course_chunks 集合，按 course_id 分区）
-│   │   │   ├── graph.py         # Neo4j 驱动管理 + CRUD
-│   │   │   ├── security.py      # JWT + bcrypt
-│   │   │   └── exceptions.py    # 全局异常处理
-│   │   ├── models/              # SQLAlchemy ORM 模型（10 个模块 + __init__，26 张表）
-│   │   │   ├── user.py             # User（user）
-│   │   │   ├── student_profile.py  # StudentProfile, StudentProfileVersion, Course
-│   │   │   ├── course_material.py  # CourseKnowledgeBase, CourseMaterial, CourseMaterialChunk
-│   │   │   ├── knowledge_point.py  # CourseKnowledgePoint
-│   │   │   ├── learning_path.py    # LearningPath, LearningPathNode, LearningPathBranch, StudentCourseProgress, PathAdjustmentLog
-│   │   │   ├── mastery.py          # StudentKnowledgeMastery（BKT 掌握度）
-│   │   │   ├── resource.py         # ResourceTask, ResourceItem
-│   │   │   ├── assessment.py       # ConversationLog, CourseLearningAssessment, FeedbackEvent, PathNodeResourceMap, ResourceLearningEvent
-│   │   │   ├── conversation.py     # ChatConversation, ChatMessage
-│   │   │   └── study_session.py    # StudySession, DailyLearningGoal, LearningGoal
-│   │   ├── schemas/             # Pydantic 请求/响应模型（12 个模块 + __init__）
-│   │   │   ├── auth.py / profile.py / chat.py / conversation.py
-│   │   │   ├── knowledge_graph.py / path_planner.py / mastery.py
-│   │   │   ├── resource.py / assessment.py / feedback.py
-│   │   │   └── tutor.py / classroom.py
-│   │   ├── services/            # 业务逻辑（按模块拆分，含 rl/ 强化学习子包）
-│   │   │   ├── auth.py / chat.py / conversation.py   # 认证、画像对话、会话管理
-│   │   │   ├── knowledge.py / knowledge_graph.py     # 教材知识库与知识图谱
-│   │   │   ├── embedding.py / llm.py                 # BGE-M3 向量化 / DeepSeek 封装
-│   │   │   ├── mastery.py / assessment.py / feedback.py  # 掌握度、评估、反馈闭环
-│   │   │   ├── path_planner.py / path_personalization.py # 路径规划与画像个性化
-│   │   │   ├── resource.py / agent_bus.py            # 资源生成调度 / Agent 事件总线
-│   │   │   ├── tutor.py / tutor_guidance.py / tutor_multimodal.py / tutor_attachments.py  # 辅导与多模态
-│   │   │   ├── personalized_classroom.py / openmaic_client.py  # 智径课堂对接 OpenMAIC
-│   │   │   ├── dashboard.py / profile_dashboard.py / statistics.py  # 数据聚合
-│   │   │   ├── remotion_video.py                      # Remotion 视频渲染
-│   │   │   └── rl/                                    # DQN 路径规划（env / policy / train）
-│   │   ├── prompts/             # Prompt 模板（9 个模块 + __init__）
-│   │   │   ├── profile.py / knowledge_graph.py / feedback.py
-│   │   │   ├── path_planner.py / path_adjuster.py     # 路径规划与动态调整
-│   │   │   ├── resource_generator.py / resource_quality_evaluator.py  # 资源生成与质量评估
-│   │   │   ├── tutor.py / evaluator.py
-│   │   ├── agents/              # Agent 定义（10 个模块 + __init__）
-│   │   │   ├── base.py / messages.py / supervisor.py  # 基类 / 消息协议 / LangGraph 编排器
-│   │   │   ├── path_planner.py / path_adjuster.py     # 路径规划 / 动态调整 Agent
-│   │   │   ├── resource_agents.py / resource_quality_evaluator.py  # 5 类资源 Agent + 质量评估
-│   │   │   ├── evaluator.py / tutor.py / classroom_agent.py        # 评估 / 辅导 / 课堂
-│   │   └── tasks/               # Celery 任务（预留，未启用；当前异步用 threading.Thread）
-│   ├── storage/                 # 本地存储（不提交 git）
-│   │   ├── models/bge-m3/       # BGE-M3 模型文件（4.3GB）
-│   │   ├── materials/           # 上传的教材文件
-│   │   ├── chroma/              # 早期 Chroma 向量库遗留（已迁 Milvus，暂保留）
-│   │   └── rl/                  # DQN 路径规划模型权重（dqn_*.pt）
-│   ├── migrations/              # 表结构增量 SQL（00N_描述.sql，见 §6.2）
-│   ├── .env                     # 环境配置（不提交 git）
-│   └── requirements.txt
-├── OpenMAIC/                    # AI 互动课堂（Next.js 项目，独立部署）
-│   ├── app/                     # Next.js App Router（首页 + /classroom/[id] + API）
-│   ├── components/              # React UI 组件（Stage, Chat, Whiteboard 等）
-│   ├── lib/                     # 核心逻辑（生成管道、编排、存储、提供者配置）
-│   ├── .env.local               # 环境配置（DeepSeek API Key + 端口等，不提交 git）
-│   └── package.json
-├── storage/                     # 根目录本地存储（不提交 git）：milvus/ rl/ video_specs/ videos/
-├── deploy/                      # 生产部署配置：nginx.conf
-├── tests/                       # 测试用例（根目录 pytest 运行，见 §13）
-├── docs/                        # 文档
-├── docker-compose.yml           # Milvus 本地编排（etcd + minio + milvus，见 §12）
-├── docker-compose.prod.yml      # 生产部署编排（nginx + frontend + backend + openmaic）
-├── .env                         # 本地讯飞星火资源评估密钥（不提交 git，对应 §2 资源质量评估）
-├── .env.prod.example            # 生产环境配置模板（服务器复制为 .env.prod）
-├── pyproject.toml               # ruff 静态检查配置（行宽 120）
-├── README.md                    # 项目说明
-└── 赛题开发项目文档.md / 赛题解读.md  # 竞赛背景资料
-```
-
-### OpenMAIC 集成架构
-
-OpenMAIC（THU-MAIC 开源项目）是一个基于多智能体的 AI 互动课堂平台，作为独立 Next.js 项目部署在端口 3000，通过 iframe 嵌入 Vue 学习页面。
-
-**嵌入方式：**
-- 学生在 NodeStudyView 进入某个学习节点时，前端自动调用 `POST /openmaic-api/generate-classroom`（Vite 代理到 OpenMAIC），传入当前知识节点名称作为 `requirement`
-- 后台异步生成完整课堂（1-3 分钟），前端每 5 秒轮询 `GET /openmaic-api/generate-classroom/{jobId}`
-- 生成完毕后 iframe 加载 `/classroom/{id}`，学生无需手动输入主题
-
-**代理配置（开发环境）：**
-- Vite 代理 `/openmaic-api` → `http://localhost:3000/api`（[vite.config.ts](frontend/vite.config.ts)）
-- OpenMAIC CSP 头 `ALLOWED_FRAME_ANCESTORS=http://localhost:5173`（[.env.local](OpenMAIC/.env.local)）
-- API 封装在 [frontend/src/api/openmaic.ts](frontend/src/api/openmaic.ts)
-
-**技术栈差异：** OpenMAIC 是 Next.js 16 + React 19 + TypeScript，与 Vue 3 前端独立运行，不共享构建系统。
-
-### 智能辅导集成架构
-
-智能辅导采用**全局唯一入口**：
-
-| 入口 | 形态 | 说明 |
-|------|------|------|
-| **TutorChatWidget** | 登录后全站右下角可拖拽悬浮助手 | 全局唯一辅导入口，由 `AppLayout` 挂载，上下文随路由自动切换 |
-
-**TutorChatWidget 交互方式（组件位于 [TutorChatWidget.vue](frontend/src/components/tutor/TutorChatWidget.vue)）：**
-- 上下文由 `lib/tutorContext.ts` 按当前路由解析：学习节点页 → 自动带入当前节点上下文（node 模式）；课程相关页 → 当前课程（course 模式）；其余 → 全局（global 模式，无课程时提示先选择课程）
-- 面板锚定悬浮胶囊展开（默认约 620×574px，随视口自适应；胶囊可拖拽，位置记忆在 localStorage）
-- 面板内 SSE 流式对话 + Markdown 渲染；RAG 引用来源可折叠查看；提供文字 / 图解 / 视频三种回答模式，支持上传截图、语音、视频、代码与文档附件
-- 空对话时预置快捷提问（解释概念、举例、知识关联、实际应用）
-- 对话逐条落库 `ConversationLog`（`GET /api/tutor/conversations` 可查）；关闭面板不清空当前会话，但页面刷新后组件不恢复历史（恢复逻辑尚未接入组件）
-
-**后端链路（`services/tutor.py` 直接实现，不经 LangGraph；`agents/tutor.py` 的 TutorAgent 仅被 Agent 编排复用）：**
-`/api/tutor/stream` 单接口串联：查画像 → 查节点上下文（Neo4j）→ 附件视觉理解（通义千问，`services/tutor_multimodal.py`）→ RAG 召回 Milvus 教材片段（top 3）→ 苏格拉底式引导包（guidance / 资源卡片 / 验收用例，`services/tutor_guidance.py`）→ DeepSeek 流式生成。SSE 事件顺序：`sources` → `guidance` → `multimodal_cards` → `case_evidence` → `token`* → `done`。另有 `POST /api/tutor/image` 配图生成、`GET /api/tutor/cases` 校验用例。
+完整目录树、OpenMAIC / 智能辅导集成架构详见 [docs/项目结构.md](docs/项目结构.md)。
 
 ### 文件命名规范
 
@@ -230,6 +50,8 @@ OpenMAIC（THU-MAIC 开源项目）是一个基于多智能体的 AI 互动课�
 
 ## 5. 核心 Agent 详细定义
 
+13 个 Agent 的清单（agent_id / 名称 / 职责 / 文件）详见 [docs/agents.md](docs/agents.md)。
+
 ### 5.1 Agent 基类规范
 
 所有 Agent 必须继承统一的基类，包含：
@@ -254,30 +76,18 @@ OpenMAIC（THU-MAIC 开源项目）是一个基于多智能体的 AI 互动课�
 
 ### 6.1 数据库分布
 
-| 存储 | 内容 |
-|------|------|
-| **MySQL** | 所有结构化业务数据（画像、课程、资源、路径、掌握度、进度等，26 张表） |
-| **Milvus Standalone** | 教材 chunk 向量索引（Docker 部署，按 course_id 分区隔离） |
-| **Neo4j** | 课程知识节点 `KnowledgeNode` 和关系边 `RELATION` |
-| **Redis** | 会话缓存、Celery broker（预留，当前未启用） |
-| **本地文件系统** | 上传教材、生成资源文件、导出文件 |
+数据存储分布详见 [docs/技术栈.md](docs/技术栈.md)。
 
 ### 6.2 MySQL 表结构权威源
 
-全部 26 张业务表以 **SQLAlchemy 模型为唯一真相**，位于 `backend/app/models/`（10 个模型模块），表清单见 §3 目录树。
+全部 26 张业务表以 **SQLAlchemy 模型为唯一真相**，位于 `backend/app/models/`（10 个模型模块），表清单见 [docs/项目结构.md](docs/项目结构.md)。
 
 **表结构变更流程（增表/改表，三步缺一不可）：**
 1. 改对应模型文件（`backend/app/models/*.py`）
 2. 新增模型类必须被 `app/main.py` 顶部 import 注册（建表以 `main.py` 的 `create_all` + `ensure_*_schema` 为准，不依赖 `models/__init__.py` 导出）
 3. 在 `backend/migrations/` 追加增量 SQL（文件名按编号递增：`00N_描述.sql`）
 
-- 字段级细节以模型类属性为准，本文档不维护字段副本；跨模块引用以模型外键/relationship 为准
-
-### 6.3 资源元数据（每个 resource_item 必须包含）
-
-`knowledge_node_id`, `knowledge_base_id`, `course_id`, `material_id`, `chunk_id`, `resource_type`, `difficulty`, `title`, `content`, `file_path`, `metadata_json`, `version`, `source_model`, `status`
-
----
+- 字段级细节以模型类属性为准，本文档不维护字段副本；跨模块引用以模型外键/relationship 为准；资源字段以 `models/resource.py` 的 `ResourceItem` 为准
 
 ## 7. 学习节点状态机
 
@@ -341,15 +151,7 @@ locked → active → [评估: 掌握] → passed → 解锁下一个 → ... �
 - 异步数据加载必须处理 loading / error / empty 三种状态
 
 ### 9.3 路由设计（真实路由以 router/index.ts 为准）
-- `/login` — 登入/注册
-- `/dashboard` — 首页仪表盘（`/` 与已废弃的 `/tutor` 均重定向至此）
-- `/profile/chat` / `/profile/card` — 画像采集对话 / 画像卡片
-- `/knowledge` / `/knowledge/resource/:resourceId` — 知识工作区 / 资源阅读详情
-- `/knowledge-graph` — 知识图谱浏览
-- `/learning/:courseId` / `/learning/:courseId/node/:nodeId` / `/study-center` — 学习中心
-- `/assessments` — 评估历史
-- `/agents/workflow` — Agent 编排看板
-- `/statistics` / `/settings` / `/notifications` — 学习统计 / 设置 / 通知中心
+- 完整路由清单详见 [docs/项目结构.md](docs/项目结构.md)
 - 新增页面 = 在 `views/` 建页面目录 + 到 `router/index.ts` 注册路由，两处缺一不可
 
 ### 9.4 路由守卫
@@ -447,7 +249,7 @@ snapshot_download('BAAI/bge-m3', local_dir='backend/storage/models/bge-m3')
 服务器部署用根目录 `docker-compose.prod.yml`（nginx + frontend + backend + openmaic 四服务），不套用上表本地安装方式：
 - 反向代理见 `deploy/nginx.conf`：主域 `/` → frontend、`/api/` `/media/` → backend、课堂子域或 `:3000` → openmaic
 - 生产环境变量以根目录 `.env.prod.example` 为模板，服务器复制为 `.env.prod` 并替换占位符
-- 完整步骤见 `docs/部署说明.md`、`docs/cloud-docker-deployment.md`
+- 完整步骤见 `docs/部署说明.md`
 
 ---
 
