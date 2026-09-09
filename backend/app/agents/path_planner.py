@@ -13,8 +13,8 @@ logger = logging.getLogger(__name__)
 
 class PathPlannerAgent(BaseAgent):
     agent_id = "path_planner"
-    name = "Path Planner Agent"
-    description = "Generate personalized learning paths from profile, graph, and mastery state."
+    name = "路径规划 Agent"
+    description = "从画像、知识图谱、掌握度生成个性化学习路径"
 
     async def run(self, input: AgentInput) -> AgentOutput:
         self.status = AgentStatus.RUNNING
