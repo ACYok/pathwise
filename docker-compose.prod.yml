@@ -30,16 +30,12 @@ services:
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
       REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
-      MYSQL_HOST: mysql
-      MYSQL_PORT: 3306
+      MYSQL_HOST: ${MYSQL_HOST}
+      MYSQL_PORT: ${MYSQL_PORT:-3306}
       MYSQL_USER: ${MYSQL_USER:-learning_user}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-learning_profile}
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/0
-      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_URI: ${NEO4J_URI}
       NEO4J_USER: neo4j
       NEO4J_PASSWORD: ${NEO4J_PASSWORD}
       MILVUS_URI: ${MILVUS_URI}
@@ -69,12 +65,6 @@ services:
       MINERU_API_TOKEN: ${MINERU_API_TOKEN:-}
       MINERU_BASE_URL: ${MINERU_BASE_URL:-https://api.mineru.com}
     depends_on:
-      mysql:
-        condition: service_healthy
-      redis:
-        condition: service_started
-      neo4j:
-        condition: service_started
       openmaic:
         condition: service_started
     volumes:
@@ -99,47 +89,6 @@ services:
       - openmaic-data:/app/data
     restart: unless-stopped
 
-  mysql:
-    image: mysql:8.4
-    environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-learning_profile}
-      MYSQL_USER: ${MYSQL_USER:-learning_user}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
-    command:
-      - --character-set-server=utf8mb4
-      - --collation-server=utf8mb4_unicode_ci
-    volumes:
-      - mysql-data:/var/lib/mysql
-    healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u$${MYSQL_USER} -p$${MYSQL_PASSWORD}"]
-      interval: 20s
-      timeout: 10s
-      retries: 10
-    restart: unless-stopped
-
-  redis:
-    image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes:
-      - redis-data:/data
-    restart: unless-stopped
-
-  neo4j:
-    image: neo4j:5-community
-    environment:
-      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD}
-      NEO4J_dbms_memory_heap_initial__size: 512m
-      NEO4J_dbms_memory_heap_max__size: 1G
-    volumes:
-      - neo4j-data:/data
-      - neo4j-logs:/logs
-    restart: unless-stopped
-
 volumes:
   backend-storage:
   openmaic-data:
-  mysql-data:
-  redis-data:
-  neo4j-data:
-  neo4j-logs:

@@ -20,7 +20,7 @@ git clone https://gitee.com/jiang-feng-yok/openmaic.git OpenMAIC   # 互动课�
 
 ### 方式一：Docker 一键启动（推荐，适合快速验收）
 
-无需手动安装数据库，一条命令拉起全部服务（nginx + 前后端 + OpenMAIC + MySQL + Neo4j + Milvus）：
+一条命令拉起应用服务（nginx + 前后端 + OpenMAIC）；数据库与向量库走云服务（MySQL→RDS、Neo4j→AuraDB、Milvus→Zilliz Cloud），先在 `.env` 填好连接信息：
 
 ```bash
 cp .env.prod.example .env.local.deploy   # 把域名/IP 改成本地地址（localhost）
