@@ -127,9 +127,11 @@ let sessionId: number | null = null;
 let classroomPoll: ReturnType<typeof setInterval> | null = null;
 let resourcePoll: ReturnType<typeof setInterval> | null = null;
 
+const enableClassroom = import.meta.env.VITE_ENABLE_CLASSROOM !== "false";
+const classroomStage: { key: StudyStage; label: string } = { key: "classroom", label: "智径互动课堂" };
 const stages: Array<{ key: StudyStage; label: string }> = [
   { key: "concept", label: "概念学习" },
-  { key: "classroom", label: "智径互动课堂" },
+  ...(enableClassroom ? [classroomStage] : []),
   { key: "practice", label: "实践练习" },
   { key: "assessment", label: "学习评估" },
 ];

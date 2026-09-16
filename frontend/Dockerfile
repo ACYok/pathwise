@@ -5,8 +5,8 @@ RUN npm config set registry https://registry.npmmirror.com
 
 WORKDIR /app
 
-ARG VITE_OPENMAIC_PUBLIC_BASE_URL=http://localhost:3000
-ENV VITE_OPENMAIC_PUBLIC_BASE_URL=$VITE_OPENMAIC_PUBLIC_BASE_URL
+ARG VITE_ENABLE_CLASSROOM=false
+ENV VITE_ENABLE_CLASSROOM=$VITE_ENABLE_CLASSROOM
 
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci

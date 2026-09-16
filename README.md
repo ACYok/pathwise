@@ -20,14 +20,14 @@ git clone https://gitee.com/jiang-feng-yok/openmaic.git OpenMAIC   # 互动课�
 
 ### 方式一：Docker 一键启动（推荐，适合快速验收）
 
-一条命令拉起应用服务（nginx + 前后端 + OpenMAIC）；数据库与向量库走云服务（MySQL→RDS、Neo4j→AuraDB、Milvus→Zilliz Cloud），先在 `.env` 填好连接信息：
+一条命令拉起应用服务（nginx + 前后端 + Neo4j 图库）；MySQL 走 RDS、向量库走 Zilliz Cloud，先在 `.env` 填好连接信息（互动课堂 OpenMAIC 默认不部署）：
 
 ```bash
 cp .env.prod.example .env.local.deploy   # 把域名/IP 改成本地地址（localhost）
 docker compose --env-file .env.local.deploy -f docker-compose.prod.yml up -d --build
 ```
 
-启动后访问 http://localhost/（前端）、http://localhost:3000/（课堂）。停止：`docker compose --env-file .env.local.deploy -f docker-compose.prod.yml down`。
+启动后访问 http://localhost/（前端）。停止：`docker compose --env-file .env.local.deploy -f docker-compose.prod.yml down`。
 
 ### 方式二：源码逐个启动（适合开发调试）
 

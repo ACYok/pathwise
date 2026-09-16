@@ -4,10 +4,8 @@ services:
     depends_on:
       - frontend
       - backend
-      - openmaic
     ports:
       - "80:80"
-      - "3000:3000"
     volumes:
       - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
     restart: unless-stopped
@@ -17,7 +15,7 @@ services:
       context: .
       dockerfile: frontend/Dockerfile
       args:
-        VITE_OPENMAIC_PUBLIC_BASE_URL: ${OPENMAIC_PUBLIC_BASE_URL:-http://localhost:3000}
+        VITE_ENABLE_CLASSROOM: ${VITE_ENABLE_CLASSROOM:-false}
     restart: unless-stopped
 
   backend:
@@ -35,7 +33,7 @@ services:
       MYSQL_USER: ${MYSQL_USER:-learning_user}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-learning_profile}
-      NEO4J_URI: ${NEO4J_URI}
+      NEO4J_URI: bolt://neo4j:7687
       NEO4J_USER: neo4j
       NEO4J_PASSWORD: ${NEO4J_PASSWORD}
       MILVUS_URI: ${MILVUS_URI}
@@ -45,8 +43,6 @@ services:
       EMBEDDING_API_BASE_URL: ${EMBEDDING_API_BASE_URL:-https://api.siliconflow.cn/v1}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-m3}
       CORS_ORIGINS: ${CORS_ORIGINS}
-      OPENMAIC_BASE_URL: http://openmaic:3000
-      OPENMAIC_PUBLIC_BASE_URL: ${OPENMAIC_PUBLIC_BASE_URL}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
       RESOURCE_EVAL_API_KEY: ${RESOURCE_EVAL_API_KEY:-}
@@ -65,30 +61,25 @@ services:
       MINERU_API_TOKEN: ${MINERU_API_TOKEN:-}
       MINERU_BASE_URL: ${MINERU_BASE_URL:-https://api.mineru.com}
     depends_on:
-      openmaic:
+      neo4j:
         condition: service_started
     volumes:
       - backend-storage:/workspace/backend/storage
       - backend-storage:/workspace/storage
     restart: unless-stopped
 
-  openmaic:
-    build:
-      context: ./OpenMAIC
-      dockerfile: Dockerfile
+  neo4j:
+    image: neo4j:5-community
     environment:
-      DEEPSEEK_API_KEY: ${OPENMAIC_DEEPSEEK_API_KEY}
-      DEEPSEEK_BASE_URL: ${OPENMAIC_DEEPSEEK_BASE_URL:-https://api.deepseek.com}
-      DEEPSEEK_MODELS: ${OPENMAIC_DEEPSEEK_MODELS:-deepseek-chat}
-      TTS_QWEN_API_KEY: ${OPENMAIC_TTS_QWEN_API_KEY:-}
-      TTS_QWEN_BASE_URL: ${OPENMAIC_TTS_QWEN_BASE_URL:-https://dashscope.aliyuncs.com/api/v1}
-      ACCESS_CODE: ${OPENMAIC_ACCESS_CODE:-}
-      ALLOW_PRIVATE_NETWORK: ${OPENMAIC_ALLOW_PRIVATE_NETWORK:-false}
-      ALLOWED_FRAME_ANCESTORS: ${OPENMAIC_ALLOWED_FRAME_ANCESTORS:-}
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD}
+      NEO4J_dbms_memory_heap_initial__size: 256m
+      NEO4J_dbms_memory_heap_max__size: 512m
     volumes:
-      - openmaic-data:/app/data
+      - neo4j-data:/data
+      - neo4j-logs:/logs
     restart: unless-stopped
 
 volumes:
   backend-storage:
-  openmaic-data:
+  neo4j-data:
+  neo4j-logs:
