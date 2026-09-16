@@ -31,15 +31,28 @@ docker compose --env-file .env.local.deploy -f docker-compose.prod.yml up -d --b
 
 ### 方式二：源码逐个启动（适合开发调试）
 
-需本机已装 MySQL 8 与 Neo4j 5（Redis 当前未启用，可跳过）。首次准备：
+**第一步：准备中间件**（只需一次）
+
+| 中间件 | 准备方式 |
+|---|---|
+| Milvus 向量库 | 根目录 `docker compose up -d`（自动启动 etcd+minio+milvus，数据在 `./storage/milvus/`） |
+| MySQL 8 | 本机安装，建库 `learning_profile`（utf8mb4） |
+| Neo4j 5 | 本机安装（默认 `bolt://localhost:7687`） |
+| 向量化 | 硅基流动 API，**无需下载 BGE 模型**，只配 key |
+
+**第二步：配置 `backend/.env`**
 
 ```bash
-cd backend && cp .env.example .env        # 替换 CHANGE_ME
-# 建库（仅首次）：CREATE DATABASE learning_profile CHARACTER SET utf8mb4;
-# 配置硅基流动向量化 API Key（backend/.env 的 EMBEDDING_API_KEY，替代本地 BGE-M3 模型）
+cd backend && cp .env.example .env
+# 关键要填的：
+#   EMBEDDING_API_KEY = 硅基流动 key（向量化）
+#   DEEPSEEK_API_KEY  = DeepSeek key（大模型）
+#   MYSQL_PASSWORD    = 本机 MySQL 密码
+#   NEO4J_PASSWORD    = 本机 Neo4j 密码
+#   （MILVUS_URI 默认 http://localhost:19530，本机 Milvus 不用改）
 ```
 
-逐个启动：
+**第三步：逐个启动**
 
 ```bash
 docker compose up -d                        # ① Milvus 向量库
