@@ -10,7 +10,6 @@ WORKDIR /workspace/backend
 RUN sed -i 's/deb.debian.org/mirrors.aliyun.com/g; s/security.debian.org/mirrors.aliyun.com/g' /etc/apt/sources.list.d/debian.sources
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
     chromium \
     curl \
     ffmpeg \
