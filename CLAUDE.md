@@ -227,7 +227,7 @@ locked → active → [评估: 掌握] → passed → 解锁下一个 → ... �
 ## 12. 本地开发环境
 
 - 配置一律从 `backend/.env` 读取，以 `backend/.env.example` 为**唯一权威源**；新增配置项必须同步 `.env.example`，禁止硬编码
-- 环境搭建、中间件启动与 BGE-M3 模型下载见 [README.md](README.md)「快速开始」；生产服务器部署见 [docs/部署说明.md](docs/部署说明.md)
+- 环境搭建、中间件启动与硅基流动 API 配置见 [README.md](README.md)「快速开始」；生产服务器部署见 [docs/部署说明.md](docs/部署说明.md)
 
 ---
 

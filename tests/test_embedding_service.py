@@ -1,5 +1,4 @@
 import sys
-import types
 from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
@@ -7,49 +6,44 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 
-def test_embedding_model_falls_back_to_sentence_transformer(monkeypatch):
+class _FakeResponse:
+    def __init__(self, payload):
+        self._payload = payload
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self._payload
+
+
+def test_embed_query_calls_siliconflow(monkeypatch):
     from app.services import embedding
 
-    class BrokenFlagModel:
-        def __init__(self, *_args, **_kwargs):
-            raise TypeError("XLMRobertaModel.__init__() got an unexpected keyword argument 'dtype'")
+    captured = {}
 
-    class FakeSentenceTransformer:
-        def __init__(self, model_path):
-            self.model_path = model_path
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured["url"] = url
+        captured["json"] = json
+        return _FakeResponse({"data": [{"index": 0, "embedding": [0.4, 0.5]}]})
 
-        def encode(self, texts, normalize_embeddings=False):
-            assert texts == ["machine learning"]
-            assert normalize_embeddings is True
-            return [[0.1, 0.2, 0.3]]
-
-    monkeypatch.setitem(sys.modules, "FlagEmbedding", types.SimpleNamespace(BGEM3FlagModel=BrokenFlagModel))
-    monkeypatch.setitem(
-        sys.modules,
-        "sentence_transformers",
-        types.SimpleNamespace(SentenceTransformer=FakeSentenceTransformer),
-    )
-    monkeypatch.setattr(embedding, "_model", None)
-
-    assert embedding.embed_texts(["machine learning"]) == [[0.1, 0.2, 0.3]]
-
-
-def test_embedding_model_prefers_flag_embedding(monkeypatch):
-    from app.services import embedding
-
-    class FakeFlagModel:
-        def __init__(self, model_path, use_fp16=False):
-            self.model_path = model_path
-            self.use_fp16 = use_fp16
-
-        def encode(self, texts, return_dense=True, return_sparse=False, return_colbert_vecs=False):
-            assert texts == ["gradient"]
-            assert return_dense is True
-            assert return_sparse is False
-            assert return_colbert_vecs is False
-            return {"dense_vecs": types.SimpleNamespace(tolist=lambda: [[0.4, 0.5]])}
-
-    monkeypatch.setitem(sys.modules, "FlagEmbedding", types.SimpleNamespace(BGEM3FlagModel=FakeFlagModel))
-    monkeypatch.setattr(embedding, "_model", None)
+    monkeypatch.setattr(embedding.requests, "post", fake_post)
 
     assert embedding.embed_query("gradient") == [0.4, 0.5]
+    assert captured["json"]["model"] == "BAAI/bge-m3"
+    assert captured["json"]["input"] == ["gradient"]
+    assert captured["url"].endswith("/embeddings")
+
+
+def test_embed_texts_preserves_order(monkeypatch):
+    from app.services import embedding
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        texts = json["input"]
+        return _FakeResponse(
+            {"data": [{"index": i, "embedding": [float(i)]} for i in range(len(texts))]}
+        )
+
+    monkeypatch.setattr(embedding.requests, "post", fake_post)
+
+    assert embedding.embed_texts(["a", "b", "c"]) == [[0.0], [1.0], [2.0]]

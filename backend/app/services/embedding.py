@@ -1,67 +1,41 @@
-"""向量化服务 — BGE-M3 本地模型"""
-import os
-import threading
+"""向量化服务 — 硅基流动 BGE-M3 Embedding API。"""
 import logging
-from typing import Any
 
-import numpy as np
+import requests
+
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-MODEL_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
-    "storage", "models", "bge-m3"
-)
-
-_model = None
-_lock = threading.Lock()
+_BATCH_SIZE = 32  # 单次 API 调用的最大文本条数
 
 
-def get_model():
-    global _model
-    if _model is not None:
-        return _model
-    with _lock:
-        if _model is not None:
-            return _model
-        os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
-        _model = _load_model()
-        return _model
-
-
-def _load_model():
-    try:
-        from FlagEmbedding import BGEM3FlagModel
-
-        return BGEM3FlagModel(MODEL_PATH, use_fp16=True)
-    except Exception as exc:
-        logger.warning("FlagEmbedding BGE-M3 load failed, falling back to SentenceTransformer: %s", exc)
-
-    from sentence_transformers import SentenceTransformer
-
-    return _SentenceTransformerDenseAdapter(SentenceTransformer(MODEL_PATH))
-
-
-class _SentenceTransformerDenseAdapter:
-    def __init__(self, model: Any):
-        self.model = model
-
-    def encode(
-        self,
-        texts: list[str],
-        return_dense: bool = True,
-        return_sparse: bool = False,
-        return_colbert_vecs: bool = False,
-    ) -> dict[str, Any]:
-        vectors = self.model.encode(texts, normalize_embeddings=True)
-        return {"dense_vecs": np.asarray(vectors)}
+def _embed_batch(texts: list[str]) -> list[list[float]]:
+    """调用硅基流动 embedding API，返回与输入顺序一致的向量列表。"""
+    resp = requests.post(
+        f"{settings.embedding_api_base_url}/embeddings",
+        headers={
+            "Authorization": f"Bearer {settings.embedding_api_key}",
+            "Content-Type": "application/json",
+        },
+        json={"model": settings.embedding_model, "input": texts},
+        timeout=60,
+    )
+    resp.raise_for_status()
+    items = sorted(resp.json()["data"], key=lambda item: item.get("index", 0))
+    return [item["embedding"] for item in items]
 
 
 def embed_texts(texts: list[str]) -> list[list[float]]:
-    model = get_model()
-    output = model.encode(texts, return_dense=True, return_sparse=False, return_colbert_vecs=False)
-    return output["dense_vecs"].tolist()
+    """批量向量化（自动分批）。"""
+    if not texts:
+        return []
+    vectors: list[list[float]] = []
+    for i in range(0, len(texts), _BATCH_SIZE):
+        vectors.extend(_embed_batch(texts[i : i + _BATCH_SIZE]))
+    return vectors
 
 
 def embed_query(text: str) -> list[float]:
-    return embed_texts([text])[0]
+    """单条查询向量化。"""
+    return _embed_batch([text])[0]

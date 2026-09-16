@@ -61,6 +61,11 @@ class Settings(BaseSettings):
     tutor_image_model: str = "qwen-image-2.0-pro"
     tutor_image_timeout_seconds: float = 60.0
 
+    # Embedding (SiliconFlow BGE-M3 API)
+    embedding_api_key: str = ""
+    embedding_api_base_url: str = "https://api.siliconflow.cn/v1"
+    embedding_model: str = "BAAI/bge-m3"
+
     # HuggingFace
     hf_endpoint: str = ""
 

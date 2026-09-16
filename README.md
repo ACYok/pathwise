@@ -36,8 +36,7 @@ docker compose --env-file .env.local.deploy -f docker-compose.prod.yml up -d --b
 ```bash
 cd backend && cp .env.example .env        # 替换 CHANGE_ME
 # 建库（仅首次）：CREATE DATABASE learning_profile CHARACTER SET utf8mb4;
-# 下载 BGE-M3 向量模型（约 4.3G，仅首次）：
-# pip install modelscope && python -c "from modelscope import snapshot_download; snapshot_download('BAAI/bge-m3', local_dir='backend/storage/models/bge-m3')"
+# 配置硅基流动向量化 API Key（backend/.env 的 EMBEDDING_API_KEY，替代本地 BGE-M3 模型）
 ```
 
 逐个启动：
