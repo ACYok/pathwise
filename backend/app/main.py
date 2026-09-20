@@ -70,7 +70,7 @@ from app.models.knowledge_point import CourseKnowledgePoint  # noqa: F401
 from app.models.study_session import DailyLearningGoal, LearningGoal, StudySession  # noqa: F401
 from app.models.mastery import StudentKnowledgeMastery, ensure_mastery_schema  # noqa: F401
 
-MEDIA_ROOT = Path(__file__).resolve().parents[2] / "storage"
+MEDIA_ROOT = Path(__file__).resolve().parents[1] / "storage"
 MEDIA_ROOT.mkdir(parents=True, exist_ok=True)
 (MEDIA_ROOT / "videos").mkdir(parents=True, exist_ok=True)
 

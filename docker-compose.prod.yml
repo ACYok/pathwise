@@ -65,7 +65,6 @@ services:
         condition: service_started
     volumes:
       - backend-storage:/workspace/backend/storage
-      - backend-storage:/workspace/storage
     restart: unless-stopped
 
   neo4j:

@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_STORAGE_ROOT = PROJECT_ROOT / "storage"
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_STORAGE_ROOT = BACKEND_ROOT / "storage"
 DEFAULT_FRONTEND_DIR = PROJECT_ROOT / "frontend"
 
 RunCommand = Callable[..., Any]

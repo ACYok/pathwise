@@ -35,7 +35,7 @@ RUN cd /workspace/frontend && npm ci --registry=https://registry.npmmirror.com
 
 COPY backend/app ./app
 
-RUN mkdir -p /workspace/backend/storage/videos /workspace/storage/videos /workspace/storage/video_specs
+RUN mkdir -p /workspace/backend/storage/videos /workspace/backend/storage/video_specs
 
 EXPOSE 8000
 
