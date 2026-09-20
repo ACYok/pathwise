@@ -7,6 +7,8 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
+.pytest_cache/
+.ruff_cache/
 .venv/
 venv/
 
@@ -40,4 +42,5 @@ OpenMAIC/
 .claude/skills/
 .codex/
 .playwright-mcp/
+skills-lock.json
 logs/
