@@ -21,7 +21,7 @@
 
 ```bash
 git clone https://gitee.com/jiang-feng-yok/26soft.git && cd 26soft
-cp .env.prod.example .env.prod    # 填入域名/IP、RDS、Zilliz、DeepSeek、硅基流动等
+cp .env.prod.example .env.prod    # 填入域名/IP、MySQL 密码、Zilliz、DeepSeek、硅基流动等
 docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
 ```
 

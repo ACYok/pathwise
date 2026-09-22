@@ -28,7 +28,7 @@ services:
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
       REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
-      MYSQL_HOST: ${MYSQL_HOST}
+      MYSQL_HOST: mysql
       MYSQL_PORT: ${MYSQL_PORT:-3306}
       MYSQL_USER: ${MYSQL_USER:-learning_user}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD}
@@ -61,10 +61,36 @@ services:
       MINERU_API_TOKEN: ${MINERU_API_TOKEN:-}
       MINERU_BASE_URL: ${MINERU_BASE_URL:-https://api.mineru.com}
     depends_on:
+      mysql:
+        condition: service_healthy
       neo4j:
         condition: service_started
     volumes:
       - backend-storage:/workspace/backend/storage
+    restart: unless-stopped
+
+  mysql:
+    image: mysql:8.0
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb_buffer_pool_size=128M
+      - --max_connections=60
+      - --performance_schema=OFF
+      - --skip-log-bin
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-learning_profile}
+      MYSQL_USER: ${MYSQL_USER:-learning_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
     restart: unless-stopped
 
   neo4j:
@@ -82,3 +108,4 @@ volumes:
   backend-storage:
   neo4j-data:
   neo4j-logs:
+  mysql-data:
