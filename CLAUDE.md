@@ -224,9 +224,11 @@ locked → active → [评估: 掌握] → passed → 解锁下一个 → ... �
 
 ---
 
-## 12. 本地开发环境
+## 12. 配置与本地开发环境
 
-- 配置一律从 `backend/.env` 读取，以 `backend/.env.example` 为**唯一权威源**；新增配置项必须同步 `.env.example`，禁止硬编码
+- 本地开发配置从 `backend/.env` 读取，以 `backend/.env.example` 为权威源
+- 生产配置在根目录 `.env.prod`（由 `.env.prod.example` 复制，本地维护），由 `scripts/deploy.sh` 上传并注入容器，服务器不编辑
+- 新增配置项必须同时同步 `backend/.env.example`、`.env.prod.example` 与 `docker-compose.prod.yml` 的 `backend.environment`，禁止硬编码
 - 环境搭建、中间件启动与硅基流动 API 配置见 [docs/本地开发.md](docs/本地开发.md)；生产服务器部署见 [docs/部署.md](docs/部署.md)
 
 ---
@@ -236,6 +238,15 @@ locked → active → [评估: 掌握] → passed → 解锁下一个 → ... �
 ```bash
 # 基础设施（Milvus：etcd + minio + milvus 三个容器）
 docker compose up -d          # 停止用 docker compose down
+
+# 生产部署（推荐：本地构建 + 镜像包上传，服务器无需源码；先准备 .env.prod）
+SERVER=root@<服务器IP> ./scripts/deploy.sh
+# 只更新 compose/nginx/.env.prod，不重建镜像
+CONFIG_ONLY=1 SERVER=root@<服务器IP> ./scripts/deploy.sh
+# 可选全容器化：自建 Milvus（需 ≥4G 内存）
+COMPOSE_PROFILES=milvus WITH_INFRA=1 SERVER=root@<服务器IP> ./scripts/deploy.sh
+# 备选：服务器源码构建
+docker compose --env-file .env.prod -f docker-compose.prod.yml -f docker-compose.build.yml up -d --build
 
 # 后端（先复制 backend/.env.example → backend/.env 并替换 CHANGE_ME）
 cd backend
@@ -268,7 +279,7 @@ cd frontend && npm run typecheck
 - 主分支：`master`
 - 提交信息格式：`<type>: <简短描述>`
   - `feat:` 新功能 | `fix:` 修复 | `refactor:` 重构 | `docs:` 文档 | `chore:` 杂项
-- 禁止提交 `.env`、`node_modules/`、`__pycache__/`、`storage/`、`.venv/`
+- 禁止提交 `.env`、`.env.prod`、`node_modules/`、`__pycache__/`、`storage/`、`.venv/`
 - 提交前确保代码能正常运行
 
 ---
@@ -279,10 +290,10 @@ cd frontend && npm run typecheck
 
 1. 本次改动的后端接口已跑通（本地请求或对应测试），前端已过 `npm run typecheck`
 2. 后端改动通过根目录 `pytest` 与 `ruff check`，符合 §8 接口规范 / §10 错误处理
-3. 无硬编码配置、无密钥入库；新增配置项已同步 `backend/.env.example`
+3. 无硬编码配置、无密钥入库；新增配置项已同步 `backend/.env.example`、`.env.prod.example` 与 `docker-compose.prod.yml` 的 `backend.environment`
 4. 表结构变更已按 §6.2 流程同步（模型 + `main.py` 注册 + migrations SQL）
 5. 影响目录树/接口清单/资源元数据时，已同步本文档 §3/§6 对应内容
 6. 只提交本任务相关改动，commit 符合 §14 Git 规范
-7. 新增/删除目录、接口、模型、表、Agent 或配置项时，已同步 §2/§3/§6/§12 对应内容，并跑 `python scripts/check_docs.py` 通过（防文档漂移）
+7. 新增/删除目录、接口、模型、表、Agent、配置项或部署方式时，已同步 §2/§3/§6/§12/§13 与 [docs/部署.md](docs/部署.md) 对应内容，并跑 `python scripts/check_docs.py` 通过（防文档漂移）
 
 > 本清单为范围无关的固定验收项；是否覆盖某项由"本次是否触及"决定，不需要把全部功能逐一验证。

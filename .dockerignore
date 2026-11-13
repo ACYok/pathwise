@@ -21,3 +21,18 @@ backend/storage/models
 OpenMAIC/data
 OpenMAIC/.env.local
 OpenMAIC/.env.prod
+
+# 本地部署产物与密钥（不进构建上下文）
+dist
+.env
+.env.*
+**/.env
+**/.env.*
+
+# 构建镜像不需要的内容
+docs
+tests
+scripts
+deploy
+backend/migrations
+OpenMAIC

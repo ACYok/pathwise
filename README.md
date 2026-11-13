@@ -17,15 +17,14 @@
 
 两种方式二选一，配置 Key 见 [docs/配置说明.md](docs/配置说明.md)。
 
-### 生产 / 演示：Docker Compose 部署
+### 生产 / 演示：本地构建 + 镜像包上传
 
 ```bash
-git clone https://gitee.com/jiang-feng-yok/26soft.git && cd 26soft
-cp .env.prod.example .env.prod    # 填入域名/IP、MySQL 密码、Zilliz、DeepSeek、硅基流动等
-docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
+cp .env.prod.example .env.prod                      # 本地填写配置
+SERVER=root@<服务器IP> ./scripts/deploy.sh          # 构建、上传、启动
 ```
 
-访问 `http://<域名或IP>/`。详见 [docs/部署.md](docs/部署.md)。
+服务器只需 Docker + SSH，**不需要克隆源码**，配置由本地 `.env.prod` 上传。默认 Milvus 使用 Zilliz Cloud；服务器内存 ≥4G 时可加 `COMPOSE_PROFILES=milvus` 全容器化部署。详见 [docs/部署.md](docs/部署.md)。
 
 ### 本地开发：源码运行
 
@@ -42,7 +41,7 @@ cd frontend && npm install && npm run dev               # 前端 → http://loca
 
 | 文档 | 用途 |
 |------|------|
-| [docs/部署.md](docs/部署.md) | 生产部署（Docker Compose） |
+| [docs/部署.md](docs/部署.md) | 生产部署（本地构建 + 镜像包上传） |
 | [docs/本地开发.md](docs/本地开发.md) | 本地开发环境搭建与调试 |
 | [docs/配置说明.md](docs/配置说明.md) | 环境变量与第三方 API 清单 |
 | [docs/技术栈.md](docs/技术栈.md) | 技术选型与数据存储 |

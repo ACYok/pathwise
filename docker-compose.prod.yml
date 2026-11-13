@@ -1,31 +1,58 @@
+# 智径课堂 — 生产运行配置（镜像版）
+# 服务器不需要源码：本地用 scripts/deploy.sh 构建、打包、上传镜像后，用本文件启动。
+# 本地/服务器源码构建：追加 -f docker-compose.build.yml 后再 build。
+# 默认（5 容器）：nginx + frontend + backend + mysql + neo4j，Milvus 走 Zilliz Cloud
+#   local:  docker compose -f docker-compose.prod.yml -f docker-compose.build.yml build
+#   server: cd /data/zhijing-classroom && docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
+# 全容器化（8 容器，需 ≥4G 内存）：额外启动 etcd + minio + milvus
+#   server: cd /data/zhijing-classroom && docker compose --env-file .env.prod -f docker-compose.prod.yml --profile milvus up -d
+
+name: zhijing-classroom
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   nginx:
     image: nginx:1.27-alpine
     depends_on:
-      - frontend
-      - backend
+      frontend:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
     ports:
       - "80:80"
     volumes:
       - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging: *default-logging
     restart: unless-stopped
 
   frontend:
-    build:
-      context: .
-      dockerfile: frontend/Dockerfile
-      args:
-        VITE_ENABLE_CLASSROOM: ${VITE_ENABLE_CLASSROOM:-false}
+    image: zhijing-classroom-frontend:${IMAGE_TAG:-latest}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging: *default-logging
     restart: unless-stopped
 
   backend:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
+    image: zhijing-classroom-backend:${IMAGE_TAG:-latest}
     environment:
       APP_ENV: ${APP_ENV:-production}
       APP_SECRET_KEY: ${APP_SECRET_KEY}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
       REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
       MYSQL_HOST: mysql
@@ -42,6 +69,7 @@ services:
       EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
       EMBEDDING_API_BASE_URL: ${EMBEDDING_API_BASE_URL:-https://api.siliconflow.cn/v1}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-m3}
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
       CORS_ORIGINS: ${CORS_ORIGINS}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
@@ -60,13 +88,24 @@ services:
       TUTOR_IMAGE_TIMEOUT_SECONDS: ${TUTOR_IMAGE_TIMEOUT_SECONDS:-60}
       MINERU_API_TOKEN: ${MINERU_API_TOKEN:-}
       MINERU_BASE_URL: ${MINERU_BASE_URL:-https://api.mineru.com}
+      OPENMAIC_BASE_URL: ${OPENMAIC_BASE_URL:-http://localhost:3000}
+      OPENMAIC_PUBLIC_BASE_URL: ${OPENMAIC_PUBLIC_BASE_URL:-http://localhost:3000}
     depends_on:
       mysql:
         condition: service_healthy
       neo4j:
-        condition: service_started
+        condition: service_healthy
     volumes:
       - backend-storage:/workspace/backend/storage
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    init: true
+    stop_grace_period: 30s
+    logging: *default-logging
     restart: unless-stopped
 
   mysql:
@@ -91,6 +130,8 @@ services:
       timeout: 5s
       retries: 10
       start_period: 40s
+    stop_grace_period: 30s
+    logging: *default-logging
     restart: unless-stopped
 
   neo4j:
@@ -102,10 +143,93 @@ services:
     volumes:
       - neo4j-data:/data
       - neo4j-logs:/logs
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_AUTH#*/}\" 'RETURN 1' || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+    stop_grace_period: 30s
+    logging: *default-logging
+    restart: unless-stopped
+
+  # ---------- 可选：--profile milvus 时启用的自建向量库 ----------
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.5
+    profiles: ["milvus"]
+    environment:
+      - ETCD_AUTO_COMPACTION_MODE=revision
+      - ETCD_AUTO_COMPACTION_RETENTION=1000
+      - ETCD_QUOTA_BACKEND_BYTES=4294967296
+      - ETCD_SNAPSHOT_COUNT=50000
+    volumes:
+      - milvus-etcd-data:/etcd
+    command: etcd -advertise-client-urls=http://127.0.0.1:2379 -listen-client-urls http://0.0.0.0:2379 --data-dir /etcd
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    logging: *default-logging
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:RELEASE.2023-03-20T20-16-18Z
+    profiles: ["milvus"]
+    environment:
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+    volumes:
+      - milvus-minio-data:/minio_data
+    command: minio server /minio_data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    logging: *default-logging
+    restart: unless-stopped
+
+  milvus:
+    image: milvusdb/milvus:v2.4.0
+    profiles: ["milvus"]
+    command: ["milvus", "run", "standalone"]
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: minio:9000
+      MINIO_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_SECRET_ACCESS_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+    volumes:
+      - milvus-data:/var/lib/milvus
+    depends_on:
+      etcd:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 30s
+      start_period: 90s
+      timeout: 10s
+      retries: 5
+    logging: *default-logging
     restart: unless-stopped
 
 volumes:
+  # 数据卷名称与项目名解耦；从旧的源码部署迁移时把 VOLUME_PREFIX 设为旧项目名即可复用原数据
   backend-storage:
+    name: ${VOLUME_PREFIX:-zhijing-classroom}_backend-storage
   neo4j-data:
+    name: ${VOLUME_PREFIX:-zhijing-classroom}_neo4j-data
   neo4j-logs:
+    name: ${VOLUME_PREFIX:-zhijing-classroom}_neo4j-logs
   mysql-data:
+    name: ${VOLUME_PREFIX:-zhijing-classroom}_mysql-data
+  milvus-etcd-data:
+    name: ${VOLUME_PREFIX:-zhijing-classroom}_milvus-etcd-data
+  milvus-minio-data:
+    name: ${VOLUME_PREFIX:-zhijing-classroom}_milvus-minio-data
+  milvus-data:
+    name: ${VOLUME_PREFIX:-zhijing-classroom}_milvus-data

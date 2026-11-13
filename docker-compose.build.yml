@@ -1,0 +1,16 @@
+# 本地构建覆盖：只在需要构建镜像时使用，服务器运行时不需要本文件。
+# 构建：docker compose -f docker-compose.prod.yml -f docker-compose.build.yml build
+# 构建并启动：docker compose -f docker-compose.prod.yml -f docker-compose.build.yml up -d --build
+
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_ENABLE_CLASSROOM: ${VITE_ENABLE_CLASSROOM:-false}
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile

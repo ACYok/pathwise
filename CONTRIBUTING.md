@@ -17,7 +17,8 @@
 | 新增/删除接口 | [docs/项目结构.md](docs/项目结构.md)（后端 API 清单） |
 | 新增/删除/改模型或表 | CLAUDE.md §6.2 + `backend/migrations/` 增量 SQL |
 | 新增/删除 Agent | [docs/agents.md](docs/agents.md) |
-| 新增/删除配置项 | `backend/.env.example` + [docs/技术栈.md](docs/技术栈.md) |
+| 新增/删除配置项 | `backend/.env.example`（本地）+ `.env.prod.example` 与 `docker-compose.prod.yml` 的 `backend.environment`（生产）+ [docs/配置说明.md](docs/配置说明.md) |
+| 部署方式 / 脚本变化 | [docs/部署.md](docs/部署.md) + [README.md](README.md) + CLAUDE.md §13 |
 | 新增/删除前端路由 | [docs/项目结构.md](docs/项目结构.md)「前端路由」 + `router/index.ts` |
 | 依赖/技术栈变化 | [docs/技术栈.md](docs/技术栈.md) + [README.md](README.md) |
 
@@ -26,7 +27,7 @@
 ## 三、提交规范
 
 - 主分支 `master`，提交格式 `<type>: <简短描述>`（`feat`/`fix`/`refactor`/`docs`/`chore`）
-- 禁止提交 `.env`、`node_modules/`、`__pycache__/`、`storage/`、`.venv/`
+- 禁止提交 `.env`、`.env.prod`、`node_modules/`、`__pycache__/`、`storage/`、`.venv/`
 - 提交前确保代码能运行，后端 `pytest -v` + `ruff check` 通过
 
 ## 四、验证命令
