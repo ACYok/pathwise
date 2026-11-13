@@ -7,12 +7,7 @@ import type {
   PipelineDefinition,
   SSECallbacks,
 } from '@/types/agents'
-import { getToken } from '@/utils/token'
-
-function getAuthHeaders(): Record<string, string> {
-  const token = getToken()
-  return token ? { Authorization: `Bearer ${token}` } : {}
-}
+import { authFetch } from './client'
 
 /** 解析 SSE 文本事件为结构化对象 */
 function parseSSEEvent(eventType: string, dataRaw: string): { event: string; data: unknown } | null {
@@ -31,10 +26,9 @@ function parseSSEEvent(eventType: string, dataRaw: string): { event: string; dat
 export function streamAgentEvents(callbacks: SSECallbacks): AbortController {
   const controller = new AbortController()
 
-  fetch('/api/agents/stream', {
+  authFetch('/api/agents/stream', {
     method: 'GET',
     headers: {
-      ...getAuthHeaders(),
       Accept: 'text/event-stream',
     },
     signal: controller.signal,
@@ -116,9 +110,7 @@ export function streamAgentEvents(callbacks: SSECallbacks): AbortController {
 
 /** REST 兜底：一次性获取所有 Agent 状态 */
 export async function getAgentStatus(): Promise<AgentStatusResponse> {
-  const res = await fetch('/api/agents/status', {
-    headers: getAuthHeaders(),
-  })
+  const res = await authFetch('/api/agents/status')
   const json = await res.json()
   if (json.code !== 0) {
     throw new Error(json.message || '获取 Agent 状态失败')
@@ -128,9 +120,7 @@ export async function getAgentStatus(): Promise<AgentStatusResponse> {
 
 /** 获取流水线拓扑定义 */
 export async function getPipeline(): Promise<PipelineDefinition> {
-  const res = await fetch('/api/agents/pipeline', {
-    headers: getAuthHeaders(),
-  })
+  const res = await authFetch('/api/agents/pipeline')
   const json = await res.json()
   if (json.code !== 0) {
     throw new Error(json.message || '获取流水线定义失败')
@@ -142,10 +132,9 @@ export async function getPipeline(): Promise<PipelineDefinition> {
 export async function startAgentOrchestration(
   payload: AgentOrchestrationRequest
 ): Promise<AgentOrchestrationResult> {
-  const res = await fetch('/api/agents/orchestrations', {
+  const res = await authFetch('/api/agents/orchestrations', {
     method: 'POST',
     headers: {
-      ...getAuthHeaders(),
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(payload),

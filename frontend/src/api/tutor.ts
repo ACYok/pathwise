@@ -1,5 +1,4 @@
-import { getToken } from "@/utils/token";
-import client from "./client";
+import client, { authFetch } from "./client";
 
 const BASE_URL = "";
 
@@ -114,13 +113,11 @@ export function streamTutorChat(
   options: TutorChatOptions = {}
 ): AbortController {
   const controller = new AbortController();
-  const token = getToken();
 
-  fetch(`${BASE_URL}/api/tutor/stream`, {
+  authFetch(`${BASE_URL}/api/tutor/stream`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({
       message,

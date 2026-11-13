@@ -1,4 +1,4 @@
-import { getToken } from "@/utils/token";
+import { authFetch } from "./client";
 
 const BASE_URL = "";
 
@@ -37,13 +37,11 @@ export function streamChat(
   callbacks: SSECallbacks
 ): AbortController {
   const controller = new AbortController();
-  const token = getToken();
 
-  fetch(`${BASE_URL}/api/chat/stream`, {
+  authFetch(`${BASE_URL}/api/chat/stream`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({
       message: opts.message,
