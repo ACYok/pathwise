@@ -8,6 +8,16 @@ from app.prompts.profile import PROFILE_EXTRACTION_PROMPT, SYSTEM_PROMPT
 from app.services import llm
 from app.services.path_personalization import build_profile_resource_blueprint
 
+_PROFILE_COMPLETE_MARKER = "[PROFILE_COMPLETE]"
+
+
+def _trailing_marker_prefix_length(text: str) -> int:
+    """返回 text 末尾与完成标记前缀重合的最长长度，用于流式时扣住不完整的标记。"""
+    for size in range(min(len(_PROFILE_COMPLETE_MARKER) - 1, len(text)), 0, -1):
+        if text.endswith(_PROFILE_COMPLETE_MARKER[:size]):
+            return size
+    return 0
+
 
 async def profile_chat_stream(
     db: Session,
@@ -26,14 +36,27 @@ async def profile_chat_stream(
     async for token in llm.chat_stream(messages, temperature=0.7):
         full_reply += token
         buffer += token
-        if len(buffer) >= 4 or token in ("\n", ".", ",", "?", "!", ";", ":"):
+
+        while (marker_at := buffer.find(_PROFILE_COMPLETE_MARKER)) >= 0:
+            if marker_at:
+                yield {"event": "token", "data": buffer[:marker_at]}
+            buffer = buffer[marker_at + len(_PROFILE_COMPLETE_MARKER):]
+
+        # 标记可能被拆在多个 token 中，末尾可能是标记的前缀，先扣住不发
+        hold = _trailing_marker_prefix_length(buffer)
+        if hold:
+            if len(buffer) > hold:
+                yield {"event": "token", "data": buffer[:-hold]}
+            buffer = buffer[-hold:]
+        elif buffer:
             yield {"event": "token", "data": buffer}
             buffer = ""
+
     if buffer:
         yield {"event": "token", "data": buffer}
 
-    profile_complete = "[PROFILE_COMPLETE]" in full_reply
-    reply_text = full_reply.replace("[PROFILE_COMPLETE]", "").strip()
+    profile_complete = _PROFILE_COMPLETE_MARKER in full_reply
+    reply_text = full_reply.replace(_PROFILE_COMPLETE_MARKER, "").strip()
 
     yield {"event": "done", "data": reply_text}
 

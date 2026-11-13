@@ -1,7 +1,7 @@
 <script setup lang="ts">
 defineOptions({ name: "ProfileChatView" });
 
-import { ref, nextTick, onMounted, onBeforeUnmount, watch, computed } from "vue";
+import { ref, reactive, nextTick, onMounted, onBeforeUnmount, watch, computed } from "vue";
 import { message, Modal } from "ant-design-vue";
 import { useRouter } from "vue-router";
 import {
@@ -35,6 +35,7 @@ import { useProfileStore } from "@/stores/profile";
 import { useChatStore, type ConversationItem } from "@/stores/chat";
 import { useAgentStore } from "@/stores/agents";
 import { streamChat, type ProfileData } from "@/api/chat";
+import { createTypewriter, type Typewriter } from "@/utils/typewriter";
 
 const authStore = useAuthStore();
 const profileStore = useProfileStore();
@@ -192,8 +193,16 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  cancelTyping();
   agentStore.destroy();
 });
+
+let currentTypewriter: Typewriter | null = null;
+
+function cancelTyping() {
+  currentTypewriter?.cancel();
+  currentTypewriter = null;
+}
 
 /** 发送消息 */
 async function sendMessage() {
@@ -205,10 +214,17 @@ async function sendMessage() {
   const userBubble = { role: "user", content: text };
   localBubbles.value.push(userBubble);
 
-  const aiBubble = { role: "assistant", content: "" };
+  const aiBubble = reactive({ role: "assistant", content: "" });
   localBubbles.value.push(aiBubble);
   streaming.value = true;
   scrollToBottom();
+
+  const typewriter = createTypewriter((char) => {
+    aiBubble.content += char;
+    detectDimensions(aiBubble.content);
+    scrollToBottom();
+  });
+  currentTypewriter = typewriter;
 
   const history = displayMessages.value
     .filter((m) => m.role === "user" || m.role === "assistant")
@@ -223,17 +239,20 @@ async function sendMessage() {
     },
     {
       onToken(token: string) {
-        aiBubble.content += token;
-        detectDimensions(aiBubble.content);
-        scrollToBottom();
+        typewriter.push(token);
       },
       onDone(text: string) {
-        if (!aiBubble.content) aiBubble.content = text;
-        detectDimensions(aiBubble.content);
-        streaming.value = false;
-        if (chatStore.currentConversationId) {
-          chatStore.loadConversation(chatStore.currentConversationId);
+        if (!aiBubble.content && typewriter.pending === 0) {
+          typewriter.push(text);
         }
+        typewriter.finish(() => {
+          detectDimensions(aiBubble.content);
+          streaming.value = false;
+          currentTypewriter = null;
+          if (chatStore.currentConversationId) {
+            chatStore.loadConversation(chatStore.currentConversationId);
+          }
+        });
       },
       onStatus(text: string) {
         localBubbles.value.push({ role: "assistant", content: text });
@@ -255,6 +274,7 @@ async function sendMessage() {
         chatStore.fetchConversations();
       },
       onError(err: string) {
+        cancelTyping();
         message.error(err);
         streaming.value = false;
       },
@@ -268,6 +288,7 @@ async function sendMessage() {
 async function selectConversation(conv: ConversationItem) {
   if (streaming.value) {
     currentController.value?.abort();
+    cancelTyping();
     streaming.value = false;
   }
   chatDone.value = false;
@@ -280,6 +301,7 @@ async function selectConversation(conv: ConversationItem) {
 async function handleNewConversation() {
   if (streaming.value) {
     currentController.value?.abort();
+    cancelTyping();
     streaming.value = false;
   }
   chatDone.value = false;

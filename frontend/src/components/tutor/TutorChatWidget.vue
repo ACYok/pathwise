@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
+import { computed, reactive, ref, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
 import {
   CloseOutlined,
   SendOutlined,
@@ -30,6 +30,7 @@ import {
 } from "@/api/tutor";
 import { buildTutorAttachmentFromFile } from "@/lib/tutorAttachments";
 import { renderMarkdown } from "@/utils/markdown";
+import { createTypewriter, type Typewriter } from "@/utils/typewriter";
 import {
   clampFabPosition,
   getAnchoredPanelPosition,
@@ -82,6 +83,7 @@ const fileInputRef = ref<HTMLInputElement | null>(null);
 const fileInputAccept = ref("");
 const pendingAssessmentTutoringEvent = ref<AssessmentTutoringEvent | null>(null);
 let abortCtrl: AbortController | null = null;
+let activeTypewriter: Typewriter | null = null;
 const FAB_STORAGE_KEY = "tutorAssistantFabPosition";
 const FAB_DEFAULT_SIZE = { width: 72, height: 76 };
 const FAB_MARGIN = 16;
@@ -419,22 +421,32 @@ function sendTutorMessage(text: string, requestText = buildTutorRequest(text)) {
   chatList.value.push({ role: "user", content: displayText || "请根据我上传的附件进行辅导", attachments });
   streaming.value = true;
 
-  const assistantMsg: ChatMsg = { role: "assistant", content: "", question: displayText, mode: answerMode.value };
+  const assistantMsg = reactive<ChatMsg>({ role: "assistant", content: "", question: displayText, mode: answerMode.value });
   chatList.value.push(assistantMsg);
   scrollToBottom();
 
+  const typewriter = createTypewriter((chars) => {
+    assistantMsg.content += chars;
+    scrollToBottom();
+  });
+  activeTypewriter = typewriter;
+
   abortCtrl = streamTutorChat(requestText, props.courseId, props.nodeId, history.value, {
     onToken(token: string) {
-      assistantMsg.content += token;
-      scrollToBottom();
+      typewriter.push(token);
     },
     onDone(fullText: string) {
-      if (!assistantMsg.content) assistantMsg.content = fullText;
-      history.value.push({ role: "user", content: displayText });
-      history.value.push({ role: "assistant", content: assistantMsg.content });
-      streaming.value = false;
-      abortCtrl = null;
-      processPendingAssessmentTutoring();
+      if (!assistantMsg.content && typewriter.pending === 0) {
+        typewriter.push(fullText);
+      }
+      typewriter.finish(() => {
+        history.value.push({ role: "user", content: displayText });
+        history.value.push({ role: "assistant", content: assistantMsg.content });
+        streaming.value = false;
+        abortCtrl = null;
+        activeTypewriter = null;
+        processPendingAssessmentTutoring();
+      });
     },
     onSources(sources: { chunk_id: number; content: string; score: number }[]) {
       assistantMsg.sources = sources;
@@ -449,6 +461,8 @@ function sendTutorMessage(text: string, requestText = buildTutorRequest(text)) {
       assistantMsg.caseEvidence = evidence;
     },
     onError(err: string) {
+      typewriter.cancel();
+      activeTypewriter = null;
       message.error(err);
       streaming.value = false;
       abortCtrl = null;
@@ -532,6 +546,9 @@ function onKeydown(e: KeyboardEvent) {
 
 function stopStreaming() {
   abortCtrl?.abort();
+  abortCtrl = null;
+  activeTypewriter?.flush();
+  activeTypewriter = null;
   streaming.value = false;
 }
 
@@ -546,6 +563,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   abortCtrl?.abort();
+  activeTypewriter?.cancel();
+  activeTypewriter = null;
   window.removeEventListener("resize", handleResize);
 });
 </script>
