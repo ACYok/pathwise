@@ -293,13 +293,80 @@ def _missing_resource_types(
     candidates = _normalize_resource_types(allowed_resource_types) or list(AGENT_CLASSES.keys())
     return [resource_type for resource_type in candidates if resource_type not in published]
 
+def _current_profile_version(db: Session, user_id: int | None) -> int | None:
+    if user_id is None:
+        return None
+
+    from app.models.student_profile import StudentProfile, StudentProfileVersion
+
+    profile = db.execute(
+        select(StudentProfile).where(StudentProfile.user_id == user_id)
+    ).scalar_one_or_none()
+    if not profile:
+        return None
+
+    return db.execute(
+        select(StudentProfileVersion.version)
+        .where(StudentProfileVersion.profile_id == profile.id)
+        .order_by(StudentProfileVersion.version.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def _resource_profile_version(item: ResourceItem) -> int | None:
+    metadata = item.metadata_json if isinstance(item.metadata_json, dict) else {}
+    try:
+        return int(metadata.get("profile_version"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _profile_stale_resource_types(
+    db: Session,
+    knowledge_node_id: str,
+    course_id: int,
+    user_id: int | None,
+    planned_resource_types: list[str],
+) -> list[str]:
+    """Return planned types whose latest published resource predates the current profile version."""
+    current_version = _current_profile_version(db, user_id)
+    if current_version is None:
+        return []
+
+    items = db.execute(
+        select(ResourceItem).where(
+            ResourceItem.knowledge_node_id == knowledge_node_id,
+            ResourceItem.course_id == course_id,
+            *_resource_owner_filters(ResourceItem, user_id),
+            ResourceItem.status == "published",
+            ResourceItem.resource_type.in_(planned_resource_types),
+        )
+    ).scalars().all()
+
+    latest_by_type: dict[str, ResourceItem] = {}
+    for item in items:
+        existing = latest_by_type.get(item.resource_type)
+        if existing is None or (item.id or 0) > (existing.id or 0):
+            latest_by_type[item.resource_type] = item
+
+    stale_types: list[str] = []
+    for resource_type in planned_resource_types:
+        item = latest_by_type.get(resource_type)
+        if not item:
+            continue
+        version = _resource_profile_version(item)
+        if version is not None and version < current_version:
+            stale_types.append(resource_type)
+    return stale_types
+
+
 
 def _is_stale_resource_task(task: ResourceTask, now: datetime | None = None) -> bool:
     if task.status not in {"pending", "running"}:
         return False
     if task.created_at is None:
         return True
-    current_time = now or datetime.now()
+    current_time = now or datetime.now(timezone.utc).replace(tzinfo=None)
     stale_after = (
         STALE_PENDING_RESOURCE_TASK_AFTER
         if task.status == "pending"
@@ -315,7 +382,7 @@ def _queue_resource_tasks(
     user_id: int | None,
     resource_types: list[str],
 ) -> None:
-    now = datetime.now()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     for res_type in resource_types:
         task = db.execute(
             select(ResourceTask)
@@ -385,7 +452,8 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
         chunk_results = search_knowledge(db, node_name, course_id=course_id, top_k=5)
         chunk_context = "\n\n".join(
             [f"---\n{c.get('content', '')}" for c in chunk_results]
-        ) if chunk_results else "No related material content"
+        )
+        profile_version = _current_profile_version(db, user_id)
 
         async def _generate_one(res_type, task):
             agent_cls = AGENT_CLASSES[res_type]
@@ -450,10 +518,21 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
             metadata_dict = dict(metadata) if isinstance(metadata, dict) else {}
             if isinstance(quality_report, dict):
                 metadata_dict.update(quality_report)
+            if profile_version is not None:
+                metadata_dict["profile_version"] = profile_version
 
-            if res_type == "video":
-                for stale_item in _legacy_video_items(db, knowledge_node_id, course_id, user_id):
-                    stale_item.status = "archived"
+            previous_items = db.execute(
+                select(ResourceItem).where(
+                    ResourceItem.knowledge_node_id == knowledge_node_id,
+                    ResourceItem.course_id == course_id,
+                    *_resource_owner_filters(ResourceItem, user_id),
+                    ResourceItem.resource_type == res_type,
+                    ResourceItem.status == "published",
+                )
+            ).scalars().all()
+            next_version = max((item.version or 0 for item in previous_items), default=0) + 1
+            for previous_item in previous_items:
+                previous_item.status = "archived"
 
             item_obj = ResourceItem(
                 task_id=task.id,
@@ -523,6 +602,14 @@ def trigger_resource_generation(
     ).scalars().all()
     missing_resource_types = _missing_resource_types(
         db, knowledge_node_id, course_id, user_id, planned_resource_types
+    stale_resource_types = _profile_stale_resource_types(
+        db, knowledge_node_id, course_id, user_id, planned_resource_types
+    )
+    regeneration_types = [
+        resource_type
+        for resource_type in planned_resource_types
+        if resource_type in missing_resource_types or resource_type in stale_resource_types
+    ]
     )
     legacy_video_items = (
         _legacy_video_items(db, knowledge_node_id, course_id, user_id)
@@ -531,7 +618,7 @@ def trigger_resource_generation(
     )
 
     if all_tasks:
-        if not missing_resource_types and not legacy_video_items:
+        if not regeneration_types and not legacy_video_items:
             return {
                 "knowledge_node_id": knowledge_node_id,
                 "status": "already_generated",
@@ -541,12 +628,12 @@ def trigger_resource_generation(
         fresh_running_types = {
             task.resource_type
             for task in all_tasks
-            if task.resource_type in missing_resource_types
+            if task.resource_type in regeneration_types
             and task.status in {"pending", "running"}
             and not _is_stale_resource_task(task)
         }
         resource_types_to_start = [
-            resource_type for resource_type in missing_resource_types if resource_type not in fresh_running_types
+            resource_type for resource_type in regeneration_types if resource_type not in fresh_running_types
         ]
 
         if not resource_types_to_start:
@@ -1305,16 +1392,38 @@ def get_generation_status(db: Session, knowledge_node_id: str, course_id: int, u
         for t in tasks
         if t.status == "error" and t.error_msg
     }
+    stale_task_types = set(stale_tasks)
+    has_active_task = any(
+        t.status in {"pending", "running"} and t.resource_type not in stale_task_types
+        for t in tasks
+    )
+    stale_resource_types = _profile_stale_resource_types(
+        db, knowledge_node_id, course_id, user_id, planned_resource_types
+    )
     stale_tasks = [t.resource_type for t in tasks if _is_stale_resource_task(t)]
     all_completed = all(s == "completed" for s in statuses.values())
     has_error = any(s == "error" for s in statuses.values())
     has_stale_task = bool(stale_tasks)
+    if all_completed and stale_resource_types:
+        status = "stale"
+    elif all_completed:
+        status = "completed"
+    elif has_active_task:
+        status = "generating"
+    elif has_error:
+        status = "error"
+    elif has_stale_task:
+        status = "stale"
+    else:
+        status = "generating"
+
 
     return {
         "knowledge_node_id": knowledge_node_id,
         "status": "completed" if all_completed else ("error" if has_error else ("stale" if has_stale_task else "generating")),
         "tasks": statuses,
         "task_errors": task_errors,
+        "stale_resource_types": stale_resource_types,
         "stale_tasks": stale_tasks,
     }
 

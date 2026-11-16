@@ -1,7 +1,7 @@
 import json
 import sys
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock, patch
 
 from sqlalchemy import create_engine
@@ -869,6 +869,7 @@ def test_branch_evaluation_allows_pending_branch_when_source_node_already_passed
         db.add(node)
         db.flush()
         branch = LearningPathBranch(node_id=node.id, status="pending", reason='{"weak_points":["review"]}')
+        db.add(branch)
         db.add(ResourceItem(
             knowledge_node_id=node.knowledge_node_id,
             course_id=2,
@@ -877,7 +878,6 @@ def test_branch_evaluation_allows_pending_branch_when_source_node_already_passed
             content=json.dumps({"questions": [{"question": "q", "answer": "a"}]}),
             status="published",
         ))
-        db.add(branch)
         db.commit()
 
         async def fake_run(self, agent_input):
@@ -936,6 +936,7 @@ def test_passed_branch_evaluation_survives_noncritical_profile_update_failure():
         db.add(node)
         db.flush()
         branch = LearningPathBranch(node_id=node.id, status="pending", reason='{"weak_points":["review"]}')
+        db.add(branch)
         db.add(ResourceItem(
             knowledge_node_id=node.knowledge_node_id,
             course_id=2,
@@ -944,7 +945,6 @@ def test_passed_branch_evaluation_survives_noncritical_profile_update_failure():
             content=json.dumps({"questions": [{"question": "q", "answer": "a"}]}),
             status="published",
         ))
-        db.add(branch)
         db.commit()
 
         async def fake_run(self, agent_input):
@@ -1050,6 +1050,7 @@ def test_failed_branch_evaluation_keeps_pending_branch_node_branching():
         db.add(node)
         db.flush()
         branch = LearningPathBranch(node_id=node.id, status="pending", reason='{"weak_points":["review"]}')
+        db.add(branch)
         db.add(ResourceItem(
             knowledge_node_id=node.knowledge_node_id,
             course_id=2,
@@ -1058,7 +1059,6 @@ def test_failed_branch_evaluation_keeps_pending_branch_node_branching():
             content=json.dumps({"questions": [{"question": "q", "answer": "a"}]}),
             status="published",
         ))
-        db.add(branch)
         db.commit()
 
         async def fake_run(self, agent_input):
@@ -1258,7 +1258,7 @@ def test_trigger_resource_generation_restarts_stale_missing_video_resource():
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
 
-    stale_time = datetime.now() - timedelta(hours=2)
+    stale_time = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=2)
     with Session(engine) as db:
         completed_types = ["doc", "quiz", "mindmap", "code"]
         db.add_all([
@@ -1368,7 +1368,7 @@ def test_generation_status_marks_stale_running_task():
             course_id=2,
             resource_type="video",
             status="running",
-            created_at=datetime.now() - timedelta(minutes=20),
+            created_at=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=20),
         ))
         db.commit()
 
