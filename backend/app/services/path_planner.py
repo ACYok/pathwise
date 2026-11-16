@@ -308,6 +308,24 @@ def _remove_stale_locked_nodes(db: Session, path: LearningPath, graph_data: dict
     if removed:
         db.flush()
     return removed
+def _resolve_profile_resource_blueprint(profile: StudentProfile, explicit: dict | None) -> dict:
+    if explicit:
+        return explicit
+    if profile.resource_blueprint_json:
+        try:
+            parsed = json.loads(profile.resource_blueprint_json)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict) and parsed:
+            return parsed
+    return build_profile_resource_blueprint({
+        "learning_goal": profile.learning_goal,
+        "learning_pace": profile.learning_pace,
+        "cognitive_style": profile.cognitive_style,
+        "resource_preference": profile.resource_preference,
+    })
+
+
 
 def plan_path(db: Session, user_id: int, course_id: int, goal_id: int | None = None, resource_blueprint: dict | None = None) -> dict:
     """Generate a staged personalized learning path."""
@@ -343,12 +361,7 @@ def plan_path(db: Session, user_id: int, course_id: int, goal_id: int | None = N
         "cognitive_style": profile.cognitive_style,
         "weak_points": profile.weak_points,
         "resource_preference": profile.resource_preference,
-        "resource_blueprint": resource_blueprint or build_profile_resource_blueprint({
-            "learning_goal": profile.learning_goal,
-            "learning_pace": profile.learning_pace,
-            "cognitive_style": profile.cognitive_style,
-            "resource_preference": profile.resource_preference,
-        }),
+        "resource_blueprint": _resolve_profile_resource_blueprint(profile, resource_blueprint),
     }
     explicit_goal = None
     if goal_id is not None:
