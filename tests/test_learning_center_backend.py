@@ -869,6 +869,14 @@ def test_branch_evaluation_allows_pending_branch_when_source_node_already_passed
         db.add(node)
         db.flush()
         branch = LearningPathBranch(node_id=node.id, status="pending", reason='{"weak_points":["review"]}')
+        db.add(ResourceItem(
+            knowledge_node_id=node.knowledge_node_id,
+            course_id=2,
+            resource_type="quiz",
+            title="节点练习题",
+            content=json.dumps({"questions": [{"question": "q", "answer": "a"}]}),
+            status="published",
+        ))
         db.add(branch)
         db.commit()
 
@@ -928,6 +936,14 @@ def test_passed_branch_evaluation_survives_noncritical_profile_update_failure():
         db.add(node)
         db.flush()
         branch = LearningPathBranch(node_id=node.id, status="pending", reason='{"weak_points":["review"]}')
+        db.add(ResourceItem(
+            knowledge_node_id=node.knowledge_node_id,
+            course_id=2,
+            resource_type="quiz",
+            title="节点练习题",
+            content=json.dumps({"questions": [{"question": "q", "answer": "a"}]}),
+            status="published",
+        ))
         db.add(branch)
         db.commit()
 
@@ -1034,6 +1050,14 @@ def test_failed_branch_evaluation_keeps_pending_branch_node_branching():
         db.add(node)
         db.flush()
         branch = LearningPathBranch(node_id=node.id, status="pending", reason='{"weak_points":["review"]}')
+        db.add(ResourceItem(
+            knowledge_node_id=node.knowledge_node_id,
+            course_id=2,
+            resource_type="quiz",
+            title="节点练习题",
+            content=json.dumps({"questions": [{"question": "q", "answer": "a"}]}),
+            status="published",
+        ))
         db.add(branch)
         db.commit()
 

@@ -5,15 +5,16 @@ import json
 import logging
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from app.agents.base import AgentInput
 
 from app.agents.evaluator import (
     CourseAssessmentAgent,
     NodeEvaluationAgent,
     ReinforcementAgent,
 )
-from app.agents.base import AgentInput
 from app.models.assessment import CourseLearningAssessment, FeedbackEvent, PathNodeResourceMap
 from app.models.learning_path import LearningPathBranch, LearningPathNode
 from app.models.resource import ResourceItem
@@ -28,6 +29,108 @@ def _run_noncritical_side_effect(db: Session, label: str, action):
     except Exception as exc:
         db.rollback()
         logger.warning("%s failed (non-critical): %s", label, exc)
+
+def _load_published_quiz_questions(
+    db: Session, knowledge_node_id: str, course_id: int, user_id: int | None = None
+) -> list[dict]:
+    owner_filter = []
+    if user_id is not None:
+        owner_filter.append(or_(ResourceItem.user_id == user_id, ResourceItem.user_id.is_(None)))
+    item = db.execute(
+        select(ResourceItem)
+        .where(
+            ResourceItem.knowledge_node_id == knowledge_node_id,
+            ResourceItem.course_id == course_id,
+            ResourceItem.resource_type == "quiz",
+            ResourceItem.status == "published",
+            *owner_filter,
+        )
+        .order_by(ResourceItem.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if not item or not item.content:
+        return []
+    try:
+        data = json.loads(item.content)
+    except (TypeError, json.JSONDecodeError):
+        return []
+    questions = data.get("questions") if isinstance(data, dict) else None
+    return questions if isinstance(questions, list) else []
+
+
+def _answers_match(student_answer: str, correct_answer: str) -> bool:
+    if not student_answer or not correct_answer:
+        return False
+    return (
+        student_answer == correct_answer
+        or student_answer.startswith(correct_answer)
+        or student_answer.lower() == correct_answer.lower()
+    )
+
+
+def _question_answer(question: dict) -> str:
+    return str(
+        question.get("answer") or question.get("correct_answer") or question.get("correctAnswer") or ""
+    ).strip()
+
+
+def _verify_quiz_results(
+    db: Session,
+    node: LearningPathNode,
+    course_id: int,
+    user_id: int,
+    quiz_results: list[dict],
+) -> tuple[list[dict] | None, dict | None]:
+    """按已发布题库重新判定每题对错，客户端提交的 is_correct 不作为依据。"""
+    if not quiz_results:
+        return None, {"error": "请先完成答题再提交评估", "status": "quiz_required"}
+
+    questions = _load_published_quiz_questions(db, node.knowledge_node_id, course_id, user_id)
+    if not questions:
+        return None, {"error": "该节点暂无可用评估题，无法提交评估", "status": "quiz_missing"}
+
+    question_texts = [str(question.get("question") or "").strip() for question in questions]
+    text_to_index = {text: index for index, text in enumerate(question_texts) if text}
+
+    verified: list[dict] = []
+    used_indexes: set[int] = set()
+    for index, result in enumerate(quiz_results):
+        submitted_text = str(result.get("question") or "").strip()
+        student_answer = str(result.get("student_answer") or "").strip()
+        question_index = text_to_index.get(submitted_text) if submitted_text else None
+        if question_index is None and not submitted_text and index < len(questions):
+            question_index = index
+        if question_index is None or question_index in used_indexes:
+            verified.append({
+                "question": submitted_text,
+                "student_answer": student_answer,
+                "correct_answer": "",
+                "is_correct": False,
+            })
+            continue
+
+        used_indexes.add(question_index)
+        correct_answer = _question_answer(questions[question_index])
+        verified.append({
+            "question": question_texts[question_index] or submitted_text,
+            "student_answer": student_answer,
+            "correct_answer": correct_answer,
+            "is_correct": _answers_match(student_answer, correct_answer),
+        })
+
+    for question_index, question in enumerate(questions):
+        if question_index in used_indexes:
+            continue
+        verified.append({
+            "question": question_texts[question_index],
+            "student_answer": "",
+            "correct_answer": _question_answer(question),
+            "is_correct": False,
+        })
+
+    return verified, None
+
+
 
 
 def _build_completed_branch_evaluation_result(
@@ -103,6 +206,10 @@ def evaluate_node_with_llm(
 
     if node.status != "active":
         return {"error": f"节点状态为 {node.status}，无法评价", "status": "invalid_status"}
+    quiz_results, quiz_error = _verify_quiz_results(db, node, path.course_id, user_id, quiz_results)
+    if quiz_error:
+        return quiz_error
+
 
     # 查画像
     profile = db.execute(
@@ -264,6 +371,10 @@ def evaluate_branch_with_llm(
         if branch.status == "completed" and node.status in ("passed", "completed", "branch_passed"):
             return _build_completed_branch_evaluation_result(db, user_id, path, node, branch)
         return {"error": f"分支状态为 {branch.status}，无法继续评估", "status": "invalid_status"}
+    quiz_results, quiz_error = _verify_quiz_results(db, node, path.course_id, user_id, quiz_results)
+    if quiz_error:
+        return quiz_error
+
 
     _mark_node_branching_for_pending_branch(node)
     db.flush()
@@ -686,7 +797,8 @@ def _build_profile_context(profile: StudentProfile | None) -> str:
 
 def _get_node_name(knowledge_node_id: str) -> str:
     try:
-        from app.core.graph import get_session as get_graph_session, query_node_detail
+        from app.core.graph import get_session as get_graph_session
+        from app.core.graph import query_node_detail
         with get_graph_session() as session:
             detail = query_node_detail(session, knowledge_node_id)
             if detail:
