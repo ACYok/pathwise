@@ -104,25 +104,44 @@ def _format_history(history: list[dict], user_msg: str, assistant_reply: str) ->
     return "\n".join(lines)
 
 
+def _has_profile_value(value: object) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    return True
+
+
+_PROFILE_FIELDS = (
+    "major",
+    "grade",
+    "knowledge_base",
+    "learning_goal",
+    "learning_pace",
+    "cognitive_style",
+    "weak_points",
+    "resource_preference",
+)
+
+
 def _save_profile(db: Session, user_id: int, data: dict) -> StudentProfile:
     existing = db.query(StudentProfile).filter(StudentProfile.user_id == user_id).first()
-    resource_blueprint = data.get("resource_blueprint") or build_profile_resource_blueprint(data)
-    resource_blueprint_json = json.dumps(resource_blueprint, ensure_ascii=False)
 
     if existing:
-        existing.major = data.get("major")
-        existing.grade = data.get("grade")
-        existing.knowledge_base = data.get("knowledge_base")
-        existing.learning_goal = data.get("learning_goal")
-        existing.learning_pace = data.get("learning_pace")
-        existing.cognitive_style = data.get("cognitive_style")
-        existing.weak_points = data.get("weak_points")
-        existing.resource_preference = data.get("resource_preference")
-        existing.resource_blueprint_json = resource_blueprint_json
+        merged = {
+            field: data.get(field) if _has_profile_value(data.get(field)) else getattr(existing, field)
+            for field in _PROFILE_FIELDS
+        }
+        for field, value in merged.items():
+            setattr(existing, field, value)
+        resource_blueprint = data.get("resource_blueprint") or build_profile_resource_blueprint(merged)
+        existing.resource_blueprint_json = json.dumps(resource_blueprint, ensure_ascii=False)
         existing.status = "completed"
         profile = existing
         is_update = True
     else:
+        resource_blueprint = data.get("resource_blueprint") or build_profile_resource_blueprint(data)
+        resource_blueprint_json = json.dumps(resource_blueprint, ensure_ascii=False)
         profile = StudentProfile(
             user_id=user_id,
             major=data.get("major"),

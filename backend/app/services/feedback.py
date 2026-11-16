@@ -46,12 +46,20 @@ def apply_feedback_to_profile(db: Session, user_id: int, course_id: int) -> dict
         recent_events_text.append(
             f"- [{evt.event_type}] {evt.created_at.isoformat() if evt.created_at else ''}"
         )
-        if evt.source_data_json and evt.event_type in ("node_passed", "node_reinforced"):
+        if evt.source_data_json and evt.event_type in (
+            "node_passed", "node_reinforced", "branch_passed", "branch_reinforced"
+        ):
             try:
                 data = json.loads(evt.source_data_json)
                 node_name = data.get("node_name", "")
                 score = data.get("score", "N/A")
-                evaluation_parts.append(f"节点: {node_name}, 得分: {score}")
+                weak_points = data.get("weak_points") or []
+                dimension_scores = data.get("dimension_scores") or {}
+                weak_text = "、".join(str(item) for item in weak_points) if weak_points else "无"
+                evaluation_parts.append(
+                    f"节点: {node_name}, 得分: {score}, 薄弱点: {weak_text}, "
+                    f"维度得分: {json.dumps(dimension_scores, ensure_ascii=False)}"
+                )
             except json.JSONDecodeError:
                 pass
 

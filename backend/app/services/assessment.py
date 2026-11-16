@@ -324,6 +324,12 @@ def evaluate_node_with_llm(
                 "node_name": node_name,
             },
         )
+        _run_noncritical_side_effect(
+            db,
+            "Weak point profile update",
+            lambda: _incremental_add_weak_points(db, user_id, eval_data),
+        )
+
 
         return {
             "node_id": node_id,
@@ -507,6 +513,12 @@ def evaluate_branch_with_llm(
                 "round": len(rounds),
             },
         )
+        _run_noncritical_side_effect(
+            db,
+            "Weak point profile update after branch evaluation",
+            lambda: _incremental_add_weak_points(db, user_id, eval_data),
+        )
+
 
         return {
             "node_id": node.id,
@@ -844,6 +856,35 @@ def _record_mastery_after_eval(
     except Exception as exc:
         db.rollback()
         logger.warning("Mastery update failed (non-critical): %s", exc)
+
+def _incremental_add_weak_points(
+    db: Session,
+    user_id: int,
+    eval_data: dict,
+):
+    """评估未通过时把薄弱点增量写入画像。"""
+    profile = db.execute(
+        select(StudentProfile).where(StudentProfile.user_id == user_id)
+    ).scalar_one_or_none()
+
+    if not profile:
+        return
+
+    weak_points = eval_data.get("weak_points", [])
+    if not isinstance(weak_points, list):
+        return
+
+    existing = profile.weak_points or ""
+    additions = [
+        str(weak_point).strip()
+        for weak_point in weak_points
+        if str(weak_point).strip() and str(weak_point).strip() not in existing
+    ]
+    if not additions:
+        return
+
+    profile.weak_points = "\n".join(part for part in [existing, *additions] if part)
+    db.commit()
 
 
 def _incremental_update_profile(
