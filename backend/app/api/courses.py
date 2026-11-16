@@ -1,128 +1,104 @@
-"""课程管理 API 路由。"""
+"""课程 API 路由：我的课程 / 发现 / 详情 / 创建 / 选课 / 退课。"""
 
-from fastapi import APIRouter, Depends
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
-from sqlalchemy import select
 
 from app.core.database import get_db
-from app.models.student_profile import Course
 from app.schemas.auth import ApiResponse
+from app.schemas.course import CourseCreateRequest
 from app.services import auth as auth_service
-from pydantic import BaseModel, Field
+from app.services import course as course_service
 
-router = APIRouter(prefix="/api/courses", tags=["课程管理"])
+router = APIRouter(prefix="/api/courses", tags=["课程"])
 security = HTTPBearer()
 
 
-class CourseCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
-    description: str | None = None
-
-
-class CourseUpdate(BaseModel):
-    name: str | None = None
-    description: str | None = None
-
-
-@router.get("")
-def list_courses(
+@router.get("", response_model=ApiResponse)
+def list_my_courses(
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    """获取课程列表。"""
-    auth_service.get_current_user(cred.credentials, db)
-    courses = db.execute(
-        select(Course).order_by(Course.created_at)
-    ).scalars().all()
-    return ApiResponse(data=[
-        {"id": c.id, "name": c.name, "description": c.description, "status": c.status,
-         "created_at": c.created_at.isoformat() if c.created_at else None}
-        for c in courses
-    ])
+    """我的课程：owner 的课程 + active 选课的课程（不含归档）。"""
+    user = auth_service.get_current_user(cred.credentials, db)
+    return ApiResponse(data=course_service.list_my_courses(db, user.id))
 
 
-@router.post("")
-def create_course(
-    body: CourseCreate,
+@router.get("/discover", response_model=ApiResponse)
+def list_discover_courses(
+    q: str = Query("", max_length=100),
+    sort: Literal["learners", "updated"] = Query("learners"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(12, ge=1, le=50),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    """创建课程。"""
-    auth_service.get_current_user(cred.credentials, db)
-    course = Course(name=body.name, description=body.description, status="active")
-    db.add(course)
-    db.commit()
-    db.refresh(course)
-    return ApiResponse(data={"id": course.id, "name": course.name})
-
-
-@router.put("/{course_id}")
-def update_course(
-    course_id: int,
-    body: CourseUpdate,
-    cred: HTTPAuthorizationCredentials = Depends(security),
-    db: Session = Depends(get_db),
-):
-    """更新课程。"""
-    auth_service.get_current_user(cred.credentials, db)
-    course = db.get(Course, course_id)
-    if not course:
-        return ApiResponse(code=404, message="课程不存在")
-    if body.name is not None:
-        course.name = body.name
-    if body.description is not None:
-        course.description = body.description
-    db.commit()
-    return ApiResponse(data={"status": "ok"})
-
-
-@router.delete("/{course_id}")
-def delete_course(
-    course_id: int,
-    cred: HTTPAuthorizationCredentials = Depends(security),
-    db: Session = Depends(get_db),
-):
-    """删除课程（级联清理教材、知识点、图谱数据）。"""
-    from sqlalchemy import delete as sql_delete
-    auth_service.get_current_user(cred.credentials, db)
-    course = db.get(Course, course_id)
-    if not course:
-        return ApiResponse(code=404, message="课程不存在")
-
-    # 1. 删除 Milvus 向量
-    try:
-        from app.core.milvus import get_client
-        client = get_client()
-        if client.has_collection("course_chunks"):
-            client.delete("course_chunks", filter=f"course_id == {course_id}")
-    except Exception:
-        pass
-
-    # 2. 删除知识点
-    from app.models.knowledge_point import CourseKnowledgePoint
-    db.execute(sql_delete(CourseKnowledgePoint).where(CourseKnowledgePoint.course_id == course_id))
-
-    # 3. 删除教材文件（先查再删）
-    from app.models.course_material import CourseMaterial, CourseMaterialChunk, CourseKnowledgeBase
-    import os as os_mod
-    materials = db.execute(
-        select(CourseMaterial).where(CourseMaterial.course_id == course_id)
-    ).scalars().all()
-    for m in materials:
-        if m.file_path and os_mod.path.exists(m.file_path):
-            os_mod.remove(m.file_path)
-
-    # 4. 删除 MySQL 关联记录
-    db.execute(sql_delete(CourseMaterialChunk).where(
-        CourseMaterialChunk.material_id.in_(
-            select(CourseMaterial.id).where(CourseMaterial.course_id == course_id)
+    """发现页：仅公开 + 已发布课程，支持搜索 / 排序 / 分页。"""
+    user = auth_service.get_current_user(cred.credentials, db)
+    return ApiResponse(
+        data=course_service.list_discover_courses(
+            db,
+            user.id,
+            query=q,
+            sort=sort,
+            page=page,
+            page_size=page_size,
         )
-    ))
-    db.execute(sql_delete(CourseMaterial).where(CourseMaterial.course_id == course_id))
-    db.execute(sql_delete(CourseKnowledgeBase).where(CourseKnowledgeBase.course_id == course_id))
+    )
 
-    # 5. 删除课程
-    db.delete(course)
-    db.commit()
-    return ApiResponse(data={"status": "ok"})
+
+@router.get("/{course_id}", response_model=ApiResponse)
+def get_course_detail(
+    course_id: int,
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """课程详情：无读取权限返回 404，不暴露课程存在性。"""
+    user = auth_service.get_current_user(cred.credentials, db)
+    detail = course_service.get_course_detail(db, user.id, course_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="课程不存在")
+    return ApiResponse(data=detail)
+
+
+@router.post("", response_model=ApiResponse)
+def create_course(
+    body: CourseCreateRequest,
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """创建课程：创建者自动成为 owner 选课，默认私有草稿。"""
+    user = auth_service.get_current_user(cred.credentials, db)
+    return ApiResponse(data=course_service.create_course(db, user.id, body.name, body.description))
+
+
+@router.post("/{course_id}/enroll", response_model=ApiResponse)
+def enroll_course(
+    course_id: int,
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """选课：仅公开 + 已发布课程可选，幂等。"""
+    user = auth_service.get_current_user(cred.credentials, db)
+    result = course_service.enroll_course(db, user.id, course_id)
+    if result["status"] == "not_found":
+        raise HTTPException(status_code=404, detail=result["error"])
+    return ApiResponse(data=result)
+
+
+@router.delete("/{course_id}/enroll", response_model=ApiResponse)
+def unenroll_course(
+    course_id: int,
+    cred: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """退课：保留选课历史，创建者不能退出自己的课程。"""
+    user = auth_service.get_current_user(cred.credentials, db)
+    result = course_service.unenroll_course(db, user.id, course_id)
+    if result["status"] == "not_found":
+        raise HTTPException(status_code=404, detail=result["error"])
+    if result["status"] == "invalid_operation":
+        raise HTTPException(status_code=400, detail=result["error"])
+    return ApiResponse(data=result)
