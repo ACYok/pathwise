@@ -704,29 +704,47 @@ def apply_path_adjustments(
     """
     path_id = path.id
 
-    # 1. 
+    # 1.
+    skipped_ids = {
+        adj.get("target_node_id", "")
+        for adj in adjustments
+        if adj.get("action") == "skip"
+    }
+    remaining_knowledge_ids = {
+        str(rn.get("knowledge_node_id", ""))
+        for rn in remaining_nodes
+    }
     existing_nodes = _get_path_nodes(db, path_id)
     preserved_ids = {
         n.id for n in existing_nodes
         if n.status in ("passed", "completed", "branch_passed", "active", "branching")
     }
 
-    # 2.  locked 
+    # 2. Keep locked nodes the adjustment plan omitted so progress never collapses.
+    #    An explicit adjustment action makes the supplied sequence authoritative.
+    has_explicit_adjustments = bool(adjustments)
+    kept_locked_ids = {
+        n.id for n in existing_nodes
+        if not has_explicit_adjustments
+        and n.status == "locked"
+        and n.knowledge_node_id not in skipped_ids
+        and n.knowledge_node_id not in remaining_knowledge_ids
+    }
     for n in existing_nodes:
-        if n.status == "locked" and n.id not in preserved_ids:
+        if n.status == "locked" and n.id not in preserved_ids and n.id not in kept_locked_ids:
             db.delete(n)
     db.flush()
 
     # 3. ?order_index
     max_order = 0
     for n in existing_nodes:
-        if n.id in preserved_ids and n.order_index > max_order:
+        if (n.id in preserved_ids or n.id in kept_locked_ids) and n.order_index > max_order:
             max_order = n.order_index
 
     # 4.  knowledge_node_id
     preserved_knowledge_ids = {
         n.knowledge_node_id for n in existing_nodes
-        if n.id in preserved_ids
+        if n.id in preserved_ids or n.id in kept_locked_ids
     }
 
     # 5.  remaining_nodes 
@@ -1157,13 +1175,15 @@ def _pass_node(db: Session, user_id: int, node: LearningPathNode, path) -> dict:
     next_node = db.execute(
         select(LearningPathNode).where(
             LearningPathNode.path_id == node.path_id,
+            LearningPathNode.status.notin_(("passed", "completed", "branch_passed")),
             LearningPathNode.order_index > node.order_index,
         ).order_by(LearningPathNode.order_index).limit(1)
     ).scalar_one_or_none()
 
     if next_node:
-        next_node.status = "active"
-        next_node.unlocked_at = now
+        if next_node.status == "locked":
+            next_node.status = "active"
+            next_node.unlocked_at = now
     else:
         if path.candidate_nodes_json and not _path_has_goal_contract(path):
             promoted = promote_candidate_to_node(db, path.id, count=3)
