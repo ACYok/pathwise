@@ -57,7 +57,7 @@ import {
   resolveAssessmentSubmitReadiness,
   type AssessmentAnswerReviewItem,
 } from "@/lib/assessmentTutoring";
-import { isReviewModeRequested, type NodeStudyStage } from "@/lib/learningNodeMode";
+import { isLockedLearningNode, isReviewModeRequested, type NodeStudyStage } from "@/lib/learningNodeMode";
 import {
   buildNodeResourceTabs,
   buildResourcePreferenceRows,
@@ -75,6 +75,8 @@ import {
   findOpenmaicClassroomResource,
   getOpenmaicClassroomUrl,
 } from "@/lib/openmaicResourceBundle";
+import { hasPollingExhausted, shouldCancelResourcePoll, shouldRegenerateResources } from "@/lib/resourceRegeneration";
+import { canEnterStudyStage, nextStudyStage } from "@/lib/studyStages";
 import { getLearningGoalProgress } from "@/lib/learningGoalProgress";
 import { useCourseStore } from "@/stores/course";
 import { useTutorContextStore } from "@/stores/tutor";
@@ -422,6 +424,9 @@ async function refreshGeneratedResources() {
   );
   resourceFilter.value = result.data.data?.resource_filter || null;
   resources.value = orderResourcesByPlan(result.data.data?.resources || [], node.value?.resource_plan || []);
+  if (activeStage.value === "assessment" && !quizQuestions.value.length) {
+    quizQuestions.value = extractQuiz();
+  }
   syncSavedClassroomUrl();
   return resources.value;
 }
@@ -685,9 +690,7 @@ function applyRequestedStage() {
 
 function enterStage(stage: StudyStage) {
   if (isReviewMode.value && stage !== "concept" && !(stage === "classroom" && hasSavedClassroom.value)) return;
-  const requestedIndex = stages.findIndex((item) => item.key === stage);
-  const maxReachable = completedStages.value.size + 1;
-  if (requestedIndex > maxReachable) {
+  if (!canEnterStudyStage(stages.map((item) => item.key), completedStages.value, stage)) {
     message.info("请先完成当前学习阶段");
     return;
   }
@@ -697,13 +700,12 @@ function enterStage(stage: StudyStage) {
 function advanceStage() {
   if (isReviewMode.value) return;
   updateCompleted(activeStage.value);
-  if (activeStage.value === "concept") activeStage.value = "classroom";
-  else if (activeStage.value === "classroom") activeStage.value = "practice";
-  else if (activeStage.value === "practice") {
-    quizQuestions.value = extractQuiz();
-    activeStage.value = "assessment";
-  } else if (evaluation.value?.passed) {
-    goBack();
+  const next = nextStudyStage(stages.map((item) => item.key), activeStage.value);
+  if (!next) {
+    if (evaluation.value?.passed) goBack();
+    return;
+  if (next === "assessment") quizQuestions.value = extractQuiz();
+  activeStage.value = next as StudyStage;
   }
 }
 
@@ -808,6 +810,11 @@ onMounted(async () => {
     const found = currentPath.value
       ? currentPath.value.nodes.find((item) => item.id === nodeId.value)
       : null;
+      if (isLockedLearningNode(found)) {
+        message.warning("该学习节点尚未解锁，请先完成前置节点");
+        router.replace(`/learning/${courseId.value}`);
+        return;
+      }
     if (found) {
       node.value = found;
       tutorContextStore.setActiveNodeContext({

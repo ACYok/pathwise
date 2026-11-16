@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildNodeStudyLocation, isCompletedLearningNode, isReviewModeRequested } from "./learningNodeMode";
+import { buildNodeStudyLocation, isCompletedLearningNode, isLockedLearningNode, isReviewModeRequested } from "./learningNodeMode";
 import type { PathNode } from "@/api/path";
 
 function node(status: string): PathNode {
@@ -60,6 +60,14 @@ describe("learning node mode", () => {
     expect(isCompletedLearningNode(node("branch_passed"))).toBe(true);
     expect(isCompletedLearningNode(node("active"))).toBe(false);
     expect(isCompletedLearningNode(node("locked"))).toBe(false);
+  });
+
+  it("blocks entry into locked nodes", () => {
+    expect(isLockedLearningNode(node("locked"))).toBe(true);
+    expect(isLockedLearningNode(node("active"))).toBe(false);
+    expect(isLockedLearningNode(node("branching"))).toBe(false);
+    expect(isLockedLearningNode(node("passed"))).toBe(false);
+    expect(isLockedLearningNode(null)).toBe(false);
   });
 
   it("requires both the review query and a completed node", () => {

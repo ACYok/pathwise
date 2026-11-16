@@ -20,6 +20,10 @@ export function isCompletedLearningNode(node: Pick<PathNode, "status"> | null | 
   return Boolean(node && completedStatuses.has(node.status));
 }
 
+export function isLockedLearningNode(node: Pick<PathNode, "status"> | null | undefined): boolean {
+  return Boolean(node && node.status === "locked");
+}
+
 export function isReviewModeRequested(
   query: Record<string, unknown>,
   node: Pick<PathNode, "status"> | null | undefined,
