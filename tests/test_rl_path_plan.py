@@ -400,7 +400,7 @@ class RLPathPlanTests(unittest.TestCase):
         self.assertTrue(project_task["required"])
         self.assertEqual(project_task["learning_depth"], "deep")
         self.assertIn("code", project_task["resource_plan"])
-        self.assertGreaterEqual(project_task["completion_gate"]["min_score"], 80)
+        self.assertEqual(project_task["completion_gate"]["min_score"], 70)
         self.assertTrue(project_task["failure_policy"]["creates_branch"])
 
     def test_goal_contract_keeps_only_goal_nodes_and_prerequisites_required(self):

@@ -156,7 +156,7 @@ def _personalize_node(item: dict, graph_node: dict, profile: dict, mastery_item:
     priority += int(category_score * 16)
     priority += int((1.0 - mastery_score) * 22)
 
-    if mastery_status == "mastered" or mastery_score >= 0.85:
+    if mastery_status == "mastered" or mastery_score >= 0.7:
         strategy = "quick_review"
         depth = "basic"
         skip_recommended = True
@@ -386,9 +386,8 @@ def _task_profile_for(
         "deep_dive": "深度学习",
         "core_learning": "核心学习",
     }[task_type]
-    min_score = 80 if strategy in {"practice_heavy", "exam_heavy", "deep"} else 75
-    if strategy == "quick_review":
-        min_score = 70
+    min_score = 70
+    min_dimension_score = 60
     return {
         "task_type": task_type,
         "task_title": f"{title_prefix}: {name}",
@@ -403,6 +402,7 @@ def _task_profile_for(
         "completion_gate": {
             "type": _completion_type_for(strategy),
             "min_score": min_score,
+            "min_dimension_score": min_dimension_score,
             "evidence": _completion_evidence_for(strategy),
         },
         "failure_policy": {
@@ -525,16 +525,16 @@ def _reason_for(strategy: str, name: str, mastery_score: float, goal: str, weak_
 
 def _success_criteria_for(strategy: str) -> str:
     if strategy == "quick_review":
-        return "Complete quick review and pass one diagnostic quiz."
+        return "Complete quick review and pass one diagnostic quiz with at least 70 overall and every dimension at least 60."
     if strategy == "practice_heavy":
-        return "Complete code or case practice and reach 80 on the quiz."
+        return "Complete code or case practice and reach 70 overall with every dimension at least 60."
     if strategy == "exam_heavy":
-        return "Complete question-bank practice, correct mistakes, and reach 80."
+        return "Complete question-bank practice, correct mistakes, and reach 70 overall with every dimension at least 60."
     if strategy == "reinforce":
-        return "Repair weak concepts and reach 75 before continuing."
+        return "Repair weak concepts and reach 70 overall with every dimension at least 60 before continuing."
     if strategy == "deep":
-        return "Explain core principles, complete application work, and reach 80."
-    return "Complete recommended resources and practice quiz, reaching 75."
+        return "Explain core principles, complete application work, and reach 70 overall with every dimension at least 60."
+    return "Complete recommended resources and practice quiz, reaching 70 overall with every dimension at least 60."
 
 
 def _remediation_for(strategy: str) -> str:
