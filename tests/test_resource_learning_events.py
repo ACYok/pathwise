@@ -66,3 +66,33 @@ def test_record_resource_completion_creates_learning_event_and_feedback_timeline
     assert history["items"][0]["kind"] == "resource"
     assert history["items"][0]["title"] == "Linear Regression Video"
     assert history["items"][0]["status_label"] == "资源已完成"
+
+
+def test_learning_event_rejects_resource_owned_by_another_user():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        resource = ResourceItem(
+            user_id=10,
+            knowledge_node_id="linear-regression",
+            course_id=2,
+            resource_type="doc",
+            title="Other user's doc",
+            content="content",
+            status="published",
+        )
+        db.add(resource)
+        db.commit()
+
+        result = record_resource_learning_event(
+            db,
+            user_id=7,
+            resource_id=resource.id,
+            event_type="viewed",
+        )
+
+        event_count = db.query(ResourceLearningEvent).count()
+
+    assert result["status"] == "not_found"
+    assert event_count == 0

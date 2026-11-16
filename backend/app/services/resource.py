@@ -230,6 +230,19 @@ def _planned_resource_types(
     return planned or list(AGENT_CLASSES.keys())
 
 
+def _node_difficulty(
+    db: Session,
+    user_id: int | None,
+    course_id: int,
+    knowledge_node_id: str,
+) -> str:
+    if user_id is None:
+        return "medium"
+    path_node = _active_path_node(db, user_id, course_id, knowledge_node_id)
+    depth = (path_node.depth if path_node else "") or "standard"
+    return {"basic": "easy", "deep": "hard"}.get(depth, "medium")
+
+
 def _profile_resource_blueprint(db: Session, user_id: int | None) -> dict:
     if user_id is None:
         return {}
@@ -431,7 +444,7 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
                     *_resource_owner_filters(ResourceTask, user_id),
                     ResourceTask.resource_type == res_type,
                     ResourceTask.status == "pending",
-                )
+                ).order_by(ResourceTask.id.desc())
             ).scalars().first()
             if existing_task:
                 existing_task.status = "running"
@@ -467,7 +480,7 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
                     "description": description,
                     "chunk_context": chunk_context,
                     "profile_context": profile_context,
-                    "difficulty": "medium",
+                    "difficulty": _node_difficulty(db, user_id, course_id, knowledge_node_id),
                 },
                 context={"knowledge_node_id": knowledge_node_id, "course_id": course_id},
             )
@@ -572,6 +585,7 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
                 user_id=user_id,
                 knowledge_node_id=knowledge_node_id,
                 course_id=course_id,
+                difficulty=_node_difficulty(db, user_id, course_id, knowledge_node_id),
                 resource_type=res_type,
                 title=title,
                 content=content,
@@ -1478,7 +1492,11 @@ def record_resource_learning_event(
         return {"error": "Unsupported resource learning event type", "status": "invalid_event_type"}
 
     resource = db.get(ResourceItem, resource_id)
-    if not resource or resource.status not in {"published", "completed"}:
+    if (
+        not resource
+        or resource.status not in {"published", "completed"}
+        or (resource.user_id is not None and resource.user_id != user_id)
+    ):
         return {"error": "Resource not found", "status": "not_found"}
 
     event_time = occurred_at or datetime.now(timezone.utc).replace(tzinfo=None)
