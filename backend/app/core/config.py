@@ -81,6 +81,16 @@ class Settings(BaseSettings):
     openmaic_base_url: str = "http://localhost:3000"
     openmaic_public_base_url: str = "http://localhost:3000"
 
+    # Multi-course community
+    admin_usernames: str = ""  # 逗号分隔的管理员用户名，启动时自动标记
+    demo_username: str = "demo"  # 示例社区课程演示账号（scripts/seed_demo_course.py 使用）
+    demo_account_password: str = ""  # 演示账号密码，种子脚本要求非空
+
+    @property
+    def admin_username_list(self) -> list[str]:
+        usernames = [username.strip() for username in self.admin_usernames.split(",")]
+        return [username for username in usernames if username]
+
     @property
     def database_url(self) -> str:
         return (

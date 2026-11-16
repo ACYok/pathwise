@@ -1,9 +1,8 @@
 from datetime import datetime
 
 from sqlalchemy import DateTime, Integer, String, Text, func, inspect, text
-from sqlalchemy.orm import Mapped, mapped_column
-
 from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 
@@ -44,8 +43,44 @@ class Course(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    status: Mapped[str] = mapped_column(String(20), default="active")
+    owner_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    visibility: Mapped[str] = mapped_column(String(20), default="private")  # private / public
+    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft / published / archived
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+def ensure_course_schema(engine: Engine) -> None:
+    """Add multi-course ownership/visibility columns for older databases."""
+    inspector = inspect(engine)
+    if "course" not in inspector.get_table_names():
+        return
+
+    columns = {column["name"] for column in inspector.get_columns("course")}
+    dialect = engine.dialect.name
+    int_type = "INT" if dialect == "mysql" else "INTEGER"
+    statements = []
+    if "owner_user_id" not in columns:
+        statements.append(f"ALTER TABLE course ADD COLUMN owner_user_id {int_type} NULL")
+    if "visibility" not in columns:
+        statements.append("ALTER TABLE course ADD COLUMN visibility VARCHAR(20) NOT NULL DEFAULT 'private'")
+    if "updated_at" not in columns:
+        if dialect == "mysql":
+            statements.append(
+                "ALTER TABLE course ADD COLUMN updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"
+            )
+        else:
+            statements.append("ALTER TABLE course ADD COLUMN updated_at DATETIME")
+
+    with engine.begin() as conn:
+        for statement in statements:
+            conn.execute(text(statement))
+
+    refreshed = inspect(engine)
+    index_names = {index["name"] for index in refreshed.get_indexes("course")}
+    with engine.begin() as conn:
+        if "ix_course_owner_user_id" not in index_names:
+            conn.execute(text("CREATE INDEX ix_course_owner_user_id ON course (owner_user_id)"))
 
 
 def ensure_student_profile_schema(engine: Engine) -> None:

@@ -1,5 +1,5 @@
-from datetime import datetime
 import re
+from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, Integer, String, func, inspect, text
 from sqlalchemy.engine import Engine
@@ -19,6 +19,7 @@ class User(Base):
     email: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True, index=True)
     phone: Mapped[str | None] = mapped_column(String(20), unique=True, nullable=True, index=True)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(20), default="student")  # student / admin
     nickname: Mapped[str | None] = mapped_column(String(50), nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -42,6 +43,7 @@ def ensure_user_schema(engine: Engine) -> None:
 
     add_column("email", "VARCHAR(255) NULL")
     add_column("phone", "VARCHAR(20) NULL")
+    add_column("role", "VARCHAR(20) NOT NULL DEFAULT 'student'")
 
     with engine.begin() as conn:
         rows = conn.execute(text("SELECT id, username, email, phone FROM user")).mappings().all()

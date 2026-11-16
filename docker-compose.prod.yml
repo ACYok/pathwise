@@ -90,6 +90,9 @@ services:
       MINERU_BASE_URL: ${MINERU_BASE_URL:-https://api.mineru.com}
       OPENMAIC_BASE_URL: ${OPENMAIC_BASE_URL:-http://localhost:3000}
       OPENMAIC_PUBLIC_BASE_URL: ${OPENMAIC_PUBLIC_BASE_URL:-http://localhost:3000}
+      ADMIN_USERNAMES: ${ADMIN_USERNAMES:-}
+      DEMO_USERNAME: ${DEMO_USERNAME:-demo}
+      DEMO_ACCOUNT_PASSWORD: ${DEMO_ACCOUNT_PASSWORD:-}
     depends_on:
       mysql:
         condition: service_healthy
