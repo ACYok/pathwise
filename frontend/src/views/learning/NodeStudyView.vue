@@ -61,6 +61,7 @@ import { isLockedLearningNode, isReviewModeRequested, type NodeStudyStage } from
 import {
   buildNodeResourceTabs,
   buildResourcePreferenceRows,
+  findMissingResourceTypes,
   firstNodeResourceTab,
   orderResourcesByPlan,
   type ResourceFilterResult,
@@ -75,9 +76,9 @@ import {
   findOpenmaicClassroomResource,
   getOpenmaicClassroomUrl,
 } from "@/lib/openmaicResourceBundle";
+import { getLearningGoalProgress } from "@/lib/learningGoalProgress";
 import { hasPollingExhausted, shouldCancelResourcePoll, shouldRegenerateResources } from "@/lib/resourceRegeneration";
 import { canEnterStudyStage, nextStudyStage } from "@/lib/studyStages";
-import { getLearningGoalProgress } from "@/lib/learningGoalProgress";
 import { useCourseStore } from "@/stores/course";
 import { useTutorContextStore } from "@/stores/tutor";
 
@@ -127,6 +128,7 @@ const sessionPaused = ref(false);
 let timer: ReturnType<typeof setInterval> | null = null;
 let sessionId: number | null = null;
 let classroomPoll: ReturnType<typeof setInterval> | null = null;
+let classroomPollAttempts = 0;
 let resourcePoll: ReturnType<typeof setInterval> | null = null;
 
 const enableClassroom = import.meta.env.VITE_ENABLE_CLASSROOM !== "false";
@@ -365,7 +367,7 @@ function hasLegacyVideoResource(items: ResourceItem[]) {
   return items.some((resource) => resource.resource_type === "video" && !getResourceVideoUrl(resource));
 }
 
-function hasMissingGeneratedResources(items: ResourceItem[]) {
+function missingGeneratedResourceTypes(items: ResourceItem[]) {
   const availableTypes = new Set<string>();
   items.forEach((resource) => {
     if (resource.resource_type === "video") {
@@ -374,7 +376,7 @@ function hasMissingGeneratedResources(items: ResourceItem[]) {
     }
     availableTypes.add(resource.resource_type);
   });
-  return resourceTabs.value.some((tab) => !availableTypes.has(tab.key));
+  return findMissingResourceTypes(resourceTabs.value, [...availableTypes], ["reinforcement"]);
 }
 
 function updateCompleted(stage: StudyStage) {
@@ -424,10 +426,10 @@ async function refreshGeneratedResources() {
   );
   resourceFilter.value = result.data.data?.resource_filter || null;
   resources.value = orderResourcesByPlan(result.data.data?.resources || [], node.value?.resource_plan || []);
+  syncSavedClassroomUrl();
   if (activeStage.value === "assessment" && !quizQuestions.value.length) {
     quizQuestions.value = extractQuiz();
   }
-  syncSavedClassroomUrl();
   return resources.value;
 }
 
@@ -438,6 +440,12 @@ function startResourcePoll() {
     try {
       const status = await getGenerationStatus(node.value.knowledge_node_id, courseId.value);
       resourceStatus.value = status.data.data || null;
+
+      if (shouldCancelResourcePoll(resourceStatus.value?.status)) {
+        clearResourcePoll();
+        resourcesLoading.value = false;
+        return;
+      }
 
       if (resourceStatus.value?.status === "stale") {
         await retryResourceGeneration(false);
@@ -506,13 +514,32 @@ async function fetchResources() {
   resourceErrorMessage.value = "";
   try {
     const existingResources = await refreshGeneratedResources();
+    let backendStatus: GenerationStatus | null = null;
+    try {
+      const status = await getGenerationStatus(node.value.knowledge_node_id, courseId.value);
+      backendStatus = status.data.data || null;
+    } catch {
+      backendStatus = null;
+    }
+    const hasLegacyVideo = hasLegacyVideoResource(existingResources);
+    const missingResourceTypes = missingGeneratedResourceTypes(existingResources);
+    const needsRegeneration = shouldRegenerateResources({
+      hasLegacyVideo,
+      missingResourceTypes,
+      backendStatus: backendStatus?.status,
+      staleResourceTypes: backendStatus?.stale_resource_types,
+    });
     if (existingResources.length) {
-      const hasLegacyVideo = hasLegacyVideoResource(existingResources);
-      const hasMissingResources = hasMissingGeneratedResources(existingResources);
-      if (!hasLegacyVideo && !hasMissingResources) {
+      if (!needsRegeneration) {
         return;
       }
-      message.info(hasLegacyVideo ? "检测到旧版视频脚本，正在重新生成可播放视频" : "检测到视频等学习资源缺失，正在补齐生成");
+      message.info(
+        hasLegacyVideo
+          ? "检测到旧版视频脚本，正在重新生成可播放视频"
+          : missingResourceTypes.length
+            ? "检测到视频等学习资源缺失，正在补齐生成"
+            : "检测到学习画像已更新，正在按新画像重新生成资源",
+      );
     }
     await retryResourceGeneration(false);
   } catch {
@@ -600,8 +627,17 @@ async function applyClassroomRunResult(result: ClassroomRunResponse): Promise<bo
 
 function startClassroomStatusPoll(run: ClassroomRunResponse) {
   clearClassroomPoll();
+  classroomPollAttempts = 0;
   const pollInterval = Math.max(1000, run.poll_interval_ms || 3000);
   classroomPoll = setInterval(async () => {
+    classroomPollAttempts += 1;
+    if (hasPollingExhausted(classroomPollAttempts, 120)) {
+      clearClassroomPoll();
+      classroomError.value = true;
+      classroomLoading.value = false;
+      classroomStatus.value = "课堂生成超时，请稍后重试";
+      return;
+    }
     try {
       const status = await getPersonalizedClassroomStatus(run.run_id);
       await applyClassroomRunResult(status);
@@ -704,9 +740,9 @@ function advanceStage() {
   if (!next) {
     if (evaluation.value?.passed) goBack();
     return;
+  }
   if (next === "assessment") quizQuestions.value = extractQuiz();
   activeStage.value = next as StudyStage;
-  }
 }
 
 function handleCodeSubmit(result: CodePracticeResult) {
@@ -810,12 +846,12 @@ onMounted(async () => {
     const found = currentPath.value
       ? currentPath.value.nodes.find((item) => item.id === nodeId.value)
       : null;
+    if (found) {
       if (isLockedLearningNode(found)) {
         message.warning("该学习节点尚未解锁，请先完成前置节点");
         router.replace(`/learning/${courseId.value}`);
         return;
       }
-    if (found) {
       node.value = found;
       tutorContextStore.setActiveNodeContext({
         courseId: courseId.value,

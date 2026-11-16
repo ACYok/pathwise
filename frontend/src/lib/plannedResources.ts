@@ -55,6 +55,17 @@ export function buildNodeResourceTabs<T extends PlannedResourceTab>(
   ];
 }
 
+export function findMissingResourceTypes<T extends PlannedResourceTab>(
+  tabs: T[],
+  availableTypes: string[],
+  ignoredTypes: string[] = [],
+): string[] {
+  const available = new Set(availableTypes);
+  return tabs
+    .map((tab) => tab.key)
+    .filter((key) => !ignoredTypes.includes(key) && !available.has(key));
+}
+
 export function orderResourcesByPlan<T extends PlannedResourceItem>(items: T[], resourcePlan?: string[] | null): T[] {
   const plan = normalizedPlan(resourcePlan);
   if (!plan.length) return items;

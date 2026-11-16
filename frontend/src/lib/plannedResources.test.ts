@@ -3,6 +3,7 @@ import {
   buildNodeResourceTabs,
   buildPlannedResourceTabs,
   buildResourcePreferenceRows,
+  findMissingResourceTypes,
   firstNodeResourceTab,
   orderResourcesByPlan,
 } from "./plannedResources";
@@ -98,5 +99,12 @@ describe("planned resources", () => {
     ]);
     expect(rows[0].reason).toContain("Ranked #1");
     expect(rows[4].reason).toContain("Skipped");
+  });
+
+  it("ignores virtual reinforcement tab when checking missing generated resources", () => {
+    const nodeTabs = [{ key: "doc" }, { key: "reinforcement" }];
+
+    expect(findMissingResourceTypes(nodeTabs, ["doc"], ["reinforcement"])).toEqual([]);
+    expect(findMissingResourceTypes(nodeTabs, ["doc"])).toEqual(["reinforcement"]);
   });
 });

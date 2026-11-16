@@ -79,6 +79,7 @@ export interface GenerationStatus {
   tasks?: Record<string, string>;
   task_errors?: Record<string, string | null>;
   stale_tasks?: string[];
+  stale_resource_types?: string[];
   message?: string;
 }
 

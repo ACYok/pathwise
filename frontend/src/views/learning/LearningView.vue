@@ -41,6 +41,7 @@ import { buildRecommendedLearningActions, type RecommendedLearningAction } from 
 import { buildLearningPathRoute, type LearningPathRouteNode } from "@/lib/learningPathGraph";
 import { buildNodeStudyLocation, isCompletedLearningNode } from "@/lib/learningNodeMode";
 import { getProfileCompletionGate } from "@/lib/profileCompletionGate";
+import { isPathRequestFailure } from "@/lib/learningPathLoad";
 import { useCourseStore } from "@/stores/course";
 
 const route = useRoute();
@@ -54,6 +55,7 @@ const graph = ref<GraphData>({ nodes: [], edges: [] });
 const assessment = ref<CourseAssessmentResult | null>(null);
 const profileDashboard = ref<ProfileDashboardData | null>(null);
 const profileChecked = ref(false);
+const pathLoadFailed = ref(false);
 const loading = ref(false);
 const adjusting = ref(false);
 const masterySelfAssessmentVisible = ref(false);
@@ -267,6 +269,7 @@ async function fetchAll() {
   }
   loading.value = true;
   profileChecked.value = false;
+  pathLoadFailed.value = false;
   try {
     const [pathRes, progressRes, graphRes, assessmentRes, profileRes] = await Promise.all([
       getCurrentPath(courseId.value).catch(() => null),
@@ -275,6 +278,7 @@ async function fetchAll() {
       getCourseAssessment(courseId.value).catch(() => null),
       getProfileDashboard(courseId.value).catch(() => null),
     ]);
+    pathLoadFailed.value = isPathRequestFailure(pathRes);
     path.value = pathRes?.data?.code === 0 ? pathRes.data.data : null;
     progress.value = progressRes?.data?.code === 0 ? progressRes.data.data : null;
     if (graphRes?.data?.code === 0 && graphRes.data.data) graph.value = graphRes.data.data;
@@ -661,6 +665,13 @@ onMounted(async () => {
         </div>
         <button class="regenerate" @click="regeneratePath"><EditOutlined />重新规划路径</button>
       </template>
+
+      <section v-else-if="!loading && pathLoadFailed" class="empty-path surface">
+        <ReloadOutlined />
+        <h2>学习路径加载失败</h2>
+        <p>网络或服务暂时不可用，现有学习进度会保留，请重新加载。</p>
+        <a-button type="primary" size="large" :loading="loading" @click="fetchAll">重新加载</a-button>
+      </section>
 
       <section v-else-if="!loading" class="empty-path surface">
         <ApartmentOutlined />

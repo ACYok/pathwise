@@ -275,7 +275,7 @@ function handleUserMenuClick({ key }: { key: string }) {
             <Suspense>
               <template #default>
                 <keep-alive :include="['ProfileChatView']">
-                  <component :is="Component" />
+                  <component :is="Component" :key="$route.fullPath" />
                 </keep-alive>
               </template>
               <template #fallback>
