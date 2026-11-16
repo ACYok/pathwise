@@ -1,6 +1,6 @@
 """学习路径相关 ORM 模型。"""
 
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, func, inspect, text
+from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, UniqueConstraint, func, inspect, text
 from sqlalchemy.engine import Engine
 
 from app.core.database import Base
@@ -105,6 +105,9 @@ class LearningPathNode(Base):
 
 class LearningPathBranch(Base):
     __tablename__ = "learning_path_branch"
+    __table_args__ = (
+        UniqueConstraint("node_id", name="uq_learning_path_branch_node"),
+    )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     node_id = Column(Integer, ForeignKey("learning_path_node.id"), nullable=False, index=True)

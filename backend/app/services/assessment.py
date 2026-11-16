@@ -8,8 +8,8 @@ from datetime import datetime, timezone
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from app.agents.base import AgentInput
 
+from app.agents.base import AgentInput
 from app.agents.evaluator import (
     CourseAssessmentAgent,
     NodeEvaluationAgent,
@@ -29,6 +29,7 @@ def _run_noncritical_side_effect(db: Session, label: str, action):
     except Exception as exc:
         db.rollback()
         logger.warning("%s failed (non-critical): %s", label, exc)
+
 
 def _load_published_quiz_questions(
     db: Session, knowledge_node_id: str, course_id: int, user_id: int | None = None
@@ -132,7 +133,6 @@ def _verify_quiz_results(
 
 
 
-
 def _build_completed_branch_evaluation_result(
     db: Session,
     user_id: int,
@@ -206,10 +206,10 @@ def evaluate_node_with_llm(
 
     if node.status != "active":
         return {"error": f"节点状态为 {node.status}，无法评价", "status": "invalid_status"}
+
     quiz_results, quiz_error = _verify_quiz_results(db, node, path.course_id, user_id, quiz_results)
     if quiz_error:
         return quiz_error
-
 
     # 查画像
     profile = db.execute(
@@ -294,23 +294,7 @@ def evaluate_node_with_llm(
 
     else:
         # 不通过 → 创建补强分支，只存评估数据，补强内容在进入副本时生成
-        reason_json = json.dumps({
-            "weak_points": eval_data.get("weak_points", []),
-            "recommendation": eval_data.get("recommendation", ""),
-            "rounds": [{
-                "round": 1,
-                "score": eval_data.get("score"),
-                "weak_points": eval_data.get("weak_points", []),
-                "recommendation": eval_data.get("recommendation", ""),
-            }],
-        }, ensure_ascii=False)
-
-        branch = LearningPathBranch(
-            node_id=node.id,
-            reason=reason_json,
-            status="pending",
-        )
-        db.add(branch)
+        branch = _get_or_create_pending_branch(db, node, eval_data)
         node.status = "branching"
         db.commit()
 
@@ -324,12 +308,12 @@ def evaluate_node_with_llm(
                 "node_name": node_name,
             },
         )
+
         _run_noncritical_side_effect(
             db,
             "Weak point profile update",
             lambda: _incremental_add_weak_points(db, user_id, eval_data),
         )
-
 
         return {
             "node_id": node_id,
@@ -377,10 +361,10 @@ def evaluate_branch_with_llm(
         if branch.status == "completed" and node.status in ("passed", "completed", "branch_passed"):
             return _build_completed_branch_evaluation_result(db, user_id, path, node, branch)
         return {"error": f"分支状态为 {branch.status}，无法继续评估", "status": "invalid_status"}
+
     quiz_results, quiz_error = _verify_quiz_results(db, node, path.course_id, user_id, quiz_results)
     if quiz_error:
         return quiz_error
-
 
     _mark_node_branching_for_pending_branch(node)
     db.flush()
@@ -513,12 +497,12 @@ def evaluate_branch_with_llm(
                 "round": len(rounds),
             },
         )
+
         _run_noncritical_side_effect(
             db,
             "Weak point profile update after branch evaluation",
             lambda: _incremental_add_weak_points(db, user_id, eval_data),
         )
-
 
         return {
             "node_id": node.id,
@@ -857,6 +841,7 @@ def _record_mastery_after_eval(
         db.rollback()
         logger.warning("Mastery update failed (non-critical): %s", exc)
 
+
 def _incremental_add_weak_points(
     db: Session,
     user_id: int,
@@ -885,7 +870,6 @@ def _incremental_add_weak_points(
 
     profile.weak_points = "\n".join(part for part in [existing, *additions] if part)
     db.commit()
-
 
 def _incremental_update_profile(
     db: Session,
@@ -917,6 +901,75 @@ def _incremental_update_profile(
             profile.weak_points = weak_points
 
     db.commit()
+
+
+def _append_branch_round(branch: LearningPathBranch, eval_data: dict) -> LearningPathBranch:
+    existing_reason = _safe_json_loads(branch.reason, {})
+    rounds = existing_reason.get("rounds", []) if isinstance(existing_reason, dict) else []
+    if not isinstance(rounds, list):
+        rounds = []
+    rounds.append({
+        "round": len(rounds) + 1,
+        "score": eval_data.get("score"),
+        "weak_points": eval_data.get("weak_points", []),
+        "recommendation": eval_data.get("recommendation", ""),
+    })
+    branch.reason = json.dumps({
+        "weak_points": eval_data.get("weak_points", []),
+        "recommendation": eval_data.get("recommendation", ""),
+        "rounds": rounds,
+    }, ensure_ascii=False)
+    return branch
+
+
+def _get_or_create_pending_branch(
+    db: Session,
+    node: LearningPathNode,
+    eval_data: dict,
+) -> LearningPathBranch:
+    """复用一个节点已有的待评估分支，避免重复建副本。"""
+    branch = db.execute(
+        select(LearningPathBranch)
+        .where(
+            LearningPathBranch.node_id == node.id,
+            LearningPathBranch.status == "pending",
+        )
+        .order_by(LearningPathBranch.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+    if branch:
+        return _append_branch_round(branch, eval_data)
+
+    branch = LearningPathBranch(
+        node_id=node.id,
+        reason=json.dumps({
+            "weak_points": eval_data.get("weak_points", []),
+            "recommendation": eval_data.get("recommendation", ""),
+            "rounds": [{
+                "round": 1,
+                "score": eval_data.get("score"),
+                "weak_points": eval_data.get("weak_points", []),
+                "recommendation": eval_data.get("recommendation", ""),
+            }],
+        }, ensure_ascii=False),
+        status="pending",
+    )
+    db.add(branch)
+    try:
+        with db.begin_nested():
+            db.flush()
+    except IntegrityError:
+        branch = db.execute(
+            select(LearningPathBranch)
+            .where(LearningPathBranch.node_id == node.id)
+            .limit(1)
+        ).scalar_one_or_none()
+        if branch is None:
+            raise
+        branch.status = "pending"
+        return _append_branch_round(branch, eval_data)
+    return branch
 
 
 def _safe_json_loads(raw: str | None, fallback):
