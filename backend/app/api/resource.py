@@ -126,10 +126,8 @@ def get_resource_item(
 ):
     """\u6309 ID \u83b7\u53d6\u5355\u4e2a\u8d44\u6e90\u8be6\u60c5\u3002"""
     user = auth_service.get_current_user(cred.credentials, db)
-    item = resource_service.get_resource_by_id(db, resource_id)
+    item = resource_service.get_resource_by_id(db, resource_id, user.id)
     if not item:
-        raise HTTPException(status_code=404, detail="\u8d44\u6e90\u4e0d\u5b58\u5728")
-    if item.get("user_id") is not None and item.get("user_id") != user.id:
         raise HTTPException(status_code=404, detail="\u8d44\u6e90\u4e0d\u5b58\u5728")
     item["learning_state"] = resource_service.get_resource_learning_state(db, user.id, resource_id)
     return ApiResponse(data=item)

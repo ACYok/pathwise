@@ -80,7 +80,10 @@ def get_node(
     from app.models.resource import ResourceItem
 
     detail["resource_count"] = db.execute(
-        select(func.count(ResourceItem.id)).where(ResourceItem.knowledge_node_id == node_id)
+        select(func.count(ResourceItem.id)).where(
+            ResourceItem.knowledge_node_id == node_id,
+            ResourceItem.user_id == user.id,
+        )
     ).scalar() or 0
 
     detail.update(kg_service.get_node_learning_snapshot(db, user.id, node_id))

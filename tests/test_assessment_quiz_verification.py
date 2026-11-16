@@ -35,6 +35,7 @@ def _seed_path(db: Session, status: str = "active", knowledge_node_id: str = "li
 
 def _add_quiz(db: Session, knowledge_node_id: str, questions: list[dict]):
     db.add(ResourceItem(
+        user_id=9,
         knowledge_node_id=knowledge_node_id,
         course_id=2,
         resource_type="quiz",

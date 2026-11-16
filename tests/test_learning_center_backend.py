@@ -871,6 +871,7 @@ def test_branch_evaluation_allows_pending_branch_when_source_node_already_passed
         branch = LearningPathBranch(node_id=node.id, status="pending", reason='{"weak_points":["review"]}')
         db.add(branch)
         db.add(ResourceItem(
+            user_id=9,
             knowledge_node_id=node.knowledge_node_id,
             course_id=2,
             resource_type="quiz",
@@ -938,6 +939,7 @@ def test_passed_branch_evaluation_survives_noncritical_profile_update_failure():
         branch = LearningPathBranch(node_id=node.id, status="pending", reason='{"weak_points":["review"]}')
         db.add(branch)
         db.add(ResourceItem(
+            user_id=9,
             knowledge_node_id=node.knowledge_node_id,
             course_id=2,
             resource_type="quiz",
@@ -1052,6 +1054,7 @@ def test_failed_branch_evaluation_keeps_pending_branch_node_branching():
         branch = LearningPathBranch(node_id=node.id, status="pending", reason='{"weak_points":["review"]}')
         db.add(branch)
         db.add(ResourceItem(
+            user_id=9,
             knowledge_node_id=node.knowledge_node_id,
             course_id=2,
             resource_type="quiz",

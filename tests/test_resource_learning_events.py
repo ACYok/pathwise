@@ -25,6 +25,7 @@ def test_record_resource_completion_creates_learning_event_and_feedback_timeline
     with Session(engine) as db:
         resource = ResourceItem(
             id=11,
+            user_id=7,
             knowledge_node_id="linear-regression",
             course_id=2,
             resource_type="video",

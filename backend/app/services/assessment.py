@@ -5,7 +5,7 @@ import json
 import logging
 from datetime import datetime, timezone
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -34,9 +34,8 @@ def _run_noncritical_side_effect(db: Session, label: str, action):
 def _load_published_quiz_questions(
     db: Session, knowledge_node_id: str, course_id: int, user_id: int | None = None
 ) -> list[dict]:
-    owner_filter = []
-    if user_id is not None:
-        owner_filter.append(or_(ResourceItem.user_id == user_id, ResourceItem.user_id.is_(None)))
+    # 用户态严格按归属取题库；user_id=None 仅供内部/迁移调用（不加归属过滤）
+    owner_filter = [ResourceItem.user_id == user_id] if user_id is not None else []
     item = db.execute(
         select(ResourceItem)
         .where(
@@ -602,8 +601,9 @@ def generate_branch_content(db: Session, branch_id: int, user_id: int | None = N
     if not content:
         return {"error": "内容生成失败", "status": "generation_error"}
 
-    # 存储为 ResourceItem
+    # 存储为 ResourceItem（归属当前用户，user_id=None 仅限内部调用）
     resource = ResourceItem(
+        user_id=user_id,
         knowledge_node_id=node.knowledge_node_id,
         course_id=path.course_id,
         resource_type="doc",

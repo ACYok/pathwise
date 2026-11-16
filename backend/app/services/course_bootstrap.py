@@ -6,7 +6,7 @@
 
 import secrets
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -15,6 +15,7 @@ from app.models.assessment import CourseLearningAssessment
 from app.models.course_enrollment import StudentCourseEnrollment
 from app.models.learning_path import LearningPath, StudentCourseProgress
 from app.models.mastery import StudentKnowledgeMastery
+from app.models.resource import ResourceItem
 from app.models.student_profile import Course
 from app.models.study_session import StudySession
 from app.models.user import User
@@ -63,8 +64,24 @@ def bootstrap_multi_course(db: Session) -> dict:
     # 4. 从学习类业务表收集 (user_id, course_id) 去重写入选课记录
     result["enrollments_created"] = _backfill_enrollments(db)
 
+    # 5. 归档历史无归属（user_id IS NULL）的生成资源，用户态查询严格按用户隔离
+    result["archived_legacy_resources"] = _archive_legacy_null_owner_resources(db)
+
     db.commit()
     return result
+
+
+def _archive_legacy_null_owner_resources(db: Session) -> int:
+    """把无归属且未归档的生成资源置为 archived，返回本次归档数量（幂等，第二次为 0）。"""
+    items = db.execute(
+        select(ResourceItem).where(
+            ResourceItem.user_id.is_(None),
+            or_(ResourceItem.status.is_(None), ResourceItem.status != "archived"),
+        )
+    ).scalars().all()
+    for item in items:
+        item.status = "archived"
+    return len(items)
 
 
 def _mark_configured_admins(db: Session) -> int:

@@ -6,7 +6,7 @@ import json
 import re
 from typing import Iterable
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.learning_path import LearningPathNode
@@ -251,8 +251,8 @@ def _collect_multimodal_cards(
 
     stmt = select(ResourceItem).where(
         ResourceItem.course_id == course_id,
+        ResourceItem.user_id == user_id,
         ResourceItem.status == "published",
-        or_(ResourceItem.user_id == user_id, ResourceItem.user_id.is_(None)),
     )
     if knowledge_node_id:
         stmt = stmt.where(ResourceItem.knowledge_node_id == knowledge_node_id)

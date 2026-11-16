@@ -44,6 +44,7 @@ def test_failed_evaluation_reuses_existing_pending_branch():
             }),
         ))
         db.add(ResourceItem(
+            user_id=9,
             knowledge_node_id="gradient-descent",
             course_id=2,
             resource_type="quiz",

@@ -127,7 +127,8 @@ def _is_playable_video_content(content: str | None) -> bool:
     )
 
 
-def _resource_owner_filters(model, user_id: int | None):
+def _resource_owner_filters(model: type, user_id: int | None) -> list:
+    """用户态资源查询严格按归属过滤；user_id=None 仅供内部/迁移调用（不带归属过滤）。"""
     if user_id is None:
         return []
     return [model.user_id == user_id]
@@ -1383,8 +1384,8 @@ def list_user_path_resources(
     return {"total": total, "page": page, "page_size": page_size, "items": items}
 
 
-def get_resource_by_id(db: Session, resource_id: int) -> dict | None:
-    """Return one generated resource by id."""
+def get_resource_by_id(db: Session, resource_id: int, user_id: int) -> dict | None:
+    """按 id 获取当前用户名下的单个已发布资源（严格归属隔离）。"""
     from app.models.knowledge_point import CourseKnowledgePoint
     from sqlalchemy import and_
 
@@ -1395,7 +1396,11 @@ def get_resource_by_id(db: Session, resource_id: int) -> dict | None:
                 CourseKnowledgePoint.neo4j_node_id == ResourceItem.knowledge_node_id,
                 CourseKnowledgePoint.course_id == ResourceItem.course_id,
             )
-        ).where(ResourceItem.id == resource_id, ResourceItem.status == "published")
+        ).where(
+            ResourceItem.id == resource_id,
+            ResourceItem.user_id == user_id,
+            ResourceItem.status == "published",
+        )
     ).first()
 
     if not row:
@@ -1495,7 +1500,7 @@ def record_resource_learning_event(
     if (
         not resource
         or resource.status not in {"published", "completed"}
-        or (resource.user_id is not None and resource.user_id != user_id)
+        or resource.user_id != user_id
     ):
         return {"error": "Resource not found", "status": "not_found"}
 

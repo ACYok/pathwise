@@ -33,6 +33,7 @@ def _seed_path(db: Session, status: str = "active"):
     )
     db.add(node)
     db.add(ResourceItem(
+        user_id=9,
         knowledge_node_id="gradient-descent",
         course_id=2,
         resource_type="quiz",
