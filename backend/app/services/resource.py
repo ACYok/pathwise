@@ -293,6 +293,7 @@ def _missing_resource_types(
     candidates = _normalize_resource_types(allowed_resource_types) or list(AGENT_CLASSES.keys())
     return [resource_type for resource_type in candidates if resource_type not in published]
 
+
 def _current_profile_version(db: Session, user_id: int | None) -> int | None:
     if user_id is None:
         return None
@@ -358,7 +359,6 @@ def _profile_stale_resource_types(
         if version is not None and version < current_version:
             stale_types.append(resource_type)
     return stale_types
-
 
 
 def _is_stale_resource_task(task: ResourceTask, now: datetime | None = None) -> bool:
@@ -450,6 +450,8 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
         db.commit()
 
         chunk_results = search_knowledge(db, node_name, course_id=course_id, top_k=5)
+        if not chunk_results:
+            raise RuntimeError("知识库未检索到与当前节点相关的教材内容，已停止资源生成")
         chunk_context = "\n\n".join(
             [f"---\n{c.get('content', '')}" for c in chunk_results]
         )
@@ -470,30 +472,51 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
                 context={"knowledge_node_id": knowledge_node_id, "course_id": course_id},
             )
             try:
-                result = await agent.run(agent_input)
-                quality_report = {}
-                if result.status.value != "error":
-                    data = result.data or {}
+                result = None
+                last_error = None
+                for attempt in range(1, 4):
                     try:
-                        quality_report = await evaluate_resource_quality(
-                            resource_type=res_type,
-                            title=data.get("title", f"{node_name} {res_type}"),
-                            content=data.get("content", ""),
-                            source_model=data.get("source_model", "deepseek-chat"),
-                            knowledge_node_id=knowledge_node_id,
-                            node_name=node_name,
-                            category=category,
-                            description=description,
-                            chunk_context=chunk_context,
-                            profile_context=profile_context,
-                        )
-                    except Exception as quality_error:
-                        logger.warning(
-                            "Resource quality evaluation failed for %s/%s: %s",
-                            knowledge_node_id,
-                            res_type,
-                            quality_error,
-                        )
+                        result = await agent.run(agent_input)
+                    except Exception as exc:
+                        result = None
+                        last_error = str(exc)
+                    if result is not None and result.status.value != "error":
+                        break
+                    if result is not None:
+                        last_error = result.error or "Unknown error"
+                    logger.warning(
+                        "Resource generation attempt %s/3 failed for %s: %s",
+                        attempt,
+                        res_type,
+                        last_error,
+                    )
+                    result = None
+
+                if result is None:
+                    return res_type, task, None, {}, last_error or "Resource generation failed"
+
+                quality_report = {}
+                data = result.data or {}
+                try:
+                    quality_report = await evaluate_resource_quality(
+                        resource_type=res_type,
+                        title=data.get("title", f"{node_name} {res_type}"),
+                        content=data.get("content", ""),
+                        source_model=data.get("source_model", "deepseek-chat"),
+                        knowledge_node_id=knowledge_node_id,
+                        node_name=node_name,
+                        category=category,
+                        description=description,
+                        chunk_context=chunk_context,
+                        profile_context=profile_context,
+                    )
+                except Exception as quality_error:
+                    logger.warning(
+                        "Resource quality evaluation failed for %s/%s: %s",
+                        knowledge_node_id,
+                        res_type,
+                        quality_error,
+                    )
                 return res_type, task, result, quality_report, None
             except Exception as e:
                 return res_type, task, None, {}, e
@@ -508,6 +531,16 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
             if result.status.value == "error":
                 task.status = "error"
                 task.error_msg = result.error or "Unknown error"
+                db.flush()
+                return
+
+            quality_evaluation = quality_report.get("quality_evaluation") if isinstance(quality_report, dict) else {}
+            if isinstance(quality_evaluation, dict) and quality_evaluation.get("verdict") == "fail":
+                task.status = "error"
+                task.error_msg = (
+                    f"Resource quality check failed: score "
+                    f"{quality_report.get('quality_score', 0)}, verdict fail"
+                )
                 db.flush()
                 return
 
@@ -545,7 +578,7 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
                 file_path=data.get("file_path"),
                 metadata_json=metadata_dict or None,
                 status="published",
-                version=1,
+                version=next_version,
                 source_model=data.get("source_model", "deepseek-chat"),
             )
             db.add(item_obj)
@@ -602,6 +635,7 @@ def trigger_resource_generation(
     ).scalars().all()
     missing_resource_types = _missing_resource_types(
         db, knowledge_node_id, course_id, user_id, planned_resource_types
+    )
     stale_resource_types = _profile_stale_resource_types(
         db, knowledge_node_id, course_id, user_id, planned_resource_types
     )
@@ -610,7 +644,6 @@ def trigger_resource_generation(
         for resource_type in planned_resource_types
         if resource_type in missing_resource_types or resource_type in stale_resource_types
     ]
-    )
     legacy_video_items = (
         _legacy_video_items(db, knowledge_node_id, course_id, user_id)
         if "video" in planned_resource_types
@@ -1392,6 +1425,7 @@ def get_generation_status(db: Session, knowledge_node_id: str, course_id: int, u
         for t in tasks
         if t.status == "error" and t.error_msg
     }
+    stale_tasks = [t.resource_type for t in tasks if _is_stale_resource_task(t)]
     stale_task_types = set(stale_tasks)
     has_active_task = any(
         t.status in {"pending", "running"} and t.resource_type not in stale_task_types
@@ -1400,10 +1434,10 @@ def get_generation_status(db: Session, knowledge_node_id: str, course_id: int, u
     stale_resource_types = _profile_stale_resource_types(
         db, knowledge_node_id, course_id, user_id, planned_resource_types
     )
-    stale_tasks = [t.resource_type for t in tasks if _is_stale_resource_task(t)]
     all_completed = all(s == "completed" for s in statuses.values())
     has_error = any(s == "error" for s in statuses.values())
     has_stale_task = bool(stale_tasks)
+
     if all_completed and stale_resource_types:
         status = "stale"
     elif all_completed:
@@ -1417,14 +1451,13 @@ def get_generation_status(db: Session, knowledge_node_id: str, course_id: int, u
     else:
         status = "generating"
 
-
     return {
         "knowledge_node_id": knowledge_node_id,
-        "status": "completed" if all_completed else ("error" if has_error else ("stale" if has_stale_task else "generating")),
+        "status": status,
         "tasks": statuses,
         "task_errors": task_errors,
-        "stale_resource_types": stale_resource_types,
         "stale_tasks": stale_tasks,
+        "stale_resource_types": stale_resource_types,
     }
 
 
