@@ -1,15 +1,18 @@
 import logging
 import threading
 
-from fastapi import APIRouter, Depends, Query, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal, get_db
+from app.models.course_material import CourseMaterial
+from app.models.knowledge_point import CourseKnowledgePoint
 from app.schemas.auth import ApiResponse
 from app.services import auth as auth_service
 from app.services import knowledge as knowledge_service
+from app.services.course_access import require_course_access
 
 router = APIRouter(prefix="/api/knowledge", tags=["知识库"])
 security = HTTPBearer()
@@ -23,7 +26,8 @@ def upload_material(
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    auth_service.get_current_user(cred.credentials, db)
+    user = auth_service.get_current_user(cred.credentials, db)
+    require_course_access(db, user.id, course_id, write=True)
     if not file.filename:
         return ApiResponse(code=-1, message="文件名为空")
     content = file.file.read()
@@ -51,7 +55,6 @@ def _process_background(material_id: int):
     except Exception as e:
         logger.error(f"Material {material_id} processing failed: {e}", exc_info=True)
         try:
-            from app.models.course_material import CourseMaterial
             material = db.get(CourseMaterial, material_id)
             if material and material.status not in ("completed", "failed"):
                 material.status = "failed"
@@ -70,7 +73,10 @@ def search(
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    auth_service.get_current_user(cred.credentials, db)
+    user = auth_service.get_current_user(cred.credentials, db)
+    if course_id <= 0:
+        return ApiResponse(data=[])
+    require_course_access(db, user.id, course_id)
     results = knowledge_service.search_knowledge(db, q, course_id=course_id, top_k=top_k)
     return ApiResponse(data=results)
 
@@ -81,7 +87,10 @@ def list_materials(
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    auth_service.get_current_user(cred.credentials, db)
+    user = auth_service.get_current_user(cred.credentials, db)
+    if course_id <= 0:
+        return ApiResponse(data=[])
+    require_course_access(db, user.id, course_id)
     results = knowledge_service.list_materials(db, course_id=course_id)
     return ApiResponse(data=results)
 
@@ -93,7 +102,8 @@ def list_knowledge_points(
     db: Session = Depends(get_db),
 ):
     """获取知识点树（按章节分组）。"""
-    auth_service.get_current_user(cred.credentials, db)
+    user = auth_service.get_current_user(cred.credentials, db)
+    require_course_access(db, user.id, course_id)
     results = knowledge_service.list_knowledge_points(db, course_id)
     return ApiResponse(data=results)
 
@@ -105,7 +115,11 @@ def delete_material(
     db: Session = Depends(get_db),
 ):
     """删除教材及其关联的 chunk、向量、知识点。"""
-    auth_service.get_current_user(cred.credentials, db)
+    user = auth_service.get_current_user(cred.credentials, db)
+    material = db.get(CourseMaterial, material_id)
+    if material is None:
+        raise HTTPException(status_code=404, detail="教材不存在")
+    require_course_access(db, user.id, material.course_id, write=True)
     knowledge_service.delete_material(db, material_id)
     return ApiResponse(data={"status": "ok"})
 
@@ -117,7 +131,11 @@ def get_knowledge_point(
     db: Session = Depends(get_db),
 ):
     """获取知识点详情。"""
-    auth_service.get_current_user(cred.credentials, db)
+    user = auth_service.get_current_user(cred.credentials, db)
+    kp = db.get(CourseKnowledgePoint, point_id)
+    if kp is None:
+        return ApiResponse(code=404, message="知识点不存在")
+    require_course_access(db, user.id, kp.course_id)
     result = knowledge_service.get_knowledge_point(db, point_id)
     if not result:
         return ApiResponse(code=404, message="知识点不存在")
@@ -131,8 +149,8 @@ def extract_knowledge_points(
     db: Session = Depends(get_db),
 ):
     """对已完成的教材手动触发知识点提取。"""
-    auth_service.get_current_user(cred.credentials, db)
-    from app.models.course_material import CourseMaterial
+    user = auth_service.get_current_user(cred.credentials, db)
+    require_course_access(db, user.id, course_id, write=True)
 
     materials = db.execute(
         select(CourseMaterial).where(
@@ -143,7 +161,6 @@ def extract_knowledge_points(
 
     count = 0
     for m in materials:
-        from app.models.knowledge_point import CourseKnowledgePoint
         existing = db.execute(
             select(CourseKnowledgePoint).where(CourseKnowledgePoint.material_id == m.id)
         ).scalars().first()

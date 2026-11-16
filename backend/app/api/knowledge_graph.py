@@ -11,6 +11,7 @@ from app.schemas.auth import ApiResponse
 from app.schemas.knowledge_graph import BuildGraphRequest
 from app.services import auth as auth_service
 from app.services import knowledge_graph as kg_service
+from app.services.course_access import require_course_access
 
 router = APIRouter(prefix="/api/knowledge-graph", tags=["knowledge-graph"])
 security = HTTPBearer()
@@ -50,6 +51,7 @@ def get_graph(
     db: Session = Depends(get_db),
 ):
     user = auth_service.get_current_user(cred.credentials, db)
+    require_course_access(db, user.id, course_id)
     data = kg_service.get_graph_data(
         course_id,
         db=db,
@@ -70,6 +72,11 @@ def get_node(
     if not detail:
         raise HTTPException(status_code=404, detail="Knowledge node not found")
 
+    node_course_id = detail.get("course_id")
+    if node_course_id is None:
+        raise HTTPException(status_code=404, detail="Knowledge node not found")
+    require_course_access(db, user.id, node_course_id)
+
     from app.models.resource import ResourceItem
 
     detail["resource_count"] = db.execute(
@@ -87,7 +94,8 @@ def build_graph(
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    auth_service.get_current_user(cred.credentials, db)
+    user = auth_service.get_current_user(cred.credentials, db)
+    require_course_access(db, user.id, req.course_id, write=True)
 
     ok, msg = kg_service.check_prerequisites(db, req.course_id)
     if not ok:
@@ -110,6 +118,7 @@ def delete_graph(
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    auth_service.get_current_user(cred.credentials, db)
+    user = auth_service.get_current_user(cred.credentials, db)
+    require_course_access(db, user.id, course_id, write=True)
     kg_service.delete_graph(course_id)
     return ApiResponse(data={"status": "deleted"})

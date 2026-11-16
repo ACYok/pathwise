@@ -28,21 +28,19 @@ def ensure_storage():
 
 def save_material(db: Session, course_id: int, file_name: str, file_content: bytes) -> dict:
     """保存上传文件并创建材料记录（快速，立即返回）。
-    如果课程不存在则自动创建。"""
+
+    课程必须已存在（由课程服务创建），否则抛 ValueError，防止绕过课程权限建课。
+    """
+    from app.models.student_profile import Course as CourseModel
+
+    course = db.get(CourseModel, course_id)
+    if not course:
+        raise ValueError("课程不存在")
+
     ensure_storage()
     file_path = os.path.join(MATERIALS_DIR, f"{uuid.uuid4().hex}_{file_name}")
     with open(file_path, "wb") as f:
         f.write(file_content)
-
-    # 自动创建课程（如果不存在）
-    from app.models.student_profile import Course as CourseModel
-    course = db.get(CourseModel, course_id)
-    if not course:
-        # 从文件名推断课程名
-        inferred_name = file_name.rsplit(".", 1)[0][:50] or f"课程{course_id}"
-        course = CourseModel(id=course_id, name=inferred_name, status="active")
-        db.add(course)
-        db.flush()
 
     kb = db.execute(
         select(CourseKnowledgeBase).where(CourseKnowledgeBase.course_id == course_id)
@@ -336,7 +334,13 @@ _KP_EXTRACTION_PER_CHAPTER_PROMPT = """你是一个课程知识库解析器。�
 
 
 def search_knowledge(db: Session, query: str, course_id: int = 0, top_k: int = 5) -> list[dict]:
-    """混合检索：Milvus 语义召回（按 course_id 隔离） + MySQL 关键词补充"""
+    """混合检索：Milvus 语义召回（按 course_id 隔离） + MySQL 关键词补充。
+
+    course_id <= 0 表示未指定课程，直接返回空列表（不再返回全局数据）。
+    """
+    if course_id <= 0:
+        return []
+
     from app.models.course_material import CourseMaterial
     seen_ids: set[int] = set()
     chunks_out: list[dict] = []
@@ -368,11 +372,12 @@ def search_knowledge(db: Session, query: str, course_id: int = 0, top_k: int = 5
             conditions.append(CourseMaterialChunk.content.contains(kw))
         if conditions:
             from sqlalchemy import or_
-            query_stmt = select(CourseMaterialChunk).where(or_(*conditions))
-            if course_id > 0:
-                query_stmt = query_stmt.join(
-                    CourseMaterial, CourseMaterialChunk.material_id == CourseMaterial.id
-                ).where(CourseMaterial.course_id == course_id)
+            query_stmt = (
+                select(CourseMaterialChunk)
+                .where(or_(*conditions))
+                .join(CourseMaterial, CourseMaterialChunk.material_id == CourseMaterial.id)
+                .where(CourseMaterial.course_id == course_id)
+            )
             keyword_chunks = db.execute(query_stmt.limit(top_k * 2)).scalars().all()
             for chunk in keyword_chunks:
                 if chunk.id not in seen_ids and len(chunks_out) < top_k:
@@ -394,9 +399,15 @@ def _format_chunk(chunk, material, query: str, score: float) -> dict:
 
 
 def list_materials(db: Session, course_id: int = 0) -> list[dict]:
-    query = select(CourseMaterial).order_by(CourseMaterial.uploaded_at.desc())
-    if course_id > 0:
-        query = query.where(CourseMaterial.course_id == course_id)
+    """course_id <= 0 表示未指定课程，直接返回空列表（不再返回全局数据）。"""
+    if course_id <= 0:
+        return []
+
+    query = (
+        select(CourseMaterial)
+        .where(CourseMaterial.course_id == course_id)
+        .order_by(CourseMaterial.uploaded_at.desc())
+    )
     materials = db.execute(query).scalars().all()
     return [
         {
