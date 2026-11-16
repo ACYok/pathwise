@@ -1,4 +1,4 @@
-"""课程服务核心：创建、选课、退课、我的课程、发现与详情。
+"""课程服务核心：创建、选课、退课、我的课程、发现、详情与生命周期。
 
 权限判定统一走 course_access；服务层返回字典或 None，由 API 层组装响应。
 """
@@ -7,13 +7,17 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models.course_enrollment import StudentCourseEnrollment
+from app.models.course_material import CourseKnowledgeBase, CourseMaterial
 from app.models.learning_path import StudentCourseProgress
 from app.models.student_profile import Course
 from app.models.user import User
 from app.services.course_access import get_accessible_course, is_admin
+from app.services.knowledge_graph import get_graph_data
 
 ENROLL_ERROR_NOT_FOUND = "课程不存在或未开放"
 OWNER_UNENROLL_ERROR = "课程创建者不能退出课程"
+WRITE_ERROR_NOT_FOUND = "课程不存在或无权操作"
+PUBLISH_NOT_READY_ERROR = "课程内容未就绪，暂不能发布"
 
 
 def create_course(db: Session, user_id: int, name: str, description: str | None = None) -> dict:
@@ -187,6 +191,146 @@ def touch_course_access(db: Session, user_id: int, course_id: int) -> None:
         .values(last_accessed_at=func.now())
     )
     db.commit()
+
+
+def update_course(
+    db: Session,
+    user_id: int,
+    course_id: int,
+    name: str | None = None,
+    description: str | None = None,
+) -> dict:
+    """更新课程名称/简介：仅创建者或管理员（无权视为不存在），None 表示不修改。"""
+    course = get_accessible_course(db, user_id, course_id, write=True)
+    if course is None:
+        return {"error": WRITE_ERROR_NOT_FOUND, "status": "not_found"}
+
+    if name is not None:
+        trimmed = name.strip()
+        if not trimmed:
+            return {"error": "课程名称不能为空", "status": "invalid_operation"}
+        course.name = trimmed
+    if description is not None:
+        course.description = description
+    db.commit()
+    return {"status": "ok", "course": serialize_courses(db, user_id, [course])[0]}
+
+
+def get_course_readiness(db: Session, course_id: int) -> dict:
+    """发布就绪校验：KB 存在 + 至少一条 completed 教材 + 知识图谱节点非空。
+
+    图查询异常时节点数按 0 处理，视为缺失 knowledge_graph。
+    """
+    has_knowledge_base = (
+        db.execute(
+            select(CourseKnowledgeBase.id).where(CourseKnowledgeBase.course_id == course_id).limit(1)
+        ).first()
+        is not None
+    )
+    processed_material_count = db.execute(
+        select(func.count())
+        .select_from(CourseMaterial)
+        .where(CourseMaterial.course_id == course_id, CourseMaterial.status == "completed")
+    ).scalar_one()
+
+    graph_node_count = 0
+    try:
+        graph_node_count = len(get_graph_data(course_id).get("nodes", []))
+    except Exception:
+        graph_node_count = 0
+
+    missing: list[str] = []
+    if not has_knowledge_base:
+        missing.append("knowledge_base")
+    if processed_material_count == 0:
+        missing.append("processed_material")
+    if graph_node_count == 0:
+        missing.append("knowledge_graph")
+
+    return {
+        "has_knowledge_base": has_knowledge_base,
+        "processed_material_count": processed_material_count,
+        "graph_node_count": graph_node_count,
+        "ready": not missing,
+        "missing": missing,
+    }
+
+
+def publish_course(db: Session, user_id: int, course_id: int) -> dict:
+    """发布课程：仅创建者/管理员；内容未就绪返回 not_ready，成功置 public + published。"""
+    course = get_accessible_course(db, user_id, course_id, write=True)
+    if course is None:
+        return {"error": WRITE_ERROR_NOT_FOUND, "status": "not_found"}
+
+    readiness = get_course_readiness(db, course_id)
+    if not readiness["ready"]:
+        return {
+            "error": PUBLISH_NOT_READY_ERROR,
+            "status": "not_ready",
+            "missing": readiness["missing"],
+        }
+
+    course.visibility = "public"
+    course.status = "published"
+    db.commit()
+    return {"status": "ok", "course": serialize_courses(db, user_id, [course])[0]}
+
+
+def unpublish_course(db: Session, user_id: int, course_id: int) -> dict:
+    """撤回课程：置 private + draft，已选学生保留选课记录与读取/学习能力。"""
+    course = get_accessible_course(db, user_id, course_id, write=True)
+    if course is None:
+        return {"error": WRITE_ERROR_NOT_FOUND, "status": "not_found"}
+
+    course.visibility = "private"
+    course.status = "draft"
+    db.commit()
+    return {"status": "ok", "course": serialize_courses(db, user_id, [course])[0]}
+
+
+def archive_course(db: Session, user_id: int, course_id: int) -> dict:
+    """归档课程：保存归档前的 (visibility, status) 后置 private + archived。
+
+    归档课程不出现在普通我的课程/发现页，但已选学生仍可读取学习。
+    """
+    course = get_accessible_course(db, user_id, course_id, write=True)
+    if course is None:
+        return {"error": WRITE_ERROR_NOT_FOUND, "status": "not_found"}
+    if course.status == "archived":
+        return {"status": "already_archived", "course": serialize_courses(db, user_id, [course])[0]}
+
+    course.previous_visibility = course.visibility
+    course.previous_status = course.status
+    course.visibility = "private"
+    course.status = "archived"
+    db.commit()
+    return {"status": "ok", "course": serialize_courses(db, user_id, [course])[0]}
+
+
+def restore_course(db: Session, user_id: int, course_id: int) -> dict:
+    """恢复归档课程：读回归档前的可见性/状态并清空备份字段，可重复执行。"""
+    course = get_accessible_course(db, user_id, course_id, write=True)
+    if course is None:
+        return {"error": WRITE_ERROR_NOT_FOUND, "status": "not_found"}
+    if course.status != "archived":
+        return {"status": "not_archived", "course": serialize_courses(db, user_id, [course])[0]}
+
+    course.visibility = course.previous_visibility or "public"
+    course.status = course.previous_status or "published"
+    course.previous_visibility = None
+    course.previous_status = None
+    db.commit()
+    return {"status": "ok", "course": serialize_courses(db, user_id, [course])[0]}
+
+
+def list_archived_courses(db: Session, user_id: int) -> list[dict]:
+    """归档列表：创建者看自己的归档课程，管理员看全部归档课程。"""
+    statement = select(Course).where(Course.status == "archived")
+    viewer = db.get(User, user_id)
+    if viewer is None or not is_admin(viewer):
+        statement = statement.where(Course.owner_user_id == user_id)
+    statement = statement.order_by(Course.updated_at.desc(), Course.id.desc())
+    return serialize_courses(db, user_id, db.execute(statement).scalars().all())
 
 
 def serialize_courses(db: Session, user_id: int, courses: list[Course]) -> list[dict]:
