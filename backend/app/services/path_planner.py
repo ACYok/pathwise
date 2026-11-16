@@ -9,14 +9,21 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.agents.path_planner import AgentInput, PathPlannerAgent
 from app.agents.path_adjuster import PathAdjusterAgent
-from app.models.learning_path import LearningPath, LearningPathNode, LearningPathBranch, StudentCourseProgress, PathAdjustmentLog
+from app.agents.path_planner import AgentInput, PathPlannerAgent
+from app.core.graph import get_session as get_graph_session
+from app.core.graph import query_node_detail
+from app.models.learning_path import (
+    LearningPath,
+    LearningPathBranch,
+    LearningPathNode,
+    PathAdjustmentLog,
+    StudentCourseProgress,
+)
 from app.models.student_profile import StudentProfile
 from app.models.study_session import LearningGoal
 from app.services.knowledge_graph import get_graph_data
 from app.services.path_personalization import build_personalized_node_plan, build_profile_resource_blueprint
-from app.core.graph import query_node_detail, get_session as get_graph_session
 
 logger = logging.getLogger(__name__)
 
@@ -1051,39 +1058,7 @@ def evaluate_node(db: Session, user_id: int, node_id: int, result: str) -> dict:
 
     if result == "passed":
         return _pass_node(db, user_id, node, path)
-    return _reinforce_node(db, node, path)
-
-
-def evaluate_branch(db: Session, user_id: int, branch_id: int, result: str) -> dict:
-    """Evaluate a reinforcement branch."""
-    branch = db.get(LearningPathBranch, branch_id)
-    if not branch:
-        return {"error": "Branch not found", "status": "not_found"}
-
-    node = db.get(LearningPathNode, branch.node_id)
-    if not node:
-        return {"error": "Node not found", "status": "not_found"}
-
-    path = db.get(LearningPath, node.path_id)
-    if not path or path.user_id != user_id:
-        return {"error": "Forbidden", "status": "forbidden"}
-
-    if branch.status != "pending":
-        return {"error": f"Branch status is {branch.status}", "status": "invalid_status"}
-
-    _mark_node_branching_for_pending_branch(node)
-    db.flush()
-
-    if result not in ("passed", "need_reinforce"):
-        return {"error": f"Invalid result: {result}", "status": "invalid_result"}
-
-    if result == "passed":
-        branch.status = "completed"
-        db.flush()
-        return _pass_node(db, user_id, node, path)
-
-    db.commit()
-    return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
+    return {"error": "请通过评估接口提交学习评估", "status": "invalid_result"}
 
 
 def set_goal_completion_decision(db: Session, user_id: int, path_id: int, decision: str) -> dict:
@@ -1205,20 +1180,6 @@ def _pass_node(db: Session, user_id: int, node: LearningPathNode, path) -> dict:
     # 
     _update_progress_counts(db, user_id, path)
 
-    db.commit()
-    return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
-
-
-def _reinforce_node(db: Session, node: LearningPathNode, path, reason: str = "") -> dict:
-    """Internal helper."""
-    branch = LearningPathBranch(
-        node_id=node.id,
-        reason=reason,
-        status="pending",
-    )
-    db.add(branch)
-    node.status = "branching"
-    db.flush()
     db.commit()
     return _build_path_response(db, path, _get_path_nodes(db, path.id), "")
 

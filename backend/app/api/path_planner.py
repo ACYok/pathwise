@@ -9,15 +9,12 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.schemas.auth import ApiResponse
 from app.schemas.path_planner import (
-    EvaluateBranchRequest,
-    EvaluateNodeRequest,
     GoalCompletionDecisionRequest,
-    PathNodeData,
     PlanPathRequest,
 )
+from app.services import assessment as assessment_service
 from app.services import auth as auth_service
 from app.services import path_planner as path_service
-from app.services import assessment as assessment_service
 
 router = APIRouter(prefix="/api/path", tags=["学习路径"])
 security = HTTPBearer()
@@ -86,60 +83,6 @@ def set_goal_completion_decision(
     result = path_service.set_goal_completion_decision(db, user.id, path_id, req.decision)
     if result.get("error"):
         return ApiResponse(code=-1, message=result["error"], data=result)
-    return ApiResponse(data=result)
-
-
-@router.post("/node/{node_id}/complete", response_model=ApiResponse, deprecated=True)
-def complete_node(
-    node_id: int,
-    cred: HTTPAuthorizationCredentials = Depends(security),
-    db: Session = Depends(get_db),
-):
-    """[已弃用] 请使用 /evaluate 端点。"""
-    user = auth_service.get_current_user(cred.credentials, db)
-    result = path_service.evaluate_node(db, user.id, node_id, "passed")
-    if result.get("error"):
-        return ApiResponse(code=-1, message=result["error"], data=result)
-    return ApiResponse(data=result)
-
-
-@router.post("/node/{node_id}/evaluate", response_model=ApiResponse)
-def evaluate_node(
-    node_id: int,
-    req: EvaluateNodeRequest = None,
-    cred: HTTPAuthorizationCredentials = Depends(security),
-    db: Session = Depends(get_db),
-):
-    """评价当前学习节点：掌握则通过并解锁下一个，不牢固则创建补强分支。"""
-    user = auth_service.get_current_user(cred.credentials, db)
-    if req is None:
-        req = EvaluateNodeRequest()
-
-    result = path_service.evaluate_node(db, user.id, node_id, req.result)
-
-    if result.get("error"):
-        return ApiResponse(code=-1, message=result["error"], data=result)
-
-    return ApiResponse(data=result)
-
-
-@router.post("/branch/{branch_id}/evaluate", response_model=ApiResponse)
-def evaluate_branch(
-    branch_id: int,
-    req: EvaluateBranchRequest = None,
-    cred: HTTPAuthorizationCredentials = Depends(security),
-    db: Session = Depends(get_db),
-):
-    """评价补强分支：通过则解锁下一个节点，不通过则复用副本节点继续学习。"""
-    user = auth_service.get_current_user(cred.credentials, db)
-    if req is None:
-        req = EvaluateBranchRequest()
-
-    result = path_service.evaluate_branch(db, user.id, branch_id, req.result)
-
-    if result.get("error"):
-        return ApiResponse(code=-1, message=result["error"], data=result)
-
     return ApiResponse(data=result)
 
 

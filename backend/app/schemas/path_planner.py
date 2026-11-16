@@ -1,6 +1,7 @@
 """路径规划的 Pydantic 请求/响应模型。"""
 
 from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 
@@ -43,14 +44,6 @@ class PathNodeData(BaseModel):
     unlocked_at: datetime | None = None
     completed_at: datetime | None = None
     branch_id: int | None = None
-
-
-class EvaluateNodeRequest(BaseModel):
-    result: str = Field(default="passed", description="评价结果: passed 或 need_reinforce")
-
-
-class EvaluateBranchRequest(BaseModel):
-    result: str = Field(default="passed", description="评价结果: passed 或 need_reinforce")
 
 
 class GoalCompletionDecisionRequest(BaseModel):

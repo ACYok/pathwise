@@ -188,22 +188,6 @@ export function setGoalCompletionDecision(
   return client.post<ApiResponse<LearningPath>>(`/api/path/${pathId}/goal-decision`, { decision });
 }
 
-export function completeNode(nodeId: number) {
-  return client.post<ApiResponse<LearningPath>>(`/api/path/node/${nodeId}/complete`);
-}
-
-export function evaluateNode(nodeId: number, result: string) {
-  return client.post<ApiResponse<LearningPath>>(`/api/path/node/${nodeId}/evaluate`, {
-    result,
-  });
-}
-
-export function evaluateBranch(branchId: number, result: string) {
-  return client.post<ApiResponse<LearningPath>>(`/api/path/branch/${branchId}/evaluate`, {
-    result,
-  });
-}
-
 export function generateBranchContent(branchId: number) {
   return client.post<ApiResponse<BranchContent>>(`/api/path/branch/${branchId}/generate-content`);
 }
