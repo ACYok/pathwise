@@ -8,6 +8,7 @@
 """
 
 import io
+import json
 import sys
 from pathlib import Path
 
@@ -21,17 +22,21 @@ BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.agents.base import AgentOutput
+from app.agents.messages import AgentStatus
 from app.api import knowledge as knowledge_api
 from app.api import knowledge_graph as knowledge_graph_api
 from app.core.database import Base
+from app.models import mastery  # noqa: F401 注册建表
 from app.models.course_enrollment import StudentCourseEnrollment
 from app.models.course_material import CourseKnowledgeBase, CourseMaterial
 from app.models.knowledge_point import CourseKnowledgePoint
-from app.models.learning_path import LearningPath, LearningPathNode  # noqa: F401 注册建表
+from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode  # noqa: F401 注册建表
 from app.models.resource import ResourceItem, ResourceTask  # noqa: F401 注册建表
-from app.models.student_profile import Course
+from app.models.student_profile import Course, StudentProfile  # noqa: F401 注册建表
 from app.models.user import User
 from app.schemas.knowledge_graph import BuildGraphRequest
+from app.services import assessment as assessment_service
 from app.services import knowledge as knowledge_service
 from app.services import knowledge_graph as kg_service
 
@@ -416,3 +421,149 @@ def test_get_node_without_course_id_is_denied(
     auth_as(monkeypatch, actors["owner"])
     with pytest.raises(HTTPException):
         knowledge_graph_api.get_node(node_id="n1", cred=CRED, db=db)
+
+
+# ---- 回归：评估/补强 RAG 必须透传课程 course_id ----
+# search_knowledge 收口后 course_id<=0 恒返回空，评估若仍以默认 0 调用则
+# chunk_context 静默为空（模块级 mock 掩盖了该回归），此处用 spy 断言实际传参。
+
+
+class SearchSpy:
+    """记录 search_knowledge 调用参数并返回空结果，用于断言 course_id 透传。"""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def __call__(self, db, query, course_id: int = 0, top_k: int = 5) -> list:
+        self.calls.append({"query": query, "course_id": course_id, "top_k": top_k})
+        return []
+
+
+class FakeNodeEvalAgent:
+    async def run(self, agent_input) -> AgentOutput:
+        return AgentOutput(
+            status=AgentStatus.DONE,
+            data={
+                "passed": False,
+                "score": 55,
+                "weak_points": ["概念混淆"],
+                "recommendation": "重新学习",
+                "understanding_summary": "",
+            },
+        )
+
+
+class FakeReinforcementAgent:
+    async def run(self, agent_input) -> AgentOutput:
+        return AgentOutput(status=AgentStatus.DONE, data={"content": "# 补强材料"})
+
+
+QUIZ_RESULTS = [{"question": "什么是梯度下降？", "student_answer": "优化算法"}]
+
+
+def make_path_with_node(db: Session, user_id: int, course_id: int) -> tuple[LearningPath, LearningPathNode]:
+    path = LearningPath(user_id=user_id, course_id=course_id, status="active")
+    db.add(path)
+    db.flush()
+    node = LearningPathNode(
+        path_id=path.id, knowledge_node_id="node_ml_1", order_index=1, status="active"
+    )
+    db.add(node)
+    db.commit()
+    return path, node
+
+
+def make_published_quiz(db: Session, course_id: int, knowledge_node_id: str, user_id: int) -> None:
+    quiz = ResourceItem(
+        user_id=user_id,
+        knowledge_node_id=knowledge_node_id,
+        course_id=course_id,
+        resource_type="quiz",
+        title="评估题",
+        status="published",
+        content=json.dumps(
+            {"questions": [{"question": "什么是梯度下降？", "answer": "优化算法"}]},
+            ensure_ascii=False,
+        ),
+    )
+    db.add(quiz)
+    db.commit()
+
+
+def test_evaluate_node_passes_course_id_to_search(db: Session, monkeypatch):
+    user_id = 1
+    path, node = make_path_with_node(db, user_id, course_id=7)
+    make_published_quiz(db, path.course_id, node.knowledge_node_id, user_id)
+
+    spy = SearchSpy()
+    monkeypatch.setattr(assessment_service, "search_knowledge", spy)
+    monkeypatch.setattr(assessment_service, "NodeEvaluationAgent", FakeNodeEvalAgent)
+    monkeypatch.setattr(assessment_service, "_get_node_name", lambda knowledge_node_id: "梯度下降")
+
+    result = assessment_service.evaluate_node_with_llm(db, user_id, node.id, QUIZ_RESULTS)
+    assert result["passed"] is False
+    assert len(spy.calls) == 1
+    assert spy.calls[0]["course_id"] == path.course_id
+    assert spy.calls[0]["course_id"] != 0
+
+
+def test_evaluate_branch_passes_course_id_to_search(db: Session, monkeypatch):
+    user_id = 1
+    path, node = make_path_with_node(db, user_id, course_id=7)
+    make_published_quiz(db, path.course_id, node.knowledge_node_id, user_id)
+    branch = LearningPathBranch(
+        node_id=node.id,
+        status="pending",
+        reason=json.dumps({"weak_points": [], "recommendation": "", "rounds": []}, ensure_ascii=False),
+    )
+    db.add(branch)
+    db.commit()
+
+    spy = SearchSpy()
+    monkeypatch.setattr(assessment_service, "search_knowledge", spy)
+    monkeypatch.setattr(assessment_service, "NodeEvaluationAgent", FakeNodeEvalAgent)
+    monkeypatch.setattr(assessment_service, "_get_node_name", lambda knowledge_node_id: "梯度下降")
+
+    result = assessment_service.evaluate_branch_with_llm(db, user_id, branch.id, QUIZ_RESULTS)
+    assert result["passed"] is False
+    assert len(spy.calls) == 1
+    assert spy.calls[0]["course_id"] == path.course_id
+    assert spy.calls[0]["course_id"] != 0
+
+
+def test_generate_branch_content_passes_course_id_to_search(db: Session, monkeypatch):
+    user_id = 1
+    path, node = make_path_with_node(db, user_id, course_id=7)
+    branch = LearningPathBranch(
+        node_id=node.id,
+        status="pending",
+        reason=json.dumps(
+            {
+                "weak_points": ["概念混淆"],
+                "recommendation": "重新学习",
+                "rounds": [
+                    {
+                        "round": 1,
+                        "score": 55,
+                        "weak_points": ["概念混淆"],
+                        "recommendation": "重新学习",
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+    )
+    db.add(branch)
+    db.commit()
+
+    spy = SearchSpy()
+    monkeypatch.setattr(assessment_service, "search_knowledge", spy)
+    monkeypatch.setattr(assessment_service, "ReinforcementAgent", FakeReinforcementAgent)
+    monkeypatch.setattr(assessment_service, "_get_node_name", lambda knowledge_node_id: "梯度下降")
+
+    result = assessment_service.generate_branch_content(db, branch.id, user_id)
+    assert result["cached"] is False
+    assert result["content"] == "# 补强材料"
+    assert len(spy.calls) == 1
+    assert spy.calls[0]["course_id"] == path.course_id
+    assert spy.calls[0]["course_id"] != 0

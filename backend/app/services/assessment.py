@@ -222,8 +222,8 @@ def evaluate_node_with_llm(
     node_name = _get_node_name(node.knowledge_node_id)
     node_description = ""
 
-    # RAG 召回教材内容
-    chunks = search_knowledge(db, node_name, top_k=3)
+    # RAG 召回教材内容（必须限定课程，防止跨课程召回）
+    chunks = search_knowledge(db, node_name, course_id=path.course_id, top_k=3)
     chunk_context = "\n\n".join(ch.get("content", "")[:1000] for ch in chunks)
 
     # 调用评估 Agent
@@ -378,8 +378,8 @@ def evaluate_branch_with_llm(
     # 从 Neo4j 获取节点详情
     node_name = _get_node_name(node.knowledge_node_id)
 
-    # RAG 召回教材内容
-    chunks = search_knowledge(db, node_name, top_k=3)
+    # RAG 召回教材内容（必须限定课程，防止跨课程召回）
+    chunks = search_knowledge(db, node_name, course_id=path.course_id, top_k=3)
     chunk_context = "\n\n".join(ch.get("content", "")[:1000] for ch in chunks)
 
     # 调用评估 Agent
@@ -579,9 +579,9 @@ def generate_branch_content(db: Session, branch_id: int, user_id: int | None = N
             "cached": True,
         }
 
-    # RAG 召回教材内容
+    # RAG 召回教材内容（必须限定课程，防止跨课程召回）
     node_name = _get_node_name(node.knowledge_node_id)
-    chunks = search_knowledge(db, node_name, top_k=3)
+    chunks = search_knowledge(db, node_name, course_id=path.course_id, top_k=3)
     chunk_context = "\n\n".join(ch.get("content", "")[:1000] for ch in chunks)
 
     # 调用 ReinforcementAgent 生成个性化补强内容
