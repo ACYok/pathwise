@@ -308,6 +308,7 @@ def _remove_stale_locked_nodes(db: Session, path: LearningPath, graph_data: dict
     if removed:
         db.flush()
     return removed
+
 def _resolve_profile_resource_blueprint(profile: StudentProfile, explicit: dict | None) -> dict:
     if explicit:
         return explicit
@@ -324,7 +325,6 @@ def _resolve_profile_resource_blueprint(profile: StudentProfile, explicit: dict 
         "cognitive_style": profile.cognitive_style,
         "resource_preference": profile.resource_preference,
     })
-
 
 
 def plan_path(db: Session, user_id: int, course_id: int, goal_id: int | None = None, resource_blueprint: dict | None = None) -> dict:
@@ -760,14 +760,10 @@ def apply_path_adjustments(
         if n.id in preserved_ids or n.id in kept_locked_ids
     }
 
-    # 5.  remaining_nodes 
-    #     PROMOTE_COUNT 
-    #     adjustment  skip  + 
+    # 5.  remaining_nodes
+    #     PROMOTE_COUNT
+    #     adjustment  skip  +
     PROMOTE_COUNT = 4  # ?4 ?
-    skipped_ids = set()
-    for adj in adjustments:
-        if adj.get("action") == "skip":
-            skipped_ids.add(adj.get("target_node_id", ""))
 
     valid_remaining = [
         rn for rn in remaining_nodes
@@ -1188,8 +1184,8 @@ def _pass_node(db: Session, user_id: int, node: LearningPathNode, path) -> dict:
     next_node = db.execute(
         select(LearningPathNode).where(
             LearningPathNode.path_id == node.path_id,
-            LearningPathNode.status.notin_(("passed", "completed", "branch_passed")),
             LearningPathNode.order_index > node.order_index,
+            LearningPathNode.status.notin_(("passed", "completed", "branch_passed")),
         ).order_by(LearningPathNode.order_index).limit(1)
     ).scalar_one_or_none()
 
