@@ -59,6 +59,14 @@ export function shouldFetchOnboardingStatus(input: RouteGuardInput): boolean {
   return Boolean(input.token && input.requiresAuth && input.status === null);
 }
 
+/** 仅按引导状态计算重定向（auth 分流之外的部分）；无重定向时返回 null */
+function onboardingRedirectFor(input: RouteGuardInput): string | null {
+  if (!input.token || !input.requiresAuth) return null;
+  const redirect = resolveOnboardingRedirect(input.status, input.targetPath);
+  if (redirect !== null && redirect !== input.targetPath) return redirect;
+  return null;
+}
+
 /**
  * 路由守卫导航决策（纯函数，供 router.beforeEach 使用）：
  * - 受保护页未登录 → /login
@@ -70,11 +78,45 @@ export function shouldFetchOnboardingStatus(input: RouteGuardInput): boolean {
 export function resolveGuardRedirect(input: RouteGuardInput): string | null {
   if (input.requiresAuth && !input.token) return LOGIN_PATH;
   if (input.guest && input.token) return DASHBOARD_PATH;
+  return onboardingRedirectFor(input);
+}
 
-  if (input.token && input.requiresAuth) {
-    const redirect = resolveOnboardingRedirect(input.status, input.targetPath);
-    if (redirect !== null && redirect !== input.targetPath) return redirect;
+/** 引导状态刷新函数（与 stores/onboarding 的 refresh 同签名） */
+export type OnboardingRefresh = () => Promise<OnboardingStatus | null>;
+
+/**
+ * 带引导状态保障的守卫决策（异步，供 router.beforeEach 使用）：
+ * 1. auth 分流（未登录→/login、已登录访问 guest→/dashboard）不触发任何刷新；
+ * 2. 受保护页已登录且状态未知（null）：先拉取一次，失败放行（网络异常不阻塞导航）；
+ * 3. 基于状态计算出引导重定向后，若状态来自 store 缓存（可能陈旧，
+ *    如页内完成画像/选课后未同步 store），再刷新重算一次：
+ *    - 刷新成功且状态已变化 → 按新状态决定（可能放行）；
+ *    - 刷新返回不变 → 原重定向保持；
+ *    - 刷新失败（null）→ 保持原重定向（重定向目标本身豁免，不会循环）。
+ * 每次导航最多刷新一次；刚拉取的状态不会触发第二轮刷新。
+ */
+export async function resolveGuardRedirectWithRefresh(
+  input: RouteGuardInput,
+  refresh: OnboardingRefresh,
+): Promise<string | null> {
+  if (input.requiresAuth && !input.token) return LOGIN_PATH;
+  if (input.guest && input.token) return DASHBOARD_PATH;
+  if (!input.token || !input.requiresAuth) return null;
+
+  let status = input.status;
+  let justFetched = false;
+  if (shouldFetchOnboardingStatus(input)) {
+    const fetched = await refresh();
+    if (fetched === null) return null;
+    status = fetched;
+    justFetched = true;
   }
 
-  return null;
+  const redirect = onboardingRedirectFor({ ...input, status });
+  if (redirect === null || justFetched) return redirect;
+
+  // 状态来自 store 且可能陈旧：刷新一次后重算
+  const fresh = await refresh();
+  if (fresh === null) return redirect;
+  return onboardingRedirectFor({ ...input, status: fresh });
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { OnboardingStatus } from "@/api/onboarding";
 import {
   resolveGuardRedirect,
+  resolveGuardRedirectWithRefresh,
   resolveOnboardingRedirect,
   shouldFetchOnboardingStatus,
   type RouteGuardInput,
@@ -147,5 +148,103 @@ describe("route guard decisions", () => {
     expect(shouldFetchOnboardingStatus({ ...guardBase, status: profileCompleteWithoutCourse })).toBe(
       false,
     );
+  });
+});
+
+const completeStatus = {
+  profile_complete: true,
+  enrolled_course_count: 1,
+  discover_course_count: 0,
+  next_action: "go_dashboard",
+  active_course_id: 3,
+} satisfies OnboardingStatus;
+
+describe("guard redirect with refresh", () => {
+  it("allows navigation when refresh resolves stale incomplete profile", async () => {
+    const redirect = await resolveGuardRedirectWithRefresh(
+      { ...guardBase, status: incompleteProfile },
+      async () => completeStatus,
+    );
+    expect(redirect).toBeNull();
+  });
+
+  it("allows dashboard when refresh resolves stale missing enrollment", async () => {
+    const redirect = await resolveGuardRedirectWithRefresh(
+      { ...guardBase, status: profileCompleteWithoutCourse },
+      async () => completeStatus,
+    );
+    expect(redirect).toBeNull();
+  });
+
+  it("keeps the original redirect when refresh returns unchanged stale status", async () => {
+    const redirect = await resolveGuardRedirectWithRefresh(
+      { ...guardBase, status: incompleteProfile },
+      async () => incompleteProfile,
+    );
+    expect(redirect).toBe("/profile/chat");
+  });
+
+  it("keeps the original redirect when refresh fails", async () => {
+    const redirect = await resolveGuardRedirectWithRefresh(
+      { ...guardBase, status: incompleteProfile },
+      async () => null,
+    );
+    expect(redirect).toBe("/profile/chat");
+  });
+
+  it("does not refresh when the target itself is exempt from redirection", async () => {
+    let calls = 0;
+    const refresh = async () => {
+      calls += 1;
+      return completeStatus;
+    };
+    expect(
+      await resolveGuardRedirectWithRefresh(
+        { ...guardBase, targetPath: "/courses", status: profileCompleteWithoutCourse },
+        refresh,
+      ),
+    ).toBeNull();
+    expect(
+      await resolveGuardRedirectWithRefresh(
+        { ...guardBase, targetPath: "/profile/chat", status: incompleteProfile },
+        refresh,
+      ),
+    ).toBeNull();
+    expect(calls).toBe(0);
+  });
+
+  it("refreshes at most once per navigation when status is unknown", async () => {
+    let calls = 0;
+    const redirect = await resolveGuardRedirectWithRefresh(
+      { ...guardBase, status: null },
+      async () => {
+        calls += 1;
+        return incompleteProfile;
+      },
+    );
+    // 状态未知时拉取一次得到画像未完成 → 重定向；刚拉取的状态不触发第二次刷新
+    expect(redirect).toBe("/profile/chat");
+    expect(calls).toBe(1);
+  });
+
+  it("allows navigation when the unknown-status fetch fails", async () => {
+    const redirect = await resolveGuardRedirectWithRefresh(
+      { ...guardBase, status: null },
+      async () => null,
+    );
+    expect(redirect).toBeNull();
+  });
+
+  it("does not refresh for auth redirects", async () => {
+    let calls = 0;
+    const redirect = await resolveGuardRedirectWithRefresh(
+      { ...guardBase, token: null },
+      async () => {
+        calls += 1;
+        return completeStatus;
+      },
+    );
+    expect(redirect).toBe("/login");
+    expect(calls).toBe(0);
   });
 });

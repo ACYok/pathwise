@@ -19,6 +19,7 @@ import {
 import { useAuthStore } from "@/stores/auth";
 import { useCourseStore } from "@/stores/course";
 import { useTutorContextStore } from "@/stores/tutor";
+import { useOnboardingStore } from "@/stores/onboarding";
 import { resolveTutorContext } from "@/lib/tutorContext";
 import TutorChatWidget from "@/components/tutor/TutorChatWidget.vue";
 import { getUserDisplayName } from "@/views/login/loginAccount";
@@ -28,6 +29,7 @@ const route = useRoute();
 const authStore = useAuthStore();
 const courseStore = useCourseStore();
 const tutorContextStore = useTutorContextStore();
+const onboardingStore = useOnboardingStore();
 
 // 全局搜索
 const searchOpen = ref(false);
@@ -146,6 +148,7 @@ function handleAssessmentTutoringConsumed(eventId: string) {
 
 function handleLogout() {
   authStore.logout();
+  onboardingStore.reset();
   router.push("/login");
 }
 

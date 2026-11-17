@@ -2,11 +2,7 @@ import { createRouter, createWebHistory } from "vue-router";
 import { getToken } from "@/utils/token";
 import { clearRouteLoadRecoveryMarker, recoverFromRouteLoadError } from "@/lib/routeLoadRecovery";
 import { useOnboardingStore } from "@/stores/onboarding";
-import {
-  resolveGuardRedirect,
-  shouldFetchOnboardingStatus,
-  type RouteGuardInput,
-} from "@/lib/onboardingRoute";
+import { resolveGuardRedirectWithRefresh, type RouteGuardInput } from "@/lib/onboardingRoute";
 
 const router = createRouter({
   history: createWebHistory(),
@@ -118,12 +114,9 @@ router.beforeEach(async (to, _from, next) => {
     status: onboardingStore.status,
   };
 
-  // 受保护页 + 已登录 + 状态未知：先拉取引导状态；失败时保持 null，放行不阻塞导航
-  if (shouldFetchOnboardingStatus(guardInput)) {
-    await onboardingStore.refresh();
-  }
-
-  const redirect = resolveGuardRedirect({ ...guardInput, status: onboardingStore.status });
+  // 状态未知先拉取；引导重定向基于 store 缓存（可能陈旧）时刷新重算一次；
+  // 每次导航最多刷新一次，网络失败不阻塞导航
+  const redirect = await resolveGuardRedirectWithRefresh(guardInput, () => onboardingStore.refresh());
   if (redirect !== null) {
     next(redirect);
   } else {
