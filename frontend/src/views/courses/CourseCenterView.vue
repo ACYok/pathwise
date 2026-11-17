@@ -5,16 +5,11 @@
  * - 发现课程：公开已发布的社区课程，支持搜索、排序与分页，可直接选课
  * - 归档课程：创建者归档的课程，支持恢复
  * 路径：/courses
+ * 三个 tab 的展示拆分到 components/courses/，本页保留数据加载与操作编排。
  */
-import { onMounted, reactive, ref } from "vue";
+import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import {
-  BookOutlined,
-  CompassOutlined,
-  PlusOutlined,
-  ReloadOutlined,
-  SearchOutlined,
-} from "@ant-design/icons-vue";
+import { PlusOutlined } from "@ant-design/icons-vue";
 import {
   createCourse,
   enrollCourse,
@@ -25,8 +20,11 @@ import {
   type CourseItem,
   type DiscoverCourseSort,
 } from "@/api/courses";
-import CourseCard from "@/components/courses/CourseCard.vue";
-import { filterArchivedCourses, filterMyCourses } from "@/lib/coursePresentation";
+import ArchivedCoursesPane from "@/components/courses/ArchivedCoursesPane.vue";
+import CreateCourseModal from "@/components/courses/CreateCourseModal.vue";
+import DiscoverCoursesPane from "@/components/courses/DiscoverCoursesPane.vue";
+import MyCoursesPane from "@/components/courses/MyCoursesPane.vue";
+import { filterArchivedCourses } from "@/lib/coursePresentation";
 import { useCourseStore } from "@/stores/course";
 import { notifyError, notifySuccess, notifyWarning } from "@/utils/notify";
 
@@ -205,22 +203,19 @@ function handleOpenDetail(courseId: number) {
 
 const createOpen = ref(false);
 const creating = ref(false);
-const createForm = reactive({ name: "", description: "" });
 
 function openCreateModal() {
-  createForm.name = "";
-  createForm.description = "";
   createOpen.value = true;
 }
 
-async function handleCreateCourse() {
-  if (!createForm.name.trim()) {
+async function handleCreateCourse(payload: { name: string; description: string }) {
+  if (!payload.name) {
     notifyWarning("请填写课程名称");
     return;
   }
   creating.value = true;
   try {
-    const { data } = await createCourse(createForm.name.trim(), createForm.description.trim() || undefined);
+    const { data } = await createCourse(payload.name, payload.description || undefined);
     if (data.code !== 0 || !data.data) {
       throw new Error(data.message || "课程创建失败");
     }
@@ -260,178 +255,64 @@ onMounted(() => {
     </header>
 
     <a-tabs v-model:activeKey="activeTab" class="cc-tabs" @change="handleTabChange">
-      <!-- ═══════ 我的课程 ═══════ -->
       <a-tab-pane key="mine" tab="我的课程">
-        <a-spin :spinning="courseStore.loading" class="cc-spin">
-          <section v-if="myError" class="cc-state error" role="alert">
-            <div class="state-icon"><ReloadOutlined /></div>
-            <h3>我的课程加载失败</h3>
-            <p>{{ myError }}</p>
-            <a-button type="primary" @click="loadMyCourses">重新加载</a-button>
-          </section>
-
-          <section v-else-if="!courseStore.loading && !myCourses.length" class="cc-state">
-            <div class="state-icon"><BookOutlined /></div>
-            <h3>还没有加入课程</h3>
-            <p v-if="discoverError">发现页暂时加载失败，请稍后重试。</p>
-            <p v-else-if="discoverTotal > 0">去发现页挑选一门感兴趣的课程开始学习。</p>
-            <p v-else>创建第一门课程，导入教材即可构建专属知识体系。</p>
-            <a-button v-if="discoverError" type="primary" @click="loadDiscoverCourses">
-              <template #icon><ReloadOutlined /></template>
-              重新加载发现页
-            </a-button>
-            <a-button v-else-if="discoverTotal > 0" type="primary" @click="activeTab = 'discover'">
-              <template #icon><CompassOutlined /></template>
-              去发现
-            </a-button>
-            <a-button v-else type="primary" @click="openCreateModal">
-              <template #icon><PlusOutlined /></template>
-              创建第一门课程
-            </a-button>
-          </section>
-
-          <div v-else-if="myCourses.length" class="cc-grid">
-            <CourseCard
-              v-for="course in myCourses"
-              :key="course.id"
-              :course="course"
-              mode="mine"
-              @open="handleOpenDetail"
-              @continue-learning="handleContinueLearning"
-            />
-          </div>
-        </a-spin>
+        <MyCoursesPane
+          :courses="myCourses"
+          :loading="courseStore.loading"
+          :error="myError"
+          :discover-error="discoverError"
+          :discover-total="discoverTotal"
+          @retry="loadMyCourses"
+          @reload-discover="loadDiscoverCourses"
+          @go-discover="activeTab = 'discover'"
+          @create="openCreateModal"
+          @open="handleOpenDetail"
+          @continue-learning="handleContinueLearning"
+        />
       </a-tab-pane>
 
-      <!-- ═══════ 发现课程 ═══════ -->
       <a-tab-pane key="discover" tab="发现课程">
-        <div class="discover-toolbar">
-          <a-input-search
-            v-model:value="discoverQuery"
-            class="discover-search"
-            placeholder="搜索课程名称或简介"
-            allow-clear
-            @search="handleDiscoverSearch"
-          />
-          <a-radio-group
-            v-model:value="discoverSort"
-            button-style="solid"
-            @change="handleDiscoverFiltersChange"
-          >
-            <a-radio-button value="learners">学员最多</a-radio-button>
-            <a-radio-button value="updated">最近更新</a-radio-button>
-          </a-radio-group>
-        </div>
-
-        <a-spin :spinning="courseStore.discoverLoading" class="cc-spin">
-          <section v-if="discoverError" class="cc-state error" role="alert">
-            <div class="state-icon"><ReloadOutlined /></div>
-            <h3>发现页加载失败</h3>
-            <p>{{ discoverError }}</p>
-            <a-button type="primary" @click="loadDiscoverCourses">重新加载</a-button>
-          </section>
-
-          <section v-else-if="!courseStore.discoverLoading && !discoverItems.length" class="cc-state">
-            <template v-if="discoverQuery.trim()">
-              <div class="state-icon"><SearchOutlined /></div>
-              <h3>暂无更多社区课程</h3>
-              <p>没有找到与「{{ discoverQuery.trim() }}」匹配的课程，换个关键词试试。</p>
-            </template>
-            <template v-else>
-              <div class="state-icon"><CompassOutlined /></div>
-              <h3>还没有课程</h3>
-              <p>社区中还没有公开课程，创建第一门课程分享给大家。</p>
-              <a-button type="primary" @click="openCreateModal">
-                <template #icon><PlusOutlined /></template>
-                创建第一门课程
-              </a-button>
-            </template>
-          </section>
-
-          <template v-else-if="discoverItems.length">
-            <div class="cc-grid">
-              <CourseCard
-                v-for="course in discoverItems"
-                :key="course.id"
-                :course="course"
-                mode="discover"
-                :busy="enrollBusyId === course.id"
-                @open="handleOpenDetail"
-                @enroll="handleEnroll"
-                @continue-learning="handleContinueLearning"
-              />
-            </div>
-            <div v-if="discoverTotal > DISCOVER_PAGE_SIZE" class="discover-pagination">
-              <a-pagination
-                :current="discoverPage"
-                :page-size="DISCOVER_PAGE_SIZE"
-                :total="discoverTotal"
-                :show-size-changer="false"
-                @change="handleDiscoverPageChange"
-              />
-            </div>
-          </template>
-        </a-spin>
+        <DiscoverCoursesPane
+          :items="discoverItems"
+          :loading="courseStore.discoverLoading"
+          :error="discoverError"
+          :query="discoverQuery"
+          :sort="discoverSort"
+          :page="discoverPage"
+          :page-size="DISCOVER_PAGE_SIZE"
+          :total="discoverTotal"
+          :busy-id="enrollBusyId"
+          @update:query="discoverQuery = $event"
+          @update:sort="discoverSort = $event"
+          @search="handleDiscoverSearch"
+          @filter-change="handleDiscoverFiltersChange"
+          @page-change="handleDiscoverPageChange"
+          @retry="loadDiscoverCourses"
+          @create="openCreateModal"
+          @open="handleOpenDetail"
+          @enroll="handleEnroll"
+          @continue-learning="handleContinueLearning"
+        />
       </a-tab-pane>
-      <!-- ═══════ 归档课程 ═══════ -->
+
       <a-tab-pane key="archived" tab="归档课程">
-        <a-spin :spinning="archivedLoading" class="cc-spin">
-          <section v-if="archivedError" class="cc-state error" role="alert">
-            <div class="state-icon"><ReloadOutlined /></div>
-            <h3>归档课程加载失败</h3>
-            <p>{{ archivedError }}</p>
-            <a-button type="primary" @click="loadArchivedCourses">重新加载</a-button>
-          </section>
-
-          <section v-else-if="!archivedLoading && !archivedItems.length" class="cc-state">
-            <div class="state-icon"><BookOutlined /></div>
-            <h3>暂无归档课程</h3>
-            <p>归档后的课程会出现在这里，可随时恢复继续使用。</p>
-          </section>
-
-          <div v-else-if="archivedItems.length" class="cc-grid">
-            <CourseCard
-              v-for="course in archivedItems"
-              :key="course.id"
-              :course="course"
-              mode="archived"
-              :busy="restoreBusyId === course.id"
-              @open="handleOpenDetail"
-              @restore="handleRestore"
-            />
-          </div>
-        </a-spin>
+        <ArchivedCoursesPane
+          :items="archivedItems"
+          :loading="archivedLoading"
+          :error="archivedError"
+          :busy-id="restoreBusyId"
+          @retry="loadArchivedCourses"
+          @open="handleOpenDetail"
+          @restore="handleRestore"
+        />
       </a-tab-pane>
     </a-tabs>
 
-    <!-- ═══════ 创建课程 ═══════ -->
-    <a-modal
+    <CreateCourseModal
       v-model:open="createOpen"
-      title="创建课程"
-      :confirm-loading="creating"
-      ok-text="创建"
-      cancel-text="取消"
-      @ok="handleCreateCourse"
-    >
-      <a-form layout="vertical" class="create-form">
-        <a-form-item label="课程名称" required>
-          <a-input
-            v-model:value="createForm.name"
-            :maxlength="50"
-            placeholder="例如：机器学习导论"
-            @press-enter="handleCreateCourse"
-          />
-        </a-form-item>
-        <a-form-item label="课程简介">
-          <a-textarea
-            v-model:value="createForm.description"
-            :maxlength="500"
-            :rows="4"
-            placeholder="介绍一下这门课程的内容与适合人群（可选）"
-          />
-        </a-form-item>
-      </a-form>
-    </a-modal>
+      :creating="creating"
+      @submit="handleCreateCourse"
+    />
   </div>
 </template>
 
@@ -484,87 +365,6 @@ onMounted(() => {
 
 .cc-tabs :deep(.ant-tabs-ink-bar) {
   background: var(--color-primary-500);
-}
-
-.cc-spin :deep(.ant-spin-container) {
-  min-height: 320px;
-}
-
-/* ─── 工具栏 ─── */
-.discover-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 18px;
-}
-
-.discover-search {
-  width: min(340px, 100%);
-}
-
-/* ─── 卡片网格 ─── */
-.cc-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 16px;
-}
-
-.discover-pagination {
-  display: flex;
-  justify-content: center;
-  margin-top: 24px;
-}
-
-/* ─── 空状态 / 错误状态 ─── */
-.cc-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 56px 24px;
-  text-align: center;
-  background: var(--color-bg-card);
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-xl);
-}
-
-.cc-state h3 {
-  margin: 6px 0 0;
-  font-size: var(--text-lg);
-  color: var(--color-text-primary);
-}
-
-.cc-state p {
-  margin: 0 0 10px;
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-  max-width: 420px;
-}
-
-.state-icon {
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--color-primary-50);
-  color: var(--color-primary-500);
-  font-size: 26px;
-}
-
-.cc-state.error {
-  border-color: #f1d1c4;
-}
-
-.cc-state.error .state-icon {
-  background: var(--color-error-light);
-  color: var(--color-error);
-}
-
-/* ─── 创建课程表单 ─── */
-.create-form {
-  margin-top: 8px;
 }
 
 @media (max-width: 768px) {

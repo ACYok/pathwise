@@ -6,22 +6,12 @@
  * - 创建者/管理员：编辑信息、发布（先做就绪校验）、撤回、归档/恢复
  * 无读取权限（后端 404）展示友好提示，不暴露课程存在性
  * 路径：/courses/:courseId
+ * 展示区块拆分到 components/courses/，本页保留数据加载与生命周期编排。
  */
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { Modal } from "ant-design-vue";
-import {
-  BookOutlined,
-  EditOutlined,
-  EyeInvisibleOutlined,
-  InboxOutlined,
-  ReloadOutlined,
-  RocketOutlined,
-  RollbackOutlined,
-  TeamOutlined,
-  UndoOutlined,
-  UserOutlined,
-} from "@ant-design/icons-vue";
+import { InboxOutlined, ReloadOutlined, RocketOutlined } from "@ant-design/icons-vue";
 import {
   archiveCourse,
   enrollCourse,
@@ -35,7 +25,14 @@ import {
   type CourseItem,
   type CourseReadiness,
 } from "@/api/courses";
-import { formatCourseStatus, formatLearnerCount } from "@/lib/coursePresentation";
+import CourseDetailHero from "@/components/courses/CourseDetailHero.vue";
+import CourseEditModal from "@/components/courses/CourseEditModal.vue";
+import CourseLearningPanel from "@/components/courses/CourseLearningPanel.vue";
+import CourseManagePanel from "@/components/courses/CourseManagePanel.vue";
+import CoursePanel from "@/components/courses/CoursePanel.vue";
+import CourseProgressPanel from "@/components/courses/CourseProgressPanel.vue";
+import CoursePublishBlockedModal from "@/components/courses/CoursePublishBlockedModal.vue";
+import CourseStatePanel from "@/components/courses/CourseStatePanel.vue";
 import { describeReadinessMissing } from "@/lib/courseAccess";
 import { useCourseStore } from "@/stores/course";
 import { notifyError, notifySuccess, notifyWarning } from "@/utils/notify";
@@ -58,39 +55,12 @@ const loadError = ref("");
 const enrolling = ref(false);
 const mutating = ref(false);
 
-const statusLabel = computed(() =>
-  course.value ? formatCourseStatus(course.value.status) : "",
-);
-const visibilityLabel = computed(() => {
-  if (!course.value) return "";
-  return course.value.visibility === "public" ? "公开" : "私有";
-});
-const creatorLabel = computed(() => {
-  if (!course.value) return "";
-  if (course.value.is_owner) return "我创建的";
-  if (course.value.owner_name) return course.value.owner_name;
-  return "未知";
-});
-const learnerLabel = computed(() =>
-  formatLearnerCount(course.value?.learner_count ?? 0),
-);
 const progressPercent = computed(() =>
   Math.max(0, Math.min(100, course.value?.progress_percent ?? 0)),
 );
 const isPublished = computed(() => course.value?.status === "published");
 const isArchived = computed(() => course.value?.status === "archived");
 const canManage = computed(() => course.value?.can_manage === true);
-
-function formatDate(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleDateString("zh-CN", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
-}
 
 function isNotFoundError(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false;
@@ -260,24 +230,17 @@ function handleRestore() {
 
 const editOpen = ref(false);
 const editSaving = ref(false);
-const editForm = reactive({ name: "", description: "" });
 
-function openEditModal() {
-  editForm.name = course.value?.name || "";
-  editForm.description = course.value?.description || "";
-  editOpen.value = true;
-}
-
-async function handleSaveEdit() {
-  if (!editForm.name.trim()) {
+async function handleSaveEdit(payload: { name: string; description: string }) {
+  if (!payload.name) {
     notifyWarning("课程名称不能为空");
     return;
   }
   editSaving.value = true;
   try {
     const { data } = await updateCourse(courseId, {
-      name: editForm.name.trim(),
-      description: editForm.description.trim(),
+      name: payload.name,
+      description: payload.description,
     });
     if (data.code !== 0) {
       throw new Error(data.message || "保存失败");
@@ -307,66 +270,42 @@ onMounted(loadDetail);
   <div class="course-detail">
     <a-spin :spinning="loading" class="cd-spin">
       <!-- 404 / 无权访问 -->
-      <section v-if="notFound" class="cd-state">
-        <div class="state-icon"><InboxOutlined /></div>
-        <h2>课程不存在或无权访问</h2>
+      <CourseStatePanel v-if="notFound" title="课程不存在或无权访问">
+        <template #icon><InboxOutlined /></template>
         <p>课程可能已被删除、归档，或未对你开放。</p>
         <a-button type="primary" size="large" @click="router.push('/courses')">
           返回课程中心
         </a-button>
-      </section>
+      </CourseStatePanel>
 
       <!-- 加载失败 -->
-      <section v-else-if="loadError" class="cd-state error" role="alert">
-        <div class="state-icon"><ReloadOutlined /></div>
-        <h2>课程详情加载失败</h2>
+      <CourseStatePanel v-else-if="loadError" title="课程详情加载失败" variant="error">
+        <template #icon><ReloadOutlined /></template>
         <p>{{ loadError }}</p>
         <a-button type="primary" @click="loadDetail">重新加载</a-button>
-      </section>
+      </CourseStatePanel>
 
       <!-- 课程详情 -->
       <template v-else-if="course">
-        <header class="cd-hero">
-          <div class="hero-icon"><BookOutlined /></div>
-          <div class="hero-main">
-            <div class="hero-title-row">
-              <h1 class="hero-title">{{ course.name }}</h1>
-              <span class="hero-badge" :class="`badge-${course.status}`">{{ statusLabel }}</span>
-              <span v-if="!isArchived" class="hero-visibility" :class="{ public: course.visibility === 'public' }">
-                {{ visibilityLabel }}
-              </span>
-            </div>
-            <div class="hero-meta">
-              <span><UserOutlined /> {{ creatorLabel }}</span>
-              <span><TeamOutlined /> {{ learnerLabel }}</span>
-              <span>更新于 {{ formatDate(course.updated_at) }}</span>
-            </div>
-          </div>
-        </header>
+        <CourseDetailHero :course="course" />
 
         <div class="cd-layout">
           <div class="cd-main">
-            <section class="cd-panel">
-              <h2 class="panel-title">课程简介</h2>
+            <CoursePanel title="课程简介">
               <p class="panel-desc">{{ course.description?.trim() || "暂无简介" }}</p>
-            </section>
+            </CoursePanel>
 
-            <section v-if="course.is_enrolled" class="cd-panel">
-              <h2 class="panel-title">我的学习进度</h2>
-              <div class="progress-head">
-                <span>已完成节点比例</span>
-                <b>{{ progressPercent }}%</b>
-              </div>
-              <div class="progress-bar">
-                <div class="progress-fill" :style="{ width: progressPercent + '%' }" />
-              </div>
-              <a-button type="primary" size="large" class="cd-enter-btn" @click="handleEnterLearning">
-                进入学习
-              </a-button>
-            </section>
+            <CourseProgressPanel
+              v-if="course.is_enrolled"
+              :percent="progressPercent"
+              @enter="handleEnterLearning"
+            />
 
-            <section v-if="canManage && !isPublished && !isArchived" class="cd-panel manage-note">
-              <h2 class="panel-title">发布课程</h2>
+            <CoursePanel
+              v-if="canManage && !isPublished && !isArchived"
+              title="发布课程"
+              class="manage-note"
+            >
               <p class="panel-desc">
                 课程需要先具备知识库、已解析的教材与知识图谱节点，才能发布到发现页供社区学员选课。
               </p>
@@ -374,109 +313,47 @@ onMounted(loadDetail);
                 <template #icon><RocketOutlined /></template>
                 发布课程
               </a-button>
-            </section>
+            </CoursePanel>
           </div>
 
           <aside class="cd-aside">
-            <section class="cd-panel action-panel">
-              <h2 class="panel-title">学习</h2>
-              <a-button
-                v-if="!course.is_enrolled"
-                type="primary"
-                size="large"
-                block
-                :loading="enrolling"
-                @click="handleStartLearning"
-              >
-                开始学习
-              </a-button>
-              <a-button v-else type="primary" size="large" block @click="handleEnterLearning">
-                进入学习
-              </a-button>
-              <p v-if="!course.is_enrolled" class="action-hint">
-                选课后即可进入个性化学习路径。
-              </p>
-            </section>
-
-            <section v-if="canManage" class="cd-panel action-panel">
-              <h2 class="panel-title">课程管理</h2>
-              <div class="manage-actions">
-                <a-button block :disabled="mutating" @click="openEditModal">
-                  <template #icon><EditOutlined /></template>
-                  编辑课程信息
-                </a-button>
-                <a-button
-                  v-if="!isPublished && !isArchived"
-                  type="primary"
-                  block
-                  :loading="publishChecking || mutating"
-                  @click="handlePublish"
-                >
-                  <template #icon><RocketOutlined /></template>
-                  发布课程
-                </a-button>
-                <a-button v-if="isPublished" block :disabled="mutating" @click="handleUnpublish">
-                  <template #icon><EyeInvisibleOutlined /></template>
-                  撤回发布
-                </a-button>
-                <a-button v-if="!isArchived" block danger :disabled="mutating" @click="handleArchive">
-                  <template #icon><RollbackOutlined /></template>
-                  归档课程
-                </a-button>
-                <a-button v-if="isArchived" block type="primary" :disabled="mutating" @click="handleRestore">
-                  <template #icon><UndoOutlined /></template>
-                  恢复课程
-                </a-button>
-              </div>
-            </section>
+            <CourseLearningPanel
+              :enrolled="course.is_enrolled === true"
+              :enrolling="enrolling"
+              @start="handleStartLearning"
+              @enter="handleEnterLearning"
+            />
+            <CourseManagePanel
+              v-if="canManage"
+              :is-published="isPublished"
+              :is-archived="isArchived"
+              :mutating="mutating"
+              :publish-checking="publishChecking"
+              @edit="editOpen = true"
+              @publish="handlePublish"
+              @unpublish="handleUnpublish"
+              @archive="handleArchive"
+              @restore="handleRestore"
+            />
           </aside>
         </div>
       </template>
     </a-spin>
 
-    <!-- ═══════ 编辑课程信息 ═══════ -->
-    <a-modal
+    <CourseEditModal
       v-model:open="editOpen"
-      title="编辑课程信息"
-      :confirm-loading="editSaving"
-      ok-text="保存"
-      cancel-text="取消"
-      @ok="handleSaveEdit"
-    >
-      <a-form layout="vertical" class="edit-form">
-        <a-form-item label="课程名称" required>
-          <a-input v-model:value="editForm.name" :maxlength="50" placeholder="课程名称" />
-        </a-form-item>
-        <a-form-item label="课程简介">
-          <a-textarea
-            v-model:value="editForm.description"
-            :maxlength="500"
-            :rows="4"
-            placeholder="介绍一下这门课程的内容与适合人群"
-          />
-        </a-form-item>
-      </a-form>
-    </a-modal>
+      :name="course?.name || ''"
+      :description="course?.description || ''"
+      :saving="editSaving"
+      @submit="handleSaveEdit"
+    />
 
-    <!-- ═══════ 发布就绪校验未通过 ═══════ -->
-    <a-modal
+    <CoursePublishBlockedModal
       v-model:open="publishBlockedOpen"
-      title="课程内容尚未就绪"
-      ok-text="去完善课程内容"
-      cancel-text="稍后再说"
-      @ok="goCompleteCourseContent"
-    >
-      <p class="blocked-intro">发布前还需要完成以下内容：</p>
-      <ul class="blocked-list">
-        <li v-for="label in publishMissing" :key="label">
-          {{ label }}
-        </li>
-      </ul>
-      <p v-if="readinessInfo" class="blocked-meta">
-        已解析教材 {{ readinessInfo.processed_material_count }} 份 ·
-        知识图谱节点 {{ readinessInfo.graph_node_count }} 个
-      </p>
-    </a-modal>
+      :missing="publishMissing"
+      :readiness="readinessInfo"
+      @complete="goCompleteCourseContent"
+    />
   </div>
 </template>
 
@@ -493,100 +370,6 @@ onMounted(loadDetail);
   min-height: 320px;
 }
 
-/* ─── 顶部课程信息 ─── */
-.cd-hero {
-  display: flex;
-  gap: 18px;
-  padding: 24px;
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-sm);
-  margin-bottom: 18px;
-}
-
-.hero-icon {
-  width: 64px;
-  height: 64px;
-  flex-shrink: 0;
-  border-radius: var(--radius-lg);
-  display: grid;
-  place-items: center;
-  background: linear-gradient(135deg, var(--color-primary-600), var(--color-primary-400));
-  color: #fff;
-  font-size: 30px;
-}
-
-.hero-main {
-  flex: 1;
-  min-width: 0;
-}
-
-.hero-title-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-
-.hero-title {
-  margin: 0;
-  font-size: var(--text-3xl);
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  color: var(--color-text-primary);
-}
-
-.hero-badge {
-  padding: 2px 10px;
-  border-radius: var(--radius-full);
-  font-size: var(--text-xs);
-  font-weight: 500;
-}
-
-.badge-published {
-  color: var(--color-primary-700);
-  background: var(--color-primary-50);
-}
-
-.badge-draft {
-  color: var(--color-text-secondary);
-  background: var(--color-bg-hover);
-}
-
-.badge-archived {
-  color: var(--color-warning-dark);
-  background: var(--color-warning-light);
-}
-
-.hero-visibility {
-  padding: 2px 10px;
-  border-radius: var(--radius-full);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  background: var(--color-bg-hover);
-}
-
-.hero-visibility.public {
-  color: var(--color-info);
-  background: var(--color-info-light);
-}
-
-.hero-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 18px;
-  margin-top: 10px;
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-}
-
-.hero-meta span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
 /* ─── 主体两栏 ─── */
 .cd-layout {
   display: grid;
@@ -601,21 +384,6 @@ onMounted(loadDetail);
   gap: 18px;
 }
 
-.cd-panel {
-  padding: 22px 24px;
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-sm);
-}
-
-.panel-title {
-  margin: 0 0 12px;
-  font-size: var(--text-lg);
-  font-weight: 700;
-  color: var(--color-text-primary);
-}
-
 .panel-desc {
   margin: 0;
   font-size: var(--text-base);
@@ -628,123 +396,10 @@ onMounted(loadDetail);
   margin-bottom: 14px;
 }
 
-/* ─── 进度 ─── */
-.progress-head {
-  display: flex;
-  justify-content: space-between;
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-  margin-bottom: 8px;
-}
-
-.progress-head b {
-  color: var(--color-primary-600);
-}
-
-.progress-bar {
-  height: 10px;
-  border-radius: var(--radius-full);
-  background: var(--color-primary-50);
-  overflow: hidden;
-}
-
-.progress-fill {
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, var(--color-primary-600), var(--color-primary-400));
-  transition: width 0.8s ease;
-}
-
-.cd-enter-btn {
-  margin-top: 18px;
-}
-
-/* ─── 右侧操作区 ─── */
 .cd-aside {
   display: flex;
   flex-direction: column;
   gap: 18px;
-}
-
-.action-hint {
-  margin: 12px 0 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  text-align: center;
-}
-
-.manage-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-/* ─── 状态页 ─── */
-.cd-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 72px 24px;
-  text-align: center;
-  background: var(--color-bg-card);
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-xl);
-}
-
-.cd-state h2 {
-  margin: 6px 0 0;
-  font-size: var(--text-2xl);
-  color: var(--color-text-primary);
-}
-
-.cd-state p {
-  margin: 0 0 10px;
-  font-size: var(--text-base);
-  color: var(--color-text-secondary);
-}
-
-.state-icon {
-  width: 64px;
-  height: 64px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--color-primary-50);
-  color: var(--color-primary-500);
-  font-size: 30px;
-}
-
-.cd-state.error {
-  border-color: #f1d1c4;
-}
-
-.cd-state.error .state-icon {
-  background: var(--color-error-light);
-  color: var(--color-error);
-}
-
-/* ─── 发布阻塞弹窗 ─── */
-.blocked-intro {
-  margin: 4px 0 8px;
-  color: var(--color-text-primary);
-}
-
-.blocked-list {
-  margin: 0 0 12px;
-  padding-left: 18px;
-  color: var(--color-text-secondary);
-  line-height: 2;
-}
-
-.blocked-meta {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-.edit-form {
-  margin-top: 8px;
 }
 
 @media (max-width: 960px) {
@@ -760,10 +415,6 @@ onMounted(loadDetail);
 @media (max-width: 768px) {
   .course-detail {
     padding: 16px 16px 32px;
-  }
-
-  .cd-hero {
-    flex-direction: column;
   }
 }
 </style>
