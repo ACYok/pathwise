@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { OnboardingStatus } from "@/api/onboarding";
-import { resolveOnboardingRedirect } from "./onboardingRoute";
+import {
+  resolveGuardRedirect,
+  resolveOnboardingRedirect,
+  shouldFetchOnboardingStatus,
+  type RouteGuardInput,
+} from "./onboardingRoute";
 
 const incompleteProfile = {
   profile_complete: false,
@@ -61,5 +66,86 @@ describe("onboarding route redirection", () => {
 
   it("returns null when status is unavailable so network failures never block navigation", () => {
     expect(resolveOnboardingRedirect(null, "/dashboard")).toBeNull();
+  });
+});
+
+const guardBase: RouteGuardInput = {
+  token: "test-token",
+  requiresAuth: true,
+  guest: false,
+  targetPath: "/dashboard",
+  status: null,
+};
+
+describe("route guard decisions", () => {
+  it("keeps course center reachable without enrollments", () => {
+    expect(
+      resolveGuardRedirect({
+        ...guardBase,
+        targetPath: "/courses",
+        status: profileCompleteWithoutCourse,
+      }),
+    ).toBeNull();
+    expect(
+      resolveGuardRedirect({
+        ...guardBase,
+        targetPath: "/profile/chat",
+        status: profileCompleteWithoutCourse,
+      }),
+    ).toBeNull();
+  });
+
+  it("redirects unauthenticated users away from protected pages", () => {
+    expect(resolveGuardRedirect({ ...guardBase, token: null })).toBe("/login");
+  });
+
+  it("redirects logged-in users away from guest pages", () => {
+    expect(resolveGuardRedirect({ ...guardBase, guest: true, targetPath: "/login" })).toBe(
+      "/dashboard",
+    );
+  });
+
+  it("lets anonymous users reach guest pages", () => {
+    expect(
+      resolveGuardRedirect({
+        ...guardBase,
+        token: null,
+        requiresAuth: false,
+        guest: true,
+        targetPath: "/login",
+      }),
+    ).toBeNull();
+  });
+
+  it("routes protected pages through the onboarding flow", () => {
+    expect(resolveGuardRedirect({ ...guardBase, status: incompleteProfile })).toBe("/profile/chat");
+    expect(resolveGuardRedirect({ ...guardBase, status: profileCompleteWithoutCourse })).toBe(
+      "/courses",
+    );
+  });
+
+  it("allows navigation when onboarding status is unavailable", () => {
+    expect(resolveGuardRedirect({ ...guardBase, status: null })).toBeNull();
+  });
+
+  it("never redirects to the target itself", () => {
+    expect(
+      resolveGuardRedirect({ ...guardBase, targetPath: "/profile/chat", status: incompleteProfile }),
+    ).toBeNull();
+  });
+
+  it("ignores unprotected pages", () => {
+    expect(
+      resolveGuardRedirect({ ...guardBase, requiresAuth: false, targetPath: "/not-found" }),
+    ).toBeNull();
+  });
+
+  it("fetches onboarding status only for protected pages with token and unknown status", () => {
+    expect(shouldFetchOnboardingStatus(guardBase)).toBe(true);
+    expect(shouldFetchOnboardingStatus({ ...guardBase, token: null })).toBe(false);
+    expect(shouldFetchOnboardingStatus({ ...guardBase, requiresAuth: false })).toBe(false);
+    expect(shouldFetchOnboardingStatus({ ...guardBase, status: profileCompleteWithoutCourse })).toBe(
+      false,
+    );
   });
 });

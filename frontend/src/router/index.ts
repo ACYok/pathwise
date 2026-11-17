@@ -1,6 +1,12 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { getToken } from "@/utils/token";
 import { clearRouteLoadRecoveryMarker, recoverFromRouteLoadError } from "@/lib/routeLoadRecovery";
+import { useOnboardingStore } from "@/stores/onboarding";
+import {
+  resolveGuardRedirect,
+  shouldFetchOnboardingStatus,
+  type RouteGuardInput,
+} from "@/lib/onboardingRoute";
 
 const router = createRouter({
   history: createWebHistory(),
@@ -101,13 +107,25 @@ const router = createRouter({
   ],
 });
 
-router.beforeEach((to, _from, next) => {
+router.beforeEach(async (to, _from, next) => {
   const token = getToken();
+  const onboardingStore = useOnboardingStore();
+  const guardInput: RouteGuardInput = {
+    token,
+    requiresAuth: to.meta.requiresAuth === true,
+    guest: to.meta.guest === true,
+    targetPath: to.path,
+    status: onboardingStore.status,
+  };
 
-  if (to.meta.requiresAuth && !token) {
-    next("/login");
-  } else if (to.meta.guest && token) {
-    next("/dashboard");
+  // 受保护页 + 已登录 + 状态未知：先拉取引导状态；失败时保持 null，放行不阻塞导航
+  if (shouldFetchOnboardingStatus(guardInput)) {
+    await onboardingStore.refresh();
+  }
+
+  const redirect = resolveGuardRedirect({ ...guardInput, status: onboardingStore.status });
+  if (redirect !== null) {
+    next(redirect);
   } else {
     next();
   }
