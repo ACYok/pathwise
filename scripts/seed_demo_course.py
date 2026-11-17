@@ -63,6 +63,10 @@ class SeedDependencies:
         """处理教材：章节提取 → 分块 → 向量化 → 落库。"""
         _process_text_material(db, material_id)
 
+    def extract_knowledge_points(self, db: Session, material_id: int, course_id: int) -> None:
+        """从已处理教材提取结构化知识点，保证示例课程知识页有内容。"""
+        knowledge_service._extract_knowledge_points(material_id, course_id)
+
     def extract_and_build_graph(self, db: Session, course_id: int) -> dict:
         """从已处理教材构建知识图谱。"""
         return knowledge_graph_service.extract_and_build_graph(db, course_id)
@@ -231,6 +235,7 @@ def _import_materials(db: Session, course_id: int, deps: SeedDependencies) -> No
             continue
         saved = deps.save_material(db, course_id, md_file.name, md_file.read_bytes())
         deps.process_material(db, saved["material_id"])
+        deps.extract_knowledge_points(db, saved["material_id"], course_id)
         logger.info("教材 %s 导入完成 (material_id=%s)", md_file.name, saved["material_id"])
 
 

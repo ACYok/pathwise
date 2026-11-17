@@ -43,6 +43,7 @@ class FakeDependencies:
         self.node_count = node_count
         self.saved: list[tuple[int, str, bytes]] = []
         self.processed: list[int] = []
+        self.extracted_points: list[tuple[int, int]] = []
         self.graph_builds: list[int] = []
         self.deleted_materials: list[int] = []
         self.deleted_graphs: list[int] = []
@@ -79,6 +80,9 @@ class FakeDependencies:
             kb.status = "ready"
         db.commit()
         self.processed.append(material_id)
+
+    def extract_knowledge_points(self, db: Session, material_id: int, course_id: int) -> None:
+        self.extracted_points.append((material_id, course_id))
 
     def extract_and_build_graph(self, db: Session, course_id: int) -> dict:
         self.graph_builds.append(course_id)
@@ -189,6 +193,7 @@ def test_seed_first_run_creates_demo_course(db: Session, monkeypatch):
 
     assert result["status"] == "ok"
     assert result["graph_node_count"] == deps.node_count
+    assert len(deps.extracted_points) == len(deps.processed)
 
     user = db.execute(select(User).where(User.username == "demo")).scalar_one()
     assert result["user_id"] == user.id
