@@ -434,6 +434,22 @@ def test_publish_api_not_ready_returns_400(
     assert "未就绪" in response.json()["detail"]
 
 
+def test_publish_api_rejects_archived_course_with_400(
+    db: Session, owner: User, monkeypatch
+):
+    archived = Course(
+        name="归档课", owner_user_id=owner.id, visibility="private", status="archived"
+    )
+    db.add(archived)
+    db.commit()
+
+    client = _api_client(monkeypatch, db, owner)
+    response = client.post(f"/api/courses/{archived.id}/publish", headers=AUTH_HEADERS)
+
+    assert response.status_code == 400
+    assert "恢复" in response.json()["detail"]
+
+
 def test_archived_route_not_swallowed_by_course_id(
     db: Session, actors: dict[str, User], monkeypatch
 ):
