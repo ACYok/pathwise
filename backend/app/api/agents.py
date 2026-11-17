@@ -24,7 +24,7 @@ from app.services.agent_bus import (
     get_message_protocol,
     get_pipeline_definition,
 )
-from app.services.course_access import require_course_access
+from app.services.course_access import require_course_learning_access
 
 router = APIRouter(prefix="/api/agents", tags=["多智能体状态"])
 security = HTTPBearer()
@@ -135,7 +135,7 @@ async def start_orchestration(
 ):
     """启动一次真实 LangGraph 多智能体编排，用于赛题演示和业务串联。"""
     user = auth_service.get_current_user(cred.credentials, db)
-    require_course_access(db, user.id, req.course_id)
+    require_course_learning_access(db, user.id, req.course_id)
     run_id = req.run_id or f"agent-run-{uuid.uuid4().hex[:12]}"
     supervisor = Supervisor(event_bus=AgentEventBus())
     result = await supervisor.run({

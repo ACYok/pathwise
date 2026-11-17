@@ -411,13 +411,27 @@ def test_non_enrolled_user_cannot_use_tutor_stream_for_public_course(
     assert exc_info.value.status_code == 404
 
 
-def test_non_enrolled_user_cannot_clear_conversations_for_public_course(
+def test_non_enrolled_user_can_clear_own_conversations_for_public_course(
     db: Session, actors: dict[str, User], monkeypatch
 ):
     course = make_public_course(db, actors["owner"].id)
     auth_as(monkeypatch, actors["other"])
 
+    resp = tutor_api.clear_conversations(course_id=course.id, cred=CRED, db=db)
+    assert resp["code"] == 0
+
+
+def test_non_enrolled_user_cannot_start_orchestration_for_public_course(
+    db: Session, actors: dict[str, User], monkeypatch
+):
+    from app.api import agents as agents_api
+    from app.api.agents import AgentOrchestrationRequest
+
+    course = make_public_course(db, actors["owner"].id)
+    auth_as(monkeypatch, actors["other"])
+    req = AgentOrchestrationRequest(course_id=course.id, task_type="build_knowledge_graph")
+
     with pytest.raises(HTTPException) as exc_info:
-        tutor_api.clear_conversations(course_id=course.id, cred=CRED, db=db)
+        asyncio.run(agents_api.start_orchestration(req=req, cred=CRED, db=db))
     assert exc_info.value.status_code == 404
 

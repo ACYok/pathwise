@@ -43,7 +43,7 @@ def test_start_orchestration_runs_supervisor_and_returns_trace(monkeypatch):
     monkeypatch.setattr(agents_api, "Supervisor", FakeSupervisor)
     # 课程访问校验不在本测试范围（由 test_learning_course_access.py 覆盖），
     # 此处 mock 掉以避免真实数据库连接。
-    monkeypatch.setattr(agents_api, "require_course_access", lambda db, user_id, course_id: None)
+    monkeypatch.setattr(agents_api, "require_course_learning_access", lambda db, user_id, course_id: None)
 
     app = FastAPI()
     app.include_router(agents_api.router)

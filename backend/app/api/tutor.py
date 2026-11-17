@@ -92,6 +92,6 @@ def clear_conversations(
     db: Session = Depends(get_db),
 ):
     user = auth_service.get_current_user(cred.credentials, db)
-    require_course_learning_access(db, user.id, course_id)
+    require_course_access(db, user.id, course_id)
     tutor_service.clear_conversations(db, user.id, course_id)
     return {"code": 0, "message": "ok", "data": None}
