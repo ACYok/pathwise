@@ -47,6 +47,16 @@ export const useCourseStore = defineStore('course', () => {
     window.localStorage.removeItem(ACTIVE_COURSE_STORAGE_KEY)
   }
 
+  /** 登出 / 切换账号时清空课程上下文，避免跨账号泄漏上一用户的数据 */
+  function reset() {
+    courses.value = []
+    discoverCourses.value = []
+    discoverTotal.value = 0
+    loading.value = false
+    discoverLoading.value = false
+    clearActiveCourse()
+  }
+
   async function fetchCourses() {
     if (courses.value.length > 0) {
       normalizeActiveCourse()
@@ -104,5 +114,6 @@ export const useCourseStore = defineStore('course', () => {
     fetchDiscoverCourses,
     ensureActiveCourseId,
     setActiveCourse,
+    reset,
   }
 })

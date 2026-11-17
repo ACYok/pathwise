@@ -158,6 +158,7 @@ function handleAssessmentTutoringConsumed(eventId: string) {
 function handleLogout() {
   authStore.logout();
   onboardingStore.reset();
+  courseStore.reset();
   router.push("/login");
 }
 

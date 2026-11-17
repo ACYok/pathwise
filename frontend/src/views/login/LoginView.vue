@@ -6,12 +6,14 @@ import { login, register } from "@/api/auth";
 import { setToken } from "@/utils/token";
 import { useAuthStore } from "@/stores/auth";
 import { useOnboardingStore } from "@/stores/onboarding";
+import { useCourseStore } from "@/stores/course";
 import type { LoginRequest, RegisterRequest } from "@/types/auth";
 import { getAccountType, getAuthErrorMessage, normalizeAccount } from "./loginAccount";
 
 const router = useRouter();
 const authStore = useAuthStore();
 const onboardingStore = useOnboardingStore();
+const courseStore = useCourseStore();
 const isLogin = ref(true);
 const loading = ref(false);
 
@@ -33,8 +35,9 @@ async function completeLogin(account: string, password: string) {
   if (data.code === 0 && data.data) {
     setToken(data.data.access_token, data.data.refresh_token);
     await authStore.fetchUser();
-    // 清除上个会话的引导状态，由守卫为当前用户重新拉取并分流
+    // 清除上个会话的引导状态与课程上下文，由守卫为当前用户重新拉取并分流
     onboardingStore.reset();
+    courseStore.reset();
     message.success("登录成功");
     router.push("/");
   }
