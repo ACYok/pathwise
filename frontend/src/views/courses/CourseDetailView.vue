@@ -7,7 +7,7 @@
  * 无读取权限（后端 404）展示友好提示，不暴露课程存在性
  * 路径：/courses/:courseId
  */
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { Modal } from "ant-design-vue";
 import {
@@ -36,6 +36,7 @@ import {
   type CourseReadiness,
 } from "@/api/courses";
 import { formatCourseStatus, formatLearnerCount } from "@/lib/coursePresentation";
+import { describeReadinessMissing } from "@/lib/courseAccess";
 import { useCourseStore } from "@/stores/course";
 import { notifyError, notifySuccess, notifyWarning } from "@/utils/notify";
 
@@ -43,8 +44,12 @@ const router = useRouter();
 const route = useRoute();
 const courseStore = useCourseStore();
 
-const rawId = Number(route.params.courseId);
-const courseId = Number.isInteger(rawId) && rawId > 0 ? rawId : 0;
+function parseCourseId(): number {
+  const rawId = Number(route.params.courseId);
+  return Number.isInteger(rawId) && rawId > 0 ? rawId : 0;
+}
+
+let courseId = parseCourseId();
 
 const course = ref<CourseItem | null>(null);
 const loading = ref(true);
@@ -97,6 +102,7 @@ async function loadDetail() {
   loading.value = true;
   loadError.value = "";
   notFound.value = false;
+  course.value = null;
   try {
     if (!courseId) {
       notFound.value = true;
@@ -150,11 +156,10 @@ function handleEnterLearning() {
 
 /* ─── 课程管理（创建者/管理员） ─── */
 
-const MISSING_LABELS: Record<string, string> = {
-  knowledge_base: "尚未建立课程知识库",
-  processed_material: "还没有完成解析的教材",
-  knowledge_graph: "知识图谱中还没有知识点",
-};
+function goCompleteCourseContent() {
+  if (courseId) courseStore.setActiveCourse(courseId);
+  router.push("/knowledge");
+}
 
 /** 统一生命周期操作：执行 → 提示 → 刷新详情 */
 async function doMutate(action: () => Promise<void>, successMessage: string) {
@@ -185,7 +190,7 @@ async function handlePublish() {
     }
     readinessInfo.value = data.data;
     if (!data.data.ready) {
-      publishMissing.value = data.data.missing;
+      publishMissing.value = describeReadinessMissing(data.data.missing);
       publishBlockedOpen.value = true;
       return;
     }
@@ -286,6 +291,14 @@ async function handleSaveEdit() {
     editSaving.value = false;
   }
 }
+
+watch(
+  () => route.params.courseId,
+  () => {
+    courseId = parseCourseId();
+    loadDetail();
+  },
+);
 
 onMounted(loadDetail);
 </script>
@@ -451,12 +464,12 @@ onMounted(loadDetail);
       title="课程内容尚未就绪"
       ok-text="去完善课程内容"
       cancel-text="稍后再说"
-      @ok="router.push('/knowledge')"
+      @ok="goCompleteCourseContent"
     >
       <p class="blocked-intro">发布前还需要完成以下内容：</p>
       <ul class="blocked-list">
-        <li v-for="key in publishMissing" :key="key">
-          {{ MISSING_LABELS[key] || key }}
+        <li v-for="label in publishMissing" :key="label">
+          {{ label }}
         </li>
       </ul>
       <p v-if="readinessInfo" class="blocked-meta">

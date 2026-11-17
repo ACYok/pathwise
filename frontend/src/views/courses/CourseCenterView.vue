@@ -182,6 +182,7 @@ async function handleRestore(courseId: number) {
     if (mine.data.code === 0 && mine.data.data) {
       syncMyCourses(mine.data.data);
     }
+    await loadDiscoverCourses();
   } catch (e) {
     notifyError(e, "恢复失败，请稍后重试");
   } finally {
@@ -272,9 +273,14 @@ onMounted(() => {
           <section v-else-if="!courseStore.loading && !myCourses.length" class="cc-state">
             <div class="state-icon"><BookOutlined /></div>
             <h3>还没有加入课程</h3>
-            <p v-if="discoverTotal > 0">去发现页挑选一门感兴趣的课程开始学习。</p>
+            <p v-if="discoverError">发现页暂时加载失败，请稍后重试。</p>
+            <p v-else-if="discoverTotal > 0">去发现页挑选一门感兴趣的课程开始学习。</p>
             <p v-else>创建第一门课程，导入教材即可构建专属知识体系。</p>
-            <a-button v-if="discoverTotal > 0" type="primary" @click="activeTab = 'discover'">
+            <a-button v-if="discoverError" type="primary" @click="loadDiscoverCourses">
+              <template #icon><ReloadOutlined /></template>
+              重新加载发现页
+            </a-button>
+            <a-button v-else-if="discoverTotal > 0" type="primary" @click="activeTab = 'discover'">
               <template #icon><CompassOutlined /></template>
               去发现
             </a-button>
