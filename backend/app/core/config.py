@@ -83,6 +83,9 @@ class Settings(BaseSettings):
 
     # Multi-course community
     admin_usernames: str = ""  # 逗号分隔的管理员用户名，启动时自动标记
+    admin_account_username: str = "admin"  # 固定管理员用户名，启动时确保存在
+    admin_account_email: str = "admin@admin.com"  # 固定管理员登录邮箱
+    admin_account_password: str = "admin123456"  # 固定管理员密码，启动时重置；生产环境必须用环境变量覆盖
     demo_username: str = "demo"  # 示例社区课程演示账号（scripts/seed_demo_course.py 使用）
     demo_account_password: str = ""  # 演示账号密码，种子脚本要求非空
 

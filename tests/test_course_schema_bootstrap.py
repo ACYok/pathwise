@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -10,12 +11,27 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.core.config import settings
 from app.core.database import Base
+from app.core.security import hash_password, verify_password
 from app.models.course_enrollment import StudentCourseEnrollment
 from app.models.learning_path import LearningPath
 from app.models.student_profile import Course
 from app.models.user import User
+from app.schemas.auth import UserLoginRequest
+from app.services import auth as auth_service
 from app.services import course_bootstrap
 from app.services.course_bootstrap import bootstrap_multi_course
+
+
+@pytest.fixture(autouse=True)
+def disable_fixed_admin_by_default(monkeypatch):
+    """既有用例默认关闭固定管理员，避免掩盖“无管理员”兜底分支；固定账号用例自行开启。"""
+    monkeypatch.setattr(settings, "admin_account_password", "")
+
+
+def _enable_fixed_admin(monkeypatch, password: str = "admin123456") -> None:
+    monkeypatch.setattr(settings, "admin_account_username", "admin")
+    monkeypatch.setattr(settings, "admin_account_email", "admin@admin.com")
+    monkeypatch.setattr(settings, "admin_account_password", password)
 
 
 def make_session() -> Session:
@@ -161,3 +177,63 @@ def test_bootstrap_recovers_from_concurrent_system_user_insert(monkeypatch):
     assert result["courses_owned"] == 1
     assert course.owner_user_id == system.id
     assert (system.role, system.is_active) == ("admin", False)
+
+
+def test_bootstrap_creates_fixed_admin_account(monkeypatch):
+    """固定管理员：首次启动创建 admin 账号，后续启动复用且不重复建号。"""
+    _enable_fixed_admin(monkeypatch)
+    with make_session() as db:
+        first = bootstrap_multi_course(db)
+        second = bootstrap_multi_course(db)
+        admin = db.query(User).filter_by(username="admin").one()
+        db.refresh(admin)
+        admin_count = db.query(User).filter_by(username="admin").count()
+
+    assert first["admin_account"] == "created"
+    assert second["admin_account"] == "ensured"
+    assert admin_count == 1
+    assert admin.role == "admin"
+    assert admin.is_active is True
+    assert admin.email == "admin@admin.com"
+    assert verify_password("admin123456", admin.hashed_password)
+
+
+def test_fixed_admin_can_login_with_email(monkeypatch):
+    """固定管理员可通过邮箱 admin@admin.com + 配置密码登录。"""
+    _enable_fixed_admin(monkeypatch)
+    with make_session() as db:
+        bootstrap_multi_course(db)
+        tokens = auth_service.login_user(
+            db, UserLoginRequest(account="admin@admin.com", password="admin123456")
+        )
+
+    assert tokens.access_token
+    assert tokens.refresh_token
+
+
+def test_bootstrap_repairs_fixed_admin_role_and_password(monkeypatch):
+    """固定管理员被改坏（角色/密码/禁用）时，启动回填恢复为可登录状态。"""
+    _enable_fixed_admin(monkeypatch)
+    with make_session() as db:
+        db.add(
+            User(
+                username="admin",
+                email="admin@admin.com",
+                hashed_password=hash_password("wrong-password"),
+                role="student",
+                is_active=False,
+            )
+        )
+        db.commit()
+
+        result = bootstrap_multi_course(db)
+        admin = db.query(User).filter_by(username="admin").one()
+        db.refresh(admin)
+        restored = verify_password("admin123456", admin.hashed_password)
+        old_rejected = verify_password("wrong-password", admin.hashed_password)
+
+    assert result["admin_account"] == "ensured"
+    assert admin.role == "admin"
+    assert admin.is_active is True
+    assert restored is True
+    assert old_rejected is False

@@ -36,23 +36,27 @@ _ENROLLMENT_SOURCES: tuple[type, ...] = (
 def bootstrap_multi_course(db: Session) -> dict:
     """幂等回填多课程数据，返回各项处理数量。"""
     result = {
+        "admin_account": "disabled",
         "admin_marked": 0,
         "courses_owned": 0,
         "enrollments_created": 0,
         "archived_legacy_resources": 0,
     }
 
-    # 1. 按配置把已存在用户标记为管理员
+    # 1. 确保固定管理员账号存在（账号/邮箱/密码取自配置），失败账密可随时恢复
+    result["admin_account"] = _ensure_fixed_admin(db)
+
+    # 2. 按配置把已存在用户标记为管理员
     result["admin_marked"] = _mark_configured_admins(db)
 
-    # 2. 无管理员且有 owner 为空的课程时，创建内部 system 账号兜底
+    # 3. 无管理员且有 owner 为空的课程时，创建内部 system 账号兜底
     admins = list(db.execute(select(User).where(User.role == "admin").order_by(User.id)).scalars())
     ownerless_courses = list(db.execute(select(Course).where(Course.owner_user_id.is_(None))).scalars())
     system_user: User | None = None
     if not admins and ownerless_courses:
         system_user = _ensure_system_admin(db)
 
-    # 3. owner 为空的课程归第一个管理员（没有则 system），保持历史可见性
+    # 4. owner 为空的课程归第一个管理员（没有则 system），保持历史可见性
     first_admin = admins[0] if admins else system_user
     if first_admin is not None:
         for course in ownerless_courses:
@@ -62,10 +66,10 @@ def bootstrap_multi_course(db: Session) -> dict:
             result["courses_owned"] += 1
         db.flush()
 
-    # 4. 从学习类业务表收集 (user_id, course_id) 去重写入选课记录
+    # 5. 从学习类业务表收集 (user_id, course_id) 去重写入选课记录
     result["enrollments_created"] = _backfill_enrollments(db)
 
-    # 5. 归档历史无归属（user_id IS NULL）的生成资源，用户态查询严格按用户隔离
+    # 6. 归档历史无归属（user_id IS NULL）的生成资源，用户态查询严格按用户隔离
     result["archived_legacy_resources"] = _archive_legacy_null_owner_resources(db)
 
     db.commit()
@@ -83,6 +87,56 @@ def _archive_legacy_null_owner_resources(db: Session) -> int:
     for item in items:
         item.status = "archived"
     return len(items)
+
+
+def _ensure_fixed_admin(db: Session) -> str:
+    """确保固定管理员账号可用，返回 created / ensured / disabled。
+
+    账号、邮箱、密码取自配置；已存在时强制恢复为 admin + 启用 + 配置密码，
+    保证演示账号始终可登录。密码为空表示关闭该机制。
+    """
+    username = (settings.admin_account_username or "").strip()
+    email = (settings.admin_account_email or "").strip().lower()
+    password = settings.admin_account_password or ""
+    if not username or not password:
+        return "disabled"
+
+    user = _find_user_by_username(db, username)
+    if user is None and email:
+        user = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
+
+    if user is None:
+        try:
+            with db.begin_nested():
+                user = User(
+                    username=username,
+                    email=email or None,
+                    hashed_password=hash_password(password),
+                    role="admin",
+                    nickname="管理员",
+                    is_active=True,
+                )
+                db.add(user)
+                db.flush()
+        except IntegrityError:
+            # 多进程同时启动：另一进程已创建同账号，回读后继续修复
+            user = _find_user_by_username(db, username)
+            if user is None:
+                raise
+        status = "created"
+    else:
+        status = "ensured"
+
+    user.role = "admin"
+    user.is_active = True
+    user.hashed_password = hash_password(password)
+    if email and user.email != email:
+        email_taken = db.execute(
+            select(User.id).where(User.email == email, User.id != user.id)
+        ).first()
+        if email_taken is None:
+            user.email = email
+    return status
 
 
 def _mark_configured_admins(db: Session) -> int:
