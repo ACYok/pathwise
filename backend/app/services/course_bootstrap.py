@@ -7,6 +7,7 @@
 import secrets
 
 from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -99,22 +100,49 @@ def _mark_configured_admins(db: Session) -> int:
     return marked
 
 
+def _find_user_by_username(db: Session, username: str) -> User | None:
+    return db.execute(select(User).where(User.username == username)).scalar_one_or_none()
+
+
 def _ensure_system_admin(db: Session) -> User:
-    """创建或复用内部 system 账号（不可登录，随机密码）。"""
-    system = db.execute(select(User).where(User.username == SYSTEM_USERNAME)).scalar_one_or_none()
+    """创建或复用内部 system 账号（不可登录，随机密码）；并发抢先创建时回读复用。"""
+    system = _find_user_by_username(db, SYSTEM_USERNAME)
     if system is None:
-        system = User(
-            username=SYSTEM_USERNAME,
-            hashed_password=hash_password(secrets.token_urlsafe(32)),
-            role="admin",
-            is_active=False,
-        )
-        db.add(system)
-        db.flush()
-    else:
-        system.role = "admin"
-        system.is_active = False
+        try:
+            with db.begin_nested():
+                system = User(
+                    username=SYSTEM_USERNAME,
+                    hashed_password=hash_password(secrets.token_urlsafe(32)),
+                    role="admin",
+                    is_active=False,
+                )
+                db.add(system)
+                db.flush()
+        except IntegrityError:
+            # 多进程同时启动：另一进程已创建同名账号，回读后复用
+            system = _find_user_by_username(db, SYSTEM_USERNAME)
+            if system is None:
+                raise
+    system.role = "admin"
+    system.is_active = False
     return system
+
+
+def _existing_enrollments(db: Session) -> dict[tuple[int, int], StudentCourseEnrollment]:
+    """一次查询加载全部选课记录，按 (user_id, course_id) 建索引，避免逐条探测。"""
+    return {
+        (enrollment.user_id, enrollment.course_id): enrollment
+        for enrollment in db.execute(select(StudentCourseEnrollment)).scalars()
+    }
+
+
+def _find_enrollment(db: Session, user_id: int, course_id: int) -> StudentCourseEnrollment | None:
+    return db.execute(
+        select(StudentCourseEnrollment).where(
+            StudentCourseEnrollment.user_id == user_id,
+            StudentCourseEnrollment.course_id == course_id,
+        )
+    ).scalar_one_or_none()
 
 
 def _backfill_enrollments(db: Session) -> int:
@@ -127,24 +155,30 @@ def _backfill_enrollments(db: Session) -> int:
         pairs.update((user_id, course_id) for user_id, course_id in rows)
 
     owners = {course.id: course.owner_user_id for course in db.execute(select(Course)).scalars()}
+    existing = _existing_enrollments(db)
     created = 0
     for user_id, course_id in sorted(pairs):
-        enrollment = db.execute(
-            select(StudentCourseEnrollment).where(
-                StudentCourseEnrollment.user_id == user_id,
-                StudentCourseEnrollment.course_id == course_id,
-            )
-        ).scalar_one_or_none()
-        if enrollment is None:
-            db.add(
-                StudentCourseEnrollment(
-                    user_id=user_id,
-                    course_id=course_id,
-                    role="owner" if owners.get(course_id) == user_id else "learner",
-                    status="active",
+        expected_role = "owner" if owners.get(course_id) == user_id else "learner"
+        enrollment = existing.get((user_id, course_id))
+        if enrollment is not None:
+            if expected_role == "owner" and enrollment.role != "owner":
+                enrollment.role = "owner"
+            continue
+        try:
+            with db.begin_nested():
+                db.add(
+                    StudentCourseEnrollment(
+                        user_id=user_id,
+                        course_id=course_id,
+                        role=expected_role,
+                        status="active",
+                    )
                 )
-            )
+                db.flush()
             created += 1
-        elif enrollment.role != "owner" and owners.get(course_id) == user_id:
-            enrollment.role = "owner"
+        except IntegrityError:
+            # 并发进程已插入同一 (user_id, course_id)：回读后修正角色，不重复计数
+            enrollment = _find_enrollment(db, user_id, course_id)
+            if enrollment is not None and expected_role == "owner" and enrollment.role != "owner":
+                enrollment.role = "owner"
     return created

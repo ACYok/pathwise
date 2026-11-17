@@ -14,6 +14,7 @@ from app.models.course_enrollment import StudentCourseEnrollment
 from app.models.learning_path import LearningPath
 from app.models.student_profile import Course
 from app.models.user import User
+from app.services import course_bootstrap
 from app.services.course_bootstrap import bootstrap_multi_course
 
 
@@ -98,3 +99,65 @@ def test_bootstrap_marks_configured_admin_usernames(monkeypatch):
     assert boss.role == "admin"
     assert stranger.role == "student"
     assert result["admin_marked"] == 1
+
+
+def test_bootstrap_recovers_from_concurrent_enrollment_insert(monkeypatch):
+    """多进程同时启动：预读快照之后再被其他进程插入同一条选课记录时不得崩溃。"""
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine, expire_on_commit=False) as db:
+        owner = User(username="owner", hashed_password="x")
+        db.add(owner)
+        db.flush()
+        course = Course(name="ML", owner_user_id=owner.id, visibility="public", status="published")
+        db.add(course)
+        db.flush()
+        db.add(LearningPath(user_id=owner.id, course_id=course.id, status="active"))
+        db.add(
+            StudentCourseEnrollment(
+                user_id=owner.id, course_id=course.id, role="learner", status="active"
+            )
+        )
+        db.commit()
+
+        # 模拟并发进程在预读之后插入：预读结果为空，实际已存在同名唯一键记录
+        monkeypatch.setattr(course_bootstrap, "_existing_enrollments", lambda db: {})
+
+        result = bootstrap_multi_course(db)
+        enrollments = db.query(StudentCourseEnrollment).filter_by(
+            user_id=owner.id, course_id=course.id
+        ).all()
+
+    assert len(enrollments) == 1
+    assert enrollments[0].role == "owner"  # 冲突后回读，按课程归属修正角色
+    assert result["enrollments_created"] == 0
+
+
+def test_bootstrap_recovers_from_concurrent_system_user_insert(monkeypatch):
+    """多进程同时启动：system 账号被其他进程抢先创建时复用已有账号而不是崩溃。"""
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine, expire_on_commit=False) as db:
+        system = User(username="system", hashed_password="x", role="student", is_active=True)
+        course = Course(name="ML", status="active")
+        db.add_all([system, course])
+        db.commit()
+
+        real_find = course_bootstrap._find_user_by_username
+        calls = {"count": 0}
+
+        def find_after_first_miss(db_session, username):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                return None  # 首次预读未命中，模拟并发插入前的窗口
+            return real_find(db_session, username)
+
+        monkeypatch.setattr(course_bootstrap, "_find_user_by_username", find_after_first_miss)
+
+        result = bootstrap_multi_course(db)
+        db.refresh(course)
+        system = db.query(User).filter_by(username="system").one()
+
+    assert result["courses_owned"] == 1
+    assert course.owner_user_id == system.id
+    assert (system.role, system.is_active) == ("admin", False)
