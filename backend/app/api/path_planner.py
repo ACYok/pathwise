@@ -7,7 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode
+from app.models.learning_path import LearningPath
 from app.schemas.auth import ApiResponse
 from app.schemas.path_planner import (
     GoalCompletionDecisionRequest,
@@ -16,7 +16,7 @@ from app.schemas.path_planner import (
 from app.services import assessment as assessment_service
 from app.services import auth as auth_service
 from app.services import path_planner as path_service
-from app.services.course_access import require_course_access, require_course_learning_access
+from app.services.course_access import get_branch_course_id, require_course_access, require_course_learning_access
 
 router = APIRouter(prefix="/api/path", tags=["学习路径"])
 security = HTTPBearer()
@@ -26,18 +26,6 @@ logger = logging.getLogger(__name__)
 def _path_course_id(db: Session, path_id: int) -> int | None:
     """反查路径所属课程；路径不存在返回 None（由业务层保持原有 404/错误）。"""
     path = db.get(LearningPath, path_id)
-    return path.course_id if path is not None else None
-
-
-def _branch_course_id(db: Session, branch_id: int) -> int | None:
-    """反查补强分支所属课程；分支/节点/路径缺失返回 None（由业务层保持原有错误）。"""
-    branch = db.get(LearningPathBranch, branch_id)
-    if branch is None:
-        return None
-    node = db.get(LearningPathNode, branch.node_id)
-    if node is None:
-        return None
-    path = db.get(LearningPath, node.path_id)
     return path.course_id if path is not None else None
 
 
@@ -132,7 +120,7 @@ def generate_branch_content(
 ):
     """为补强分支生成个性化学习内容。学生进入副本学习时调用。"""
     user = auth_service.get_current_user(cred.credentials, db)
-    course_id = _branch_course_id(db, branch_id)
+    course_id = get_branch_course_id(db, branch_id)
     if course_id is not None:
         require_course_learning_access(db, user.id, course_id)
 

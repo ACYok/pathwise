@@ -5,11 +5,15 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode
-from app.schemas.assessment import NodeEvaluationRequest, BranchEvaluationRequest
-from app.services import auth as auth_service
+from app.models.learning_path import LearningPath, LearningPathNode
+from app.schemas.assessment import BranchEvaluationRequest, NodeEvaluationRequest
 from app.services import assessment as assessment_service
-from app.services.course_access import require_course_access, require_course_learning_access
+from app.services import auth as auth_service
+from app.services.course_access import (
+    get_branch_course_id,
+    require_course_access,
+    require_course_learning_access,
+)
 
 router = APIRouter(prefix="/api/assessment", tags=["评估"])
 security = HTTPBearer()
@@ -18,18 +22,6 @@ security = HTTPBearer()
 def _node_course_id(db: Session, node_id: int) -> int | None:
     """反查学习节点所属课程；节点/路径缺失返回 None（由业务层保持原有错误）。"""
     node = db.get(LearningPathNode, node_id)
-    if node is None:
-        return None
-    path = db.get(LearningPath, node.path_id)
-    return path.course_id if path is not None else None
-
-
-def _branch_course_id(db: Session, branch_id: int) -> int | None:
-    """反查补强分支所属课程；分支/节点/路径缺失返回 None（由业务层保持原有错误）。"""
-    branch = db.get(LearningPathBranch, branch_id)
-    if branch is None:
-        return None
-    node = db.get(LearningPathNode, branch.node_id)
     if node is None:
         return None
     path = db.get(LearningPath, node.path_id)
@@ -63,7 +55,7 @@ def evaluate_branch(
 ):
     """LLM 多维评估补强分支。通过则将原学习节点标记为通过并解锁下一个节点。"""
     user = auth_service.get_current_user(cred.credentials, db)
-    course_id = _branch_course_id(db, req.branch_id)
+    course_id = get_branch_course_id(db, req.branch_id)
     if course_id is not None:
         require_course_learning_access(db, user.id, course_id)
     code_practice = req.code_practice.model_dump() if req.code_practice else None

@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.course_enrollment import StudentCourseEnrollment
+from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode
 from app.models.student_profile import Course
 from app.models.user import User
 
@@ -52,6 +53,18 @@ def get_accessible_course(db: Session, user_id: int, course_id: int, *, write: b
     if course.visibility == "public" and course.status == "published":
         return course
     return None
+
+
+def get_branch_course_id(db: Session, branch_id: int) -> int | None:
+    """反查补强分支所属课程；分支/节点/路径缺失返回 None（由业务层保持原有错误）。"""
+    branch = db.get(LearningPathBranch, branch_id)
+    if branch is None:
+        return None
+    node = db.get(LearningPathNode, branch.node_id)
+    if node is None:
+        return None
+    path = db.get(LearningPath, node.path_id)
+    return path.course_id if path is not None else None
 
 
 def require_course_access(db: Session, user_id: int, course_id: int, *, write: bool = False) -> Course:
