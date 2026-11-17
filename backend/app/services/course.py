@@ -4,6 +4,7 @@
 """
 
 from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.course_enrollment import StudentCourseEnrollment
@@ -44,31 +45,46 @@ def create_course(db: Session, user_id: int, name: str, description: str | None 
     return serialize_courses(db, user_id, [course])[0]
 
 
+def _get_enrollment(db: Session, user_id: int, course_id: int) -> StudentCourseEnrollment | None:
+    return db.execute(
+        select(StudentCourseEnrollment).where(
+            StudentCourseEnrollment.user_id == user_id,
+            StudentCourseEnrollment.course_id == course_id,
+        )
+    ).scalar_one_or_none()
+
+
 def enroll_course(db: Session, user_id: int, course_id: int) -> dict:
     """选课：仅公开 + 已发布课程可选，幂等；退课记录重新选课则复活。"""
     course = db.get(Course, course_id)
     if course is None or course.visibility != "public" or course.status != "published":
         return {"error": ENROLL_ERROR_NOT_FOUND, "status": "not_found"}
 
-    enrollment = db.execute(
-        select(StudentCourseEnrollment).where(
-            StudentCourseEnrollment.user_id == user_id,
-            StudentCourseEnrollment.course_id == course_id,
-        )
-    ).scalar_one_or_none()
+    enrollment = _get_enrollment(db, user_id, course_id)
     if enrollment is not None:
         if enrollment.status == "active":
             return {"status": "already_enrolled"}
         enrollment.status = "active"
     else:
-        db.add(
-            StudentCourseEnrollment(
-                user_id=user_id,
-                course_id=course_id,
-                role="learner",
-                status="active",
-            )
-        )
+        try:
+            with db.begin_nested():
+                db.add(
+                    StudentCourseEnrollment(
+                        user_id=user_id,
+                        course_id=course_id,
+                        role="learner",
+                        status="active",
+                    )
+                )
+                db.flush()
+        except IntegrityError:
+            # 并发请求已先插入同一 (user_id, course_id)：回读后按幂等语义处理
+            enrollment = _get_enrollment(db, user_id, course_id)
+            if enrollment is None:
+                return {"error": "选课失败，请重试", "status": "error"}
+            if enrollment.status == "active":
+                return {"status": "already_enrolled"}
+            enrollment.status = "active"
     db.commit()
     touch_course_access(db, user_id, course_id)
     return {"status": "ok"}

@@ -334,3 +334,37 @@ def test_progress_percent_from_student_course_progress(
     detail = get_course_detail(db, learner.id, public_course.id)
     assert detail is not None
     assert detail["progress_percent"] == 75
+
+
+def test_enroll_recovers_from_concurrent_unique_conflict(
+    db: Session, learner: User, public_course: Course, monkeypatch
+):
+    from app.services import course as course_service
+
+    # 模拟另一个并发请求已抢先写入 active 选课
+    db.add(StudentCourseEnrollment(
+        user_id=learner.id,
+        course_id=public_course.id,
+        role="learner",
+        status="active",
+    ))
+    db.commit()
+
+    real_get = course_service._get_enrollment
+    calls = {"n": 0}
+
+    def flaky_get(db_session, user_id, course_id):
+        calls["n"] += 1
+        # 第一次假装没查到，触发插入与唯一约束冲突；冲突后的回查走真实查询
+        return None if calls["n"] == 1 else real_get(db_session, user_id, course_id)
+
+    monkeypatch.setattr(course_service, "_get_enrollment", flaky_get)
+
+    result = enroll_course(db, learner.id, public_course.id)
+
+    assert result["status"] == "already_enrolled"
+    assert calls["n"] >= 2
+    rows = db.query(StudentCourseEnrollment).filter_by(
+        user_id=learner.id, course_id=public_course.id
+    ).all()
+    assert len(rows) == 1
