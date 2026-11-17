@@ -44,8 +44,8 @@ class Course(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     owner_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
-    visibility: Mapped[str] = mapped_column(String(20), default="private")  # private / public
-    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft / published / archived
+    visibility: Mapped[str] = mapped_column(String(20), default="private", server_default="private")  # private / public
+    status: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft")  # draft / published / archived
     # 归档时保存归档前的可见性与状态，恢复时读回并清空；可重复归档/恢复
     previous_visibility: Mapped[str | None] = mapped_column(String(20), nullable=True)
     previous_status: Mapped[str | None] = mapped_column(String(20), nullable=True)

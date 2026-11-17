@@ -18,8 +18,8 @@ class StudentCourseEnrollment(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     course_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
-    role: Mapped[str] = mapped_column(String(20), default="learner")  # owner / learner
-    status: Mapped[str] = mapped_column(String(20), default="active")  # active / left
+    role: Mapped[str] = mapped_column(String(20), default="learner", server_default="learner")  # owner / learner
+    status: Mapped[str] = mapped_column(String(20), default="active", server_default="active")  # active / left
     enrolled_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
