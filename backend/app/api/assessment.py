@@ -9,7 +9,7 @@ from app.models.learning_path import LearningPath, LearningPathBranch, LearningP
 from app.schemas.assessment import NodeEvaluationRequest, BranchEvaluationRequest
 from app.services import auth as auth_service
 from app.services import assessment as assessment_service
-from app.services.course_access import require_course_access
+from app.services.course_access import require_course_access, require_course_learning_access
 
 router = APIRouter(prefix="/api/assessment", tags=["评估"])
 security = HTTPBearer()
@@ -45,7 +45,7 @@ def evaluate_node(
     user = auth_service.get_current_user(cred.credentials, db)
     course_id = _node_course_id(db, req.node_id)
     if course_id is not None:
-        require_course_access(db, user.id, course_id)
+        require_course_learning_access(db, user.id, course_id)
     code_practice = req.code_practice.model_dump() if req.code_practice else None
     result = assessment_service.evaluate_node_with_llm(
         db, user.id, req.node_id, req.quiz_results, req.study_duration_seconds, code_practice
@@ -65,7 +65,7 @@ def evaluate_branch(
     user = auth_service.get_current_user(cred.credentials, db)
     course_id = _branch_course_id(db, req.branch_id)
     if course_id is not None:
-        require_course_access(db, user.id, course_id)
+        require_course_learning_access(db, user.id, course_id)
     code_practice = req.code_practice.model_dump() if req.code_practice else None
     result = assessment_service.evaluate_branch_with_llm(
         db, user.id, req.branch_id, req.quiz_results, req.study_duration_seconds, code_practice
@@ -82,7 +82,7 @@ def assess_course(
     db: Session = Depends(get_db),
 ):
     user = auth_service.get_current_user(cred.credentials, db)
-    require_course_access(db, user.id, course_id)
+    require_course_learning_access(db, user.id, course_id)
     result = assessment_service.assess_course(db, user.id, course_id)
     if "error" in result:
         return {"code": -1, "message": result.get("error", "课程评估失败"), "data": None}

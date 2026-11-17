@@ -16,7 +16,7 @@ from app.schemas.resource import (
 )
 from app.services import auth as auth_service
 from app.services import resource as resource_service
-from app.services.course_access import require_course_access
+from app.services.course_access import require_course_access, require_course_learning_access
 from app.core.graph import query_node_detail, get_session as get_graph_session
 
 router = APIRouter(prefix="/api/resource", tags=["资源生成"])
@@ -32,7 +32,7 @@ def generate_resources(
 ):
     """触发知识点资源生成（后台线程执行）。"""
     user = auth_service.get_current_user(cred.credentials, db)
-    require_course_access(db, user.id, req.course_id)
+    require_course_learning_access(db, user.id, req.course_id)
 
     # 从 Neo4j 获取节点名称和类别
     node_name = req.knowledge_node_id
@@ -93,7 +93,7 @@ def save_openmaic_classroom(
 ):
     """Save a generated OpenMAIC classroom as a reviewable node resource index."""
     user = auth_service.get_current_user(cred.credentials, db)
-    require_course_access(db, user.id, req.course_id)
+    require_course_learning_access(db, user.id, req.course_id)
     result = resource_service.save_openmaic_classroom_resource(
         db,
         knowledge_node_id=req.knowledge_node_id,
@@ -168,7 +168,7 @@ def record_resource_event(
     user = auth_service.get_current_user(cred.credentials, db)
     resource_row = db.get(ResourceItem, resource_id)
     if resource_row is not None:
-        require_course_access(db, user.id, resource_row.course_id)
+        require_course_learning_access(db, user.id, resource_row.course_id)
     result = resource_service.record_resource_learning_event(
         db,
         user_id=user.id,

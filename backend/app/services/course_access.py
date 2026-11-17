@@ -60,3 +60,19 @@ def require_course_access(db: Session, user_id: int, course_id: int, *, write: b
     if course is None:
         raise HTTPException(status_code=404, detail=COURSE_NOT_FOUND_DETAIL)
     return course
+
+
+def require_course_learning_access(db: Session, user_id: int, course_id: int) -> Course:
+    """学习写操作门槛：在课程读取权限之上，非 owner / admin 必须存在 active 选课。
+
+    适用于路径规划、资源生成、评估提交、辅导等学习写入口 —— public+published 课程
+    对任意登录用户可读，但只有选课后才能学习（防止绕过选课门槛白嫖 LLM 生成成本）。
+    无权限统一抛 404，不暴露课程存在性。
+    """
+    course = require_course_access(db, user_id, course_id, write=False)
+    user = db.get(User, user_id)
+    if is_admin(user) or course.owner_user_id == user_id:
+        return course
+    if has_active_enrollment(db, user_id, course_id):
+        return course
+    raise HTTPException(status_code=404, detail=COURSE_NOT_FOUND_DETAIL)

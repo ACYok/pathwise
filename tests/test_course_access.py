@@ -21,6 +21,7 @@ from app.services.course_access import (
     has_active_enrollment,
     is_admin,
     require_course_access,
+    require_course_learning_access,
 )
 
 
@@ -162,3 +163,58 @@ def test_has_active_enrollment(db: Session, actors: dict[str, User], private_cou
     assert has_active_enrollment(db, actors["learner"].id, private_course.id) is True
     enroll(db, actors["other"], private_course, status="left")
     assert has_active_enrollment(db, actors["other"].id, private_course.id) is False
+
+
+# ---- 学习写权限：读取之上还必须 active 选课（owner/admin 除外） ----
+
+
+def test_learning_access_grants_admin_owner_and_enrolled_learner(
+    db: Session, actors: dict[str, User]
+):
+    course = make_course(db, actors, "public", "published")
+    enroll(db, actors["learner"], course)
+
+    assert require_course_learning_access(db, actors["admin"].id, course.id).id == course.id
+    assert require_course_learning_access(db, actors["owner"].id, course.id).id == course.id
+    assert require_course_learning_access(db, actors["learner"].id, course.id).id == course.id
+
+
+def test_learning_access_denies_public_course_without_active_enrollment(
+    db: Session, actors: dict[str, User]
+):
+    """public+published 课程对任意用户可读，但未选课不能进行学习写操作。"""
+    course = make_course(db, actors, "public", "published")
+
+    with pytest.raises(HTTPException) as exc_info:
+        require_course_learning_access(db, actors["other"].id, course.id)
+    assert exc_info.value.status_code == 404
+
+
+def test_learning_access_denies_left_enrollment(db: Session, actors: dict[str, User]):
+    course = make_course(db, actors, "public", "published")
+    enroll(db, actors["learner"], course, status="left")
+
+    with pytest.raises(HTTPException) as exc_info:
+        require_course_learning_access(db, actors["learner"].id, course.id)
+    assert exc_info.value.status_code == 404
+
+
+def test_learning_access_denies_course_without_read_access(
+    db: Session, actors: dict[str, User], private_course: Course
+):
+    """私有课程无读取权限时，学习写同样 404（读取判定先于选课判定）。"""
+    with pytest.raises(HTTPException) as exc_info:
+        require_course_learning_access(db, actors["other"].id, private_course.id)
+    assert exc_info.value.status_code == 404
+
+
+def test_learning_access_denies_unknown_user_or_course(
+    db: Session, actors: dict[str, User], private_course: Course
+):
+    with pytest.raises(HTTPException) as exc_info:
+        require_course_learning_access(db, 99999, private_course.id)
+    assert exc_info.value.status_code == 404
+
+    with pytest.raises(HTTPException) as exc_info:
+        require_course_learning_access(db, actors["owner"].id, 99999)
+    assert exc_info.value.status_code == 404

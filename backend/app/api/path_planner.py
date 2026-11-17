@@ -16,7 +16,7 @@ from app.schemas.path_planner import (
 from app.services import assessment as assessment_service
 from app.services import auth as auth_service
 from app.services import path_planner as path_service
-from app.services.course_access import require_course_access
+from app.services.course_access import require_course_access, require_course_learning_access
 
 router = APIRouter(prefix="/api/path", tags=["学习路径"])
 security = HTTPBearer()
@@ -42,10 +42,17 @@ def _branch_course_id(db: Session, branch_id: int) -> int | None:
 
 
 def _require_path_course_access(db: Session, user_id: int, path_id: int) -> None:
-    """路径存在时校验其所属课程访问权限（学习类操作一律按读取权限判定）。"""
+    """路径存在时校验其所属课程读取权限（查询类操作按读取权限判定）。"""
     course_id = _path_course_id(db, path_id)
     if course_id is not None:
         require_course_access(db, user_id, course_id)
+
+
+def _require_path_course_learning_access(db: Session, user_id: int, path_id: int) -> None:
+    """路径存在时校验其所属课程学习写权限（规划/调整/目标决策需 active 选课）。"""
+    course_id = _path_course_id(db, path_id)
+    if course_id is not None:
+        require_course_learning_access(db, user_id, course_id)
 
 
 @router.post("/plan", response_model=ApiResponse)
@@ -56,7 +63,7 @@ def plan_path(
 ):
     """生成个性化学习路径。"""
     user = auth_service.get_current_user(cred.credentials, db)
-    require_course_access(db, user.id, req.course_id)
+    require_course_learning_access(db, user.id, req.course_id)
 
     result = path_service.plan_path(db, user.id, req.course_id, req.goal_id)
 
@@ -110,7 +117,7 @@ def set_goal_completion_decision(
     db: Session = Depends(get_db),
 ):
     user = auth_service.get_current_user(cred.credentials, db)
-    _require_path_course_access(db, user.id, path_id)
+    _require_path_course_learning_access(db, user.id, path_id)
     result = path_service.set_goal_completion_decision(db, user.id, path_id, req.decision)
     if result.get("error"):
         return ApiResponse(code=-1, message=result["error"], data=result)
@@ -127,7 +134,7 @@ def generate_branch_content(
     user = auth_service.get_current_user(cred.credentials, db)
     course_id = _branch_course_id(db, branch_id)
     if course_id is not None:
-        require_course_access(db, user.id, course_id)
+        require_course_learning_access(db, user.id, course_id)
 
     result = assessment_service.generate_branch_content(db, branch_id, user_id=user.id)
 
@@ -145,7 +152,7 @@ def adjust_path(
 ):
     """手动触发学习路径动态调整（基于最近完成的节点评估数据）。"""
     user = auth_service.get_current_user(cred.credentials, db)
-    _require_path_course_access(db, user.id, path_id)
+    _require_path_course_learning_access(db, user.id, path_id)
 
     result = path_service.adjust_path(db, user.id, path_id)
 

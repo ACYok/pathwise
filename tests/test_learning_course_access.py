@@ -8,6 +8,7 @@
 - 已选课学生读自己课程内的路径详情正常放行（正向回归）。
 """
 
+import asyncio
 import sys
 from pathlib import Path
 
@@ -21,9 +22,11 @@ BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.api import assessment as assessment_api
 from app.api import dashboard as dashboard_api
 from app.api import path_planner as path_api
 from app.api import resource as resource_api
+from app.api import tutor as tutor_api
 from app.core.database import Base
 from app.models import (
     assessment,  # noqa: F401 注册建表
@@ -42,7 +45,10 @@ from app.models.resource import ResourceItem, ResourceTask  # noqa: F401 注册�
 from app.models.student_profile import Course, StudentProfile
 from app.models.study_session import DailyLearningGoal, StudySession  # noqa: F401 注册建表
 from app.models.user import User
-from app.schemas.path_planner import PlanPathRequest
+from app.schemas.assessment import BranchEvaluationRequest, NodeEvaluationRequest
+from app.schemas.path_planner import GoalCompletionDecisionRequest, PlanPathRequest
+from app.schemas.resource import GenerateResourceRequest, ResourceLearningEventRequest
+from app.schemas.tutor import TutorChatRequest
 
 CRED = HTTPAuthorizationCredentials(scheme="Bearer", credentials="test-token")
 
@@ -74,6 +80,14 @@ def auth_as(monkeypatch, user: User) -> None:
 
 def make_private_course(db: Session, owner_id: int) -> Course:
     course = Course(name="私有机器学习课", owner_user_id=owner_id, visibility="private", status="draft")
+    db.add(course)
+    db.commit()
+    return course
+
+
+def make_public_course(db: Session, owner_id: int) -> Course:
+    """公开已发布课程：任何登录用户可读，但学习写操作必须先选课。"""
+    course = Course(name="公开机器学习课", owner_user_id=owner_id, visibility="public", status="published")
     db.add(course)
     db.commit()
     return course
@@ -233,5 +247,177 @@ def test_orchestration_requires_course_access(
     req = AgentOrchestrationRequest(course_id=course.id, task_type="build_knowledge_graph")
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(agents_api.start_orchestration(req=req, cred=CRED, db=db))
+    assert exc_info.value.status_code == 404
+
+
+# ---- 学习写门槛：公开已发布课程可读，但未选课不能进行学习写操作 ----
+
+
+def test_non_enrolled_user_cannot_plan_path_for_public_published_course(
+    db: Session, actors: dict[str, User], monkeypatch
+):
+    course = make_public_course(db, actors["owner"].id)
+    auth_as(monkeypatch, actors["other"])
+
+    with pytest.raises(HTTPException) as exc_info:
+        path_api.plan_path(req=PlanPathRequest(course_id=course.id), cred=CRED, db=db)
+
+    assert exc_info.value.status_code == 404
+    assert db.query(LearningPath).all() == []
+
+
+def test_enrolled_learner_can_plan_path_for_public_course(
+    db: Session, actors: dict[str, User], monkeypatch
+):
+    course = make_public_course(db, actors["owner"].id)
+    enroll(db, actors["learner"], course)
+    monkeypatch.setattr(
+        "app.services.path_planner.plan_path",
+        lambda db, user_id, course_id, goal_id: {"id": 1, "course_id": course_id, "nodes": []},
+    )
+
+    auth_as(monkeypatch, actors["learner"])
+    resp = path_api.plan_path(req=PlanPathRequest(course_id=course.id), cred=CRED, db=db)
+    assert resp.code == 0
+
+
+def test_non_enrolled_user_cannot_adjust_path_or_decide_goal(
+    db: Session, actors: dict[str, User], monkeypatch
+):
+    course = make_public_course(db, actors["owner"].id)
+    path, _ = make_path_with_node(db, actors["other"].id, course.id)
+    auth_as(monkeypatch, actors["other"])
+
+    with pytest.raises(HTTPException) as exc_info:
+        path_api.adjust_path(path_id=path.id, cred=CRED, db=db)
+    assert exc_info.value.status_code == 404
+
+    with pytest.raises(HTTPException) as exc_info:
+        path_api.set_goal_completion_decision(
+            path_id=path.id,
+            req=GoalCompletionDecisionRequest(decision="continue_to_full"),
+            cred=CRED,
+            db=db,
+        )
+    assert exc_info.value.status_code == 404
+
+
+def test_non_enrolled_user_cannot_generate_branch_content_for_public_course(
+    db: Session, actors: dict[str, User], monkeypatch
+):
+    course = make_public_course(db, actors["owner"].id)
+    _, node = make_path_with_node(db, actors["other"].id, course.id)
+    branch = LearningPathBranch(node_id=node.id, status="pending")
+    db.add(branch)
+    db.commit()
+
+    auth_as(monkeypatch, actors["other"])
+    with pytest.raises(HTTPException) as exc_info:
+        path_api.generate_branch_content(branch_id=branch.id, cred=CRED, db=db)
+    assert exc_info.value.status_code == 404
+
+
+def test_non_enrolled_user_cannot_generate_resources_for_public_course(
+    db: Session, actors: dict[str, User], monkeypatch
+):
+    course = make_public_course(db, actors["owner"].id)
+    auth_as(monkeypatch, actors["other"])
+
+    with pytest.raises(HTTPException) as exc_info:
+        resource_api.generate_resources(
+            req=GenerateResourceRequest(knowledge_node_id="n1", course_id=course.id),
+            cred=CRED,
+            db=db,
+        )
+    assert exc_info.value.status_code == 404
+
+
+def test_non_enrolled_user_cannot_record_resource_event_for_public_course(
+    db: Session, actors: dict[str, User], monkeypatch
+):
+    course = make_public_course(db, actors["owner"].id)
+    item = ResourceItem(
+        user_id=actors["other"].id,
+        knowledge_node_id="n1",
+        course_id=course.id,
+        resource_type="doc",
+        title="讲义",
+        status="published",
+    )
+    db.add(item)
+    db.commit()
+
+    auth_as(monkeypatch, actors["other"])
+    with pytest.raises(HTTPException) as exc_info:
+        resource_api.record_resource_event(
+            resource_id=item.id,
+            body=ResourceLearningEventRequest(event_type="viewed"),
+            cred=CRED,
+            db=db,
+        )
+    assert exc_info.value.status_code == 404
+
+
+def test_non_enrolled_user_cannot_evaluate_node_branch_or_course(
+    db: Session, actors: dict[str, User], monkeypatch
+):
+    course = make_public_course(db, actors["owner"].id)
+    _, node = make_path_with_node(db, actors["other"].id, course.id)
+    branch = LearningPathBranch(node_id=node.id, status="pending")
+    db.add(branch)
+    db.commit()
+
+    auth_as(monkeypatch, actors["other"])
+    with pytest.raises(HTTPException) as exc_info:
+        assessment_api.evaluate_node(req=NodeEvaluationRequest(node_id=node.id), cred=CRED, db=db)
+    assert exc_info.value.status_code == 404
+
+    with pytest.raises(HTTPException) as exc_info:
+        assessment_api.evaluate_branch(
+            req=BranchEvaluationRequest(branch_id=branch.id), cred=CRED, db=db
+        )
+    assert exc_info.value.status_code == 404
+
+    with pytest.raises(HTTPException) as exc_info:
+        assessment_api.assess_course(course_id=course.id, cred=CRED, db=db)
+    assert exc_info.value.status_code == 404
+
+
+def test_enrolled_learner_can_evaluate_node(db: Session, actors: dict[str, User], monkeypatch):
+    course = make_public_course(db, actors["owner"].id)
+    enroll(db, actors["learner"], course)
+    _, node = make_path_with_node(db, actors["learner"].id, course.id)
+    monkeypatch.setattr(
+        "app.services.assessment.evaluate_node_with_llm",
+        lambda db, user_id, node_id, quiz, duration, code: {"node_id": node_id, "passed": True},
+    )
+
+    auth_as(monkeypatch, actors["learner"])
+    resp = assessment_api.evaluate_node(req=NodeEvaluationRequest(node_id=node.id), cred=CRED, db=db)
+    assert resp["code"] == 0
+    assert resp["data"]["passed"] is True
+
+
+def test_non_enrolled_user_cannot_use_tutor_stream_for_public_course(
+    db: Session, actors: dict[str, User], monkeypatch
+):
+    course = make_public_course(db, actors["owner"].id)
+    auth_as(monkeypatch, actors["other"])
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(
+            tutor_api.tutor_stream(req=TutorChatRequest(message="你好", course_id=course.id), cred=CRED, db=db)
+        )
+    assert exc_info.value.status_code == 404
+
+
+def test_non_enrolled_user_cannot_clear_conversations_for_public_course(
+    db: Session, actors: dict[str, User], monkeypatch
+):
+    course = make_public_course(db, actors["owner"].id)
+    auth_as(monkeypatch, actors["other"])
+
+    with pytest.raises(HTTPException) as exc_info:
+        tutor_api.clear_conversations(course_id=course.id, cred=CRED, db=db)
     assert exc_info.value.status_code == 404
 
