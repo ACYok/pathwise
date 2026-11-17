@@ -18,6 +18,7 @@ ENROLL_ERROR_NOT_FOUND = "课程不存在或未开放"
 OWNER_UNENROLL_ERROR = "课程创建者不能退出课程"
 WRITE_ERROR_NOT_FOUND = "课程不存在或无权操作"
 PUBLISH_NOT_READY_ERROR = "课程内容未就绪，暂不能发布"
+PUBLISH_ARCHIVED_ERROR = "归档课程请先恢复后再发布"
 
 
 def create_course(db: Session, user_id: int, name: str, description: str | None = None) -> dict:
@@ -261,6 +262,8 @@ def publish_course(db: Session, user_id: int, course_id: int) -> dict:
     course = get_accessible_course(db, user_id, course_id, write=True)
     if course is None:
         return {"error": WRITE_ERROR_NOT_FOUND, "status": "not_found"}
+    if course.status == "archived":
+        return {"error": PUBLISH_ARCHIVED_ERROR, "status": "invalid_operation"}
 
     readiness = get_course_readiness(db, course_id)
     if not readiness["ready"]:
@@ -272,6 +275,8 @@ def publish_course(db: Session, user_id: int, course_id: int) -> dict:
 
     course.visibility = "public"
     course.status = "published"
+    course.previous_visibility = None
+    course.previous_status = None
     db.commit()
     return {"status": "ok", "course": serialize_courses(db, user_id, [course])[0]}
 

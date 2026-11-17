@@ -241,6 +241,32 @@ def test_publish_and_unpublish_permission_denied(db: Session, actors: dict[str, 
     assert publish_course(db, 99999, course.id)["status"] == "not_found"
 
 
+def test_publish_rejects_archived_course_until_restored(
+    db: Session, owner: User, course: Course, graph_with_nodes
+):
+    publish_ready(db, owner, course)
+    archive_course(db, owner.id, course.id)
+
+    result = publish_course(db, owner.id, course.id)
+
+    assert result["status"] == "invalid_operation"
+    assert (course.visibility, course.status) == ("private", "archived")
+
+
+def test_publish_clears_stale_archive_backup(
+    db: Session, owner: User, course: Course, graph_with_nodes
+):
+    course.previous_visibility = "private"
+    course.previous_status = "archived"
+    db.commit()
+
+    result = publish_ready(db, owner, course)
+
+    assert result["status"] == "ok"
+    assert course.previous_visibility is None
+    assert course.previous_status is None
+
+
 # ---- 归档 / 恢复 ----
 
 def test_archive_restore_round_trip_and_idempotent(

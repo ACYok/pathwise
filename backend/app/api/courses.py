@@ -158,6 +158,8 @@ def publish_course(
         raise HTTPException(status_code=404, detail=result["error"])
     if result["status"] == "not_ready":
         raise HTTPException(status_code=400, detail=result["error"])
+    if result["status"] == "invalid_operation":
+        raise HTTPException(status_code=400, detail=result["error"])
     return ApiResponse(data=result)
 
 
