@@ -1,10 +1,16 @@
 /**
  * 全局课程上下文 Store
  * 替换所有硬编码 courseId = 1
+ * courses 只保存「我的课程」；发现页课程独立存放在 discoverCourses（fetchDiscoverCourses）
  */
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
-import { listCourses, type CourseItem } from '@/api/courses'
+import {
+  listMyCourses,
+  listDiscoverCourses,
+  type CourseItem,
+  type DiscoverCoursesParams,
+} from '@/api/courses'
 
 const ACTIVE_COURSE_STORAGE_KEY = 'activeCourseId'
 
@@ -15,18 +21,30 @@ function readStoredCourseId() {
 
 export const useCourseStore = defineStore('course', () => {
   const courses = ref<CourseItem[]>([])
+  const discoverCourses = ref<CourseItem[]>([])
+  const discoverTotal = ref(0)
   const activeCourseId = ref<number>(readStoredCourseId())
   const loading = ref(false)
+  const discoverLoading = ref(false)
 
   const activeCourse = computed(() =>
     courses.value.find(c => c.id === activeCourseId.value) || null
   )
 
+  // activeCourseId 只允许指向我的课程：失效时取第一个（后端按最近更新排序）并写回 localStorage，无课程则清空
   function normalizeActiveCourse() {
-    if (courses.value.length === 0) return
     if (!courses.value.find(c => c.id === activeCourseId.value)) {
-      setActiveCourse(courses.value[0].id)
+      if (courses.value.length > 0) {
+        setActiveCourse(courses.value[0].id)
+      } else {
+        clearActiveCourse()
+      }
     }
+  }
+
+  function clearActiveCourse() {
+    activeCourseId.value = 0
+    window.localStorage.removeItem(ACTIVE_COURSE_STORAGE_KEY)
   }
 
   async function fetchCourses() {
@@ -36,15 +54,30 @@ export const useCourseStore = defineStore('course', () => {
     }
     loading.value = true
     try {
-      const res = await listCourses()
+      const res = await listMyCourses()
       if (res.data.code === 0) {
         courses.value = res.data.data || []
         normalizeActiveCourse()
       }
     } catch (e) {
-      console.error('[courseStore] fetchCourses failed', e)
+      console.warn('[courseStore] fetchCourses failed', e)
     } finally {
       loading.value = false
+    }
+  }
+
+  async function fetchDiscoverCourses(params: DiscoverCoursesParams = {}) {
+    discoverLoading.value = true
+    try {
+      const res = await listDiscoverCourses(params)
+      if (res.data.code === 0 && res.data.data) {
+        discoverCourses.value = res.data.data.items || []
+        discoverTotal.value = res.data.data.total
+      }
+    } catch (e) {
+      console.warn('[courseStore] fetchDiscoverCourses failed', e)
+    } finally {
+      discoverLoading.value = false
     }
   }
 
@@ -61,10 +94,14 @@ export const useCourseStore = defineStore('course', () => {
 
   return {
     courses,
+    discoverCourses,
+    discoverTotal,
     activeCourseId,
     activeCourse,
     loading,
+    discoverLoading,
     fetchCourses,
+    fetchDiscoverCourses,
     ensureActiveCourseId,
     setActiveCourse,
   }
