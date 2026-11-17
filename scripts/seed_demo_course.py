@@ -9,6 +9,8 @@
 - 创建或复用 demo 用户（role=student，密码取自配置）；创建「机器学习入门」课程
   （private+draft → 导入教材 → 处理 → 构建知识图谱 → 发布为 public+published）；
 - 示例课程已存在且未指定 --force 时幂等返回 already_exists，不重复导入；
+  该短路只检查课程是否存在，若上次运行中途失败（教材未完成/课程仍为 draft），
+  需要加 --force 重建，脚本不会自动检测并修复；
 - --force 先清理示例课程已有教材与图谱，再重建（只影响示例课程）。
 
 说明：
@@ -357,6 +359,11 @@ def main(argv: list[str] | None = None) -> int:
     if result.get("status") == "missing_password":
         print(
             "提示：请先在 backend/.env（或环境变量）设置 DEMO_ACCOUNT_PASSWORD 后重试。",
+            file=sys.stderr,
+        )
+    if result.get("status") == "already_exists":
+        print(
+            "提示：未指定 --force 时不会检查示例课程是否完整；若上次运行中途失败，请用 --force 重建。",
             file=sys.stderr,
         )
     if result.get("status") in ("ok", "already_exists"):
