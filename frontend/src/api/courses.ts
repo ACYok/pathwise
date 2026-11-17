@@ -115,11 +115,3 @@ export function unenrollCourse(courseId: number) {
 export function getCourseReadiness(courseId: number) {
   return client.get<ApiResponse<CourseReadiness>>(`/api/courses/${courseId}/readiness`);
 }
-
-/**
- * @deprecated 后端课程删除接口已下线，归档（archive）是唯一销毁路径。
- * 仅 KnowledgeWorkspaceView 仍在调用，Task 12 重写该页面后删除此函数。
- */
-export function deleteCourse(courseId: number) {
-  return archiveCourse(courseId);
-}
