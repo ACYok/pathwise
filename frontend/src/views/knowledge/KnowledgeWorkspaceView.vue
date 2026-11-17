@@ -70,6 +70,7 @@ const courseStore = useCourseStore();
 const activeView = ref<WorkspaceView>("materials");
 const materials = ref<MaterialItem[]>([]);
 const materialsLoading = ref(false);
+const loadError = ref("");
 const fileList = ref<UploadFile[]>([]);
 const uploading = ref(false);
 const knowledgeChapters = ref<KnowledgeChapter[]>([]);
@@ -161,6 +162,7 @@ async function fetchMaterials() {
     if (data.code === 0) materials.value = data.data || [];
   } catch (e) {
     console.warn("[knowledgeWorkspace] fetchMaterials failed", e);
+    loadError.value = "教材加载失败，请稍后重试。";
   } finally {
     materialsLoading.value = false;
   }
@@ -179,6 +181,7 @@ async function fetchKnowledgePoints() {
     }
   } catch (e) {
     console.warn("[knowledgeWorkspace] fetchKnowledgePoints failed", e);
+    loadError.value = "知识点加载失败，请稍后重试。";
   } finally {
     pointsLoading.value = false;
   }
@@ -196,6 +199,7 @@ async function fetchResources() {
     }
   } catch (e) {
     console.warn("[knowledgeWorkspace] fetchResources failed", e);
+    loadError.value = "学习资源加载失败，请稍后重试。";
   } finally {
     resourcesLoading.value = false;
   }
@@ -406,10 +410,17 @@ async function loadCourseData() {
   const courseId = courseStore.activeCourseId;
   if (!courseId || loadedCourseId.value === courseId) return;
   loadedCourseId.value = courseId;
+  loadError.value = "";
   searchResults.value = [];
   selectedPoint.value = null;
   selectedResource.value = null;
   await Promise.all([fetchMaterials(), fetchKnowledgePoints(), fetchResources()]);
+}
+
+async function retryCourseData() {
+  loadedCourseId.value = 0;
+  await loadCourseData();
+  await refreshReadiness();
 }
 
 async function handleCourseChange() {
@@ -449,6 +460,12 @@ onMounted(async () => {
       <div><BookOutlined /></div><h2>还没有选择课程</h2>
       <p>去课程中心选课或创建课程，回来即可浏览教材与知识结构。</p>
       <button class="primary-button" @click="router.push('/courses')"><SwapOutlined /> 去课程中心</button>
+    </div>
+
+    <div v-else-if="loadError" class="empty-course">
+      <div><ReloadOutlined /></div><h2>课程内容加载失败</h2>
+      <p>{{ loadError }}</p>
+      <button class="primary-button" @click="retryCourseData"><ReloadOutlined /> 重新加载</button>
     </div>
 
     <template v-else>
