@@ -60,6 +60,16 @@ const router = createRouter({
           component: () => import("@/views/learning/StudyCenterEntryView.vue"),
         },
         {
+          path: "courses",
+          name: "course-center",
+          component: () => import("@/views/courses/CourseCenterView.vue"),
+        },
+        {
+          path: "courses/:courseId",
+          name: "course-detail",
+          component: () => import("@/views/courses/CourseDetailView.vue"),
+        },
+        {
           path: "learning/:courseId/node/:nodeId",
           name: "node-study",
           component: () => import("@/views/learning/NodeStudyView.vue"),
