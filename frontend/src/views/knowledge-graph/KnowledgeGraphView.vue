@@ -176,7 +176,7 @@ async function handleBuild() {
     message.success("知识图谱构建已启动");
     for (let attempts = 0; attempts < 12; attempts++) {
       await new Promise((resolve) => setTimeout(resolve, 5000));
-      const statusRes = await getBuildStatus();
+      const statusRes = await getBuildStatus(selectedCourseId.value);
       const status = statusRes.data.data;
       if (!status || status.status === "building") continue;
       if (status.status === "completed") {

@@ -17,18 +17,21 @@ router = APIRouter(prefix="/api/knowledge-graph", tags=["knowledge-graph"])
 security = HTTPBearer()
 logger = logging.getLogger(__name__)
 
-_last_build_result: dict | None = None
+_last_build_results: dict[int, dict] = {}
+_last_build_course_id: int | None = None
 
 
 def _build_background(course_id: int, knowledge_base_id: int | None):
-    global _last_build_result
+    global _last_build_course_id
     db = SessionLocal()
     try:
         result = kg_service.extract_and_build_graph(db, course_id, knowledge_base_id)
-        _last_build_result = result
+        _last_build_results[course_id] = result
+        _last_build_course_id = course_id
         logger.info("Knowledge graph build completed: %s", result)
     except Exception as exc:
-        _last_build_result = {"status": "error", "message": str(exc)}
+        _last_build_results[course_id] = {"status": "error", "message": str(exc)}
+        _last_build_course_id = course_id
         logger.error("Knowledge graph build failed: %s", exc)
     finally:
         db.close()
@@ -36,11 +39,16 @@ def _build_background(course_id: int, knowledge_base_id: int | None):
 
 @router.get("/build/status", response_model=ApiResponse)
 def get_build_status(
+    course_id: int | None = Query(None, ge=1),
     cred: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    auth_service.get_current_user(cred.credentials, db)
-    return ApiResponse(data=_last_build_result or {"status": "idle"})
+    user = auth_service.get_current_user(cred.credentials, db)
+    if course_id is not None:
+        require_course_access(db, user.id, course_id)
+        return ApiResponse(data=_last_build_results.get(course_id, {"status": "idle", "course_id": course_id}))
+    latest = _last_build_results.get(_last_build_course_id) if _last_build_course_id is not None else None
+    return ApiResponse(data=latest or {"status": "idle", "course_id": None})
 
 
 @router.get("", response_model=ApiResponse)

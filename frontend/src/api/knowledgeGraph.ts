@@ -70,8 +70,10 @@ export function buildGraph(courseId: number) {
   });
 }
 
-export function getBuildStatus() {
-  return client.get<ApiResponse<BuildResult>>("/api/knowledge-graph/build/status");
+export function getBuildStatus(courseId?: number) {
+  return client.get<ApiResponse<BuildResult>>("/api/knowledge-graph/build/status", {
+    params: courseId ? { course_id: courseId } : {},
+  });
 }
 
 export function deleteGraph(courseId: number) {

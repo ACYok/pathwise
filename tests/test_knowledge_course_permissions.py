@@ -567,3 +567,26 @@ def test_generate_branch_content_passes_course_id_to_search(db: Session, monkeyp
     assert len(spy.calls) == 1
     assert spy.calls[0]["course_id"] == path.course_id
     assert spy.calls[0]["course_id"] != 0
+
+
+def test_build_status_is_scoped_by_course_and_permission(
+    db: Session, actors: dict[str, User], course: Course, monkeypatch
+):
+    other_course = Course(
+        name="他人的私有课", owner_user_id=actors["other"].id, visibility="private", status="draft"
+    )
+    db.add(other_course)
+    db.commit()
+    knowledge_graph_api._last_build_results = {
+        course.id: {"status": "completed", "node_count": 3},
+        other_course.id: {"status": "completed", "node_count": 9},
+    }
+    knowledge_graph_api._last_build_course_id = other_course.id
+
+    auth_as(monkeypatch, actors["owner"])
+    own = knowledge_graph_api.get_build_status(course_id=course.id, cred=CRED, db=db)
+    assert own.data["node_count"] == 3
+
+    with pytest.raises(HTTPException) as exc_info:
+        knowledge_graph_api.get_build_status(course_id=other_course.id, cred=CRED, db=db)
+    assert exc_info.value.status_code == 404
