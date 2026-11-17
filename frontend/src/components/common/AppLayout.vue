@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
+import type { Component } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import {
   MessageOutlined,
@@ -15,6 +16,9 @@ import {
   SearchOutlined,
   BellOutlined,
   CrownOutlined,
+  AppstoreOutlined,
+  DownOutlined,
+  CheckOutlined,
 } from "@ant-design/icons-vue";
 import { useAuthStore } from "@/stores/auth";
 import { useCourseStore } from "@/stores/course";
@@ -49,6 +53,7 @@ function handleGlobalKeydown(e: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener("keydown", handleGlobalKeydown);
+  void courseStore.fetchCourses();
 });
 
 onBeforeUnmount(() => {
@@ -65,6 +70,7 @@ const currentKey = computed(() => {
   const p = route.path;
   if (p.startsWith("/profile/chat")) return "profile-chat";
   if (p.startsWith("/profile/card")) return "profile-card";
+  if (p.startsWith("/courses")) return "course-center";
   if (p.startsWith("/knowledge-graph")) return "knowledge-graph";
   if (p.startsWith("/knowledge")) return "knowledge";
   if (p.startsWith("/learning") || p.startsWith("/study-center")) return "learning";
@@ -77,7 +83,7 @@ const currentKey = computed(() => {
 
 interface MenuItem {
   key: string;
-  icon: any;
+  icon: Component;
   label: string;
   path: string;
 }
@@ -85,6 +91,7 @@ interface MenuItem {
 const menuItems: MenuItem[] = [
   { key: "profile-chat", icon: MessageOutlined, label: "画像采集", path: "/profile/chat" },
   { key: "profile-card", icon: IdcardOutlined, label: "学习画像", path: "/profile/card" },
+  { key: "course-center", icon: AppstoreOutlined, label: "课程中心", path: "/courses" },
   { key: "knowledge", icon: BookOutlined, label: "课程知识库", path: "/knowledge" },
   { key: "knowledge-graph", icon: ApartmentOutlined, label: "知识图谱", path: "/knowledge-graph" },
   { key: "learning", icon: PlayCircleOutlined, label: "课程学习", path: "/study-center" },
@@ -101,6 +108,7 @@ interface TopNavItem {
 
 const topNavItems: TopNavItem[] = [
   { key: "home", label: "首页", path: "/dashboard" },
+  { key: "courses", label: "课程中心", path: "/courses" },
   { key: "learning", label: "智径课堂", path: "/study-center" },
   { key: "knowledge", label: "课程知识库", path: "/knowledge" },
   { key: "profile", label: "个人中心", path: "/profile/card" },
@@ -119,6 +127,7 @@ const tutorContext = computed(() => resolveTutorContext(
 const currentTopKey = computed(() => {
   const p = route.path;
   if (p === "/dashboard") return "home";
+  if (p.startsWith("/courses")) return "courses";
   if (p.startsWith("/study-center") || route.name === "node-study") return "learning";
   if (p.startsWith("/knowledge")) return "knowledge";
   if (p.startsWith("/profile/card") || p.startsWith("/settings")) return "profile";
@@ -164,6 +173,24 @@ function handleUserMenuClick({ key }: { key: string }) {
   if (key === "logout") handleLogout();
   else if (key === "profile") router.push("/profile/card");
   else if (key === "settings") router.push("/settings");
+}
+
+/* ─── 课程切换器（顶栏，只列我的课程） ─── */
+const activeCourseLabel = computed(() => courseStore.activeCourse?.name || "选择课程");
+
+function handleCourseMenuClick({ key }: { key: string }) {
+  if (key === "course-browse") {
+    router.push("/courses");
+    return;
+  }
+  const courseId = Number(key);
+  if (!Number.isInteger(courseId) || courseId <= 0) return;
+  if (courseId === courseStore.activeCourseId) return;
+  courseStore.setActiveCourse(courseId);
+  // 学习页的课程上下文来自路由参数，切换后导航到新课程学习页，避免与 store 不一致
+  if (route.name === "learning" || route.name === "node-study") {
+    router.push(`/learning/${courseId}`);
+  }
 }
 </script>
 
@@ -211,6 +238,34 @@ function handleUserMenuClick({ key }: { key: string }) {
       </div>
 
       <div class="header-right">
+        <!-- 课程切换器 -->
+        <a-dropdown trigger="click" placement="bottomRight">
+          <div class="course-switcher" :title="activeCourseLabel">
+            <BookOutlined class="switcher-icon" />
+            <span class="switcher-name">{{ activeCourseLabel }}</span>
+            <DownOutlined class="switcher-arrow" />
+          </div>
+          <template #overlay>
+            <a-menu
+              class="course-switcher-menu"
+              :selected-keys="[String(courseStore.activeCourseId)]"
+              @click="handleCourseMenuClick"
+            >
+              <a-menu-item v-for="course in courseStore.courses" :key="course.id" :title="course.name">
+                <CheckOutlined v-if="course.id === courseStore.activeCourseId" class="switcher-check" />
+                <span class="switcher-option">{{ course.name }}</span>
+              </a-menu-item>
+              <a-menu-item v-if="!courseStore.courses.length" key="course-none" disabled>
+                暂无课程，先去创建或选课
+              </a-menu-item>
+              <a-menu-divider />
+              <a-menu-item key="course-browse">
+                <AppstoreOutlined /> 浏览更多课程
+              </a-menu-item>
+            </a-menu>
+          </template>
+        </a-dropdown>
+
         <!-- 通知 -->
         <a-badge :count="notificationCount" :overflow-count="99" :number-style="{ backgroundColor: '#ef4444' }">
           <a-button type="text" shape="circle" class="header-icon-btn" @click="router.push('/notifications')">
@@ -480,6 +535,75 @@ function handleUserMenuClick({ key }: { key: string }) {
   font-family: var(--font-mono);
   color: var(--color-text-muted);
   flex-shrink: 0;
+}
+
+/* 课程切换器 */
+.course-switcher {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  max-width: 220px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-page);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  user-select: none;
+  transition: all var(--transition-fast);
+}
+
+.course-switcher:hover {
+  border-color: var(--color-primary-400);
+  background: #fff;
+  color: var(--color-primary-600);
+}
+
+.switcher-icon {
+  color: var(--color-primary-500);
+  flex-shrink: 0;
+}
+
+.switcher-name {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.switcher-arrow {
+  font-size: 10px;
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.switcher-option {
+  display: inline-block;
+  max-width: 250px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.switcher-check {
+  margin-right: 4px;
+  color: var(--color-primary-500);
+}
+
+/* 下拉菜单渲染在 body 下，需全局穿透 */
+:global(.course-switcher-menu) {
+  min-width: 230px;
+  max-width: 340px;
+}
+
+:global(.course-switcher-menu .ant-dropdown-menu-item) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* 右侧操作 */

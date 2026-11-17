@@ -4,7 +4,7 @@
  * 布局：左主右辅，核心数据顶部黄金区
  * 路径：/dashboard
  */
-import { ref, computed, onMounted } from "vue";
+import { ref, computed, onMounted, watch } from "vue";
 import { useRouter } from "vue-router";
 import { message } from "ant-design-vue";
 import {
@@ -16,9 +16,8 @@ import {
   AimOutlined,
   ReadOutlined,
   ApartmentOutlined,
-  PlayCircleOutlined,
   CheckCircleFilled,
-  LockOutlined,
+  IdcardOutlined,
   InboxOutlined,
   WarningOutlined,
   FieldTimeOutlined,
@@ -26,13 +25,14 @@ import {
   LineChartOutlined,
   FlagFilled,
   BulbOutlined,
-  RobotOutlined,
   ExperimentOutlined,
   SyncOutlined,
   DownOutlined,
 } from "@ant-design/icons-vue";
 import { useAuthStore } from "@/stores/auth";
 import { useCourseStore } from "@/stores/course";
+import { useOnboardingStore } from "@/stores/onboarding";
+import { resolveDashboardState } from "@/lib/dashboardState";
 import {
   getDashboard,
   updateDailyGoal,
@@ -59,15 +59,6 @@ interface WeeklySummary {
 interface CalendarDay {
   date: string;
   seconds: number;
-}
-
-interface GuideStep {
-  num: string;
-  title: string;
-  desc: string;
-  path: string;
-  done: boolean;
-  icon: unknown;
 }
 
 interface Shortcut {
@@ -113,6 +104,7 @@ function formatDateKey(date: Date) {
 const router = useRouter();
 const authStore = useAuthStore();
 const courseStore = useCourseStore();
+const onboardingStore = useOnboardingStore();
 
 const loading = ref(true);
 const loadError = ref("");
@@ -124,8 +116,6 @@ const courseId = computed(() => courseStore.activeCourseId);
 const courseName = computed(() => dashboardData.value?.course.name || courseStore.activeCourse?.name || "当前课程");
 const progress = computed(() => dashboardData.value?.progress ?? null);
 const assessment = computed(() => dashboardData.value?.assessment ?? null);
-const materialCount = computed(() => dashboardData.value?.knowledge.material_count ?? 0);
-const hasGraph = computed(() => (dashboardData.value?.knowledge.graph_node_count ?? 0) > 0);
 const activeNode = computed(() => dashboardData.value?.active_node ?? null);
 const todaySeconds = computed(() => dashboardData.value?.statistics.today_seconds ?? 0);
 const weeklySummary = computed<WeeklySummary>(() => ({
@@ -134,11 +124,25 @@ const weeklySummary = computed<WeeklySummary>(() => ({
   nodes: dashboardData.value?.statistics.week_completed_nodes ?? 0,
 }));
 const streakDays = computed(() => dashboardData.value?.statistics.streak_days ?? 0);
-const hasProfile = computed(() => dashboardData.value?.onboarding.profile_complete ?? false);
-const isNewUser = computed(() => {
-  const onboarding = dashboardData.value?.onboarding;
-  return !onboarding || (!onboarding.profile_complete && !onboarding.path_planned);
-});
+
+/** 画像完成状态：控制台数据优先，未加载时回退到引导状态 */
+const hasProfile = computed(
+  () =>
+    dashboardData.value?.onboarding.profile_complete ??
+    onboardingStore.status?.profile_complete ??
+    false,
+);
+
+/** 控制台渲染状态：loading > error > profile-required > course-required > ready */
+const dashboardState = computed(() =>
+  resolveDashboardState({
+    loading: loading.value,
+    error: loadError.value,
+    hasCourse: courseId.value > 0,
+    hasProfile: hasProfile.value,
+  }),
+);
+
 const userDisplayName = computed(() => getUserDisplayName(authStore.user));
 
 /* ─── 问候语 ─── */
@@ -283,14 +287,6 @@ const recentActivities = computed(() =>
   }))
 );
 
-/* ─── 引导步骤 ─── */
-const guideSteps = computed<GuideStep[]>(() => [
-  { num: "01", title: "采集画像", desc: "与 AI 导师对话，让系统了解你的学习背景与目标", path: "/profile/chat", done: hasProfile.value, icon: AimOutlined },
-  { num: "02", title: "上传教材", desc: "拖拽课程 PDF，自动解析并构建知识库", path: "/knowledge", done: materialCount.value > 0, icon: ReadOutlined },
-  { num: "03", title: "构建图谱", desc: "AI 自动抽取知识点关系，生成可视化知识网络", path: "/knowledge-graph", done: hasGraph.value, icon: ApartmentOutlined },
-  { num: "04", title: "开始学习", desc: "系统为你规划个性化路径，开启高效学习之旅", path: `/learning/${courseId.value}`, done: dashboardData.value?.onboarding.path_planned ?? false, icon: PlayCircleOutlined },
-]);
-
 /* ─── 快捷入口 ─── */
 const shortcuts = computed<Shortcut[]>(() => [
   { icon: ReadOutlined, label: "课程知识库", desc: "系统化知识体系", path: "/knowledge", color: "#287b53" },
@@ -358,7 +354,9 @@ async function loadDashboard() {
     if (!authStore.user) await authStore.fetchUser();
     await courseStore.fetchCourses();
     if (!courseId.value) {
-      throw new Error("请先创建或选择课程");
+      // 未选课不报错：刷新引导状态，供空态判定「先完成画像」还是「去课程中心选课」
+      await onboardingStore.refresh();
+      return;
     }
     const response = await getDashboard(courseId.value);
     if (response.data.code !== 0 || !response.data.data) {
@@ -375,6 +373,11 @@ async function loadDashboard() {
 }
 
 onMounted(loadDashboard);
+
+// 课程切换后重新加载控制台数据
+watch(courseId, (newId, oldId) => {
+  if (newId !== oldId && newId > 0) void loadDashboard();
+});
 </script>
 
 <template>
@@ -388,40 +391,27 @@ onMounted(loadDashboard);
         <a-button type="primary" @click="loadDashboard">重新加载</a-button>
       </section>
 
-      <!-- ═══════ 新用户引导 ═══════ -->
-      <template v-else-if="isNewUser">
-        <section class="hero-new">
-          <h1 class="hero-h1">你好，准备好开始了吗？</h1>
-          <p class="hero-desc">完成四个步骤，AI 将为你构建专属的个性化学习路径。</p>
-        </section>
+      <!-- ═══════ 画像未完成 ═══════ -->
+      <section v-else-if="dashboardState === 'profile-required' && !loading" class="empty-gate">
+        <div class="gate-icon"><IdcardOutlined /></div>
+        <h2 class="gate-title">先完成学习画像</h2>
+        <p class="gate-desc">
+          与 AI 导师对话，让系统了解你的学习背景与目标，才能为你生成个性化学习路径。
+        </p>
+        <a-button type="primary" class="gate-cta" @click="router.push('/profile/chat')">
+          前往画像采集 <RightOutlined />
+        </a-button>
+      </section>
 
-        <section class="guide-grid">
-          <div
-            v-for="(step, i) in guideSteps"
-            :key="step.num"
-            class="guide-tile"
-            :class="{ done: step.done, current: !step.done && (i === 0 || guideSteps[i - 1].done) }"
-            @click="!step.done && (i === 0 || guideSteps[i - 1].done) ? router.push(step.path) : undefined"
-          >
-            <div class="tile-num" :class="{ done: step.done }">
-              <CheckCircleFilled v-if="step.done" />
-              <span v-else>{{ step.num }}</span>
-            </div>
-            <div class="tile-icon">
-              <component :is="step.icon" />
-            </div>
-            <div class="tile-body">
-              <div class="tile-title">{{ step.title }}</div>
-              <div class="tile-desc">{{ step.desc }}</div>
-            </div>
-            <div class="tile-status">
-              <span v-if="step.done" class="tile-check">已完成</span>
-              <span v-else-if="i > 0 && !guideSteps[i - 1].done" class="tile-lock"><LockOutlined /></span>
-              <span v-else class="tile-go">开始 <RightOutlined style="font-size:10px" /></span>
-            </div>
-          </div>
-        </section>
-      </template>
+      <!-- ═══════ 尚未选课 ═══════ -->
+      <section v-else-if="dashboardState === 'course-required' && !loading" class="empty-gate">
+        <div class="gate-icon"><AppstoreOutlined /></div>
+        <h2 class="gate-title">还没有加入课程</h2>
+        <p class="gate-desc">去课程中心创建或选择课程，开启你的个性化学习之旅。</p>
+        <a-button type="primary" class="gate-cta" @click="router.push('/courses')">
+          去课程中心选课 <RightOutlined />
+        </a-button>
+      </section>
 
       <!-- ═══════ 老用户仪表盘 ═══════ -->
       <template v-else>
@@ -791,95 +781,51 @@ onMounted(loadDashboard);
   gap: 6px;
 }
 
-/* ═══════ 新用户引导 ═══════ */
-.hero-new {
-  padding: 24px 0 16px;
-  margin-bottom: 8px;
+/* ═══════ 空态引导（画像未完成 / 尚未选课） ═══════ */
+.empty-gate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 72px 24px;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(27, 99, 64, 0.08);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
 
-.hero-h1 {
-  margin: 0;
-  font-size: 28px;
+.gate-icon {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 30px;
+  color: #2d8c5e;
+  background: #eaf6ef;
+}
+
+.gate-title {
+  margin: 6px 0 0;
+  font-size: 22px;
   font-weight: 700;
-  color: #1a1a1a;
+  color: #17251d;
 }
 
-.hero-desc {
-  margin: 10px 0 0;
+.gate-desc {
+  margin: 0;
+  max-width: 460px;
+  color: #7d8981;
   font-size: var(--font-body);
-  color: #666;
   line-height: 1.7;
 }
 
-.guide-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-}
-
-.guide-tile {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 18px 20px;
-  background: #fff;
-  border: none;
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  transition: all 0.2s ease;
-  cursor: default;
-  min-height: 56px;
-}
-
-.guide-tile.current {
-  cursor: pointer;
-}
-.guide-tile.current:hover {
-  box-shadow: var(--shadow-hover);
-  transform: translateY(-2px);
-}
-.guide-tile.done { opacity: 0.55; }
-
-.tile-num {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 600;
-  color: #999;
-  background: #f5f5f5;
-  flex-shrink: 0;
-}
-.tile-num.done {
-  color: #22c55e;
-  background: #f0fdf4;
-}
-
-.tile-icon {
-  font-size: 18px;
-  color: #999;
-  flex-shrink: 0;
-}
-.guide-tile.current .tile-icon { color: #22c55e; }
-
-.tile-body { flex: 1; min-width: 0; }
-.tile-title { font-size: var(--font-body); font-weight: 600; color: #1a1a1a; margin-bottom: 1px; }
-.tile-desc { font-size: var(--font-aux); color: #999; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.tile-status { flex-shrink: 0; }
-.tile-check { font-size: var(--font-aux); color: #22c55e; font-weight: 500; }
-.tile-lock { font-size: 14px; color: #999; opacity: 0.4; }
-.tile-go {
-  font-size: var(--font-aux);
-  color: #22c55e;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 44px;
+.gate-cta {
+  margin-top: 14px;
+  border-radius: 999px !important;
+  font-weight: 600 !important;
 }
 
 /* ═══════ 顶部：问候语 + KPI ═══════ */
@@ -1427,9 +1373,6 @@ onMounted(loadDashboard);
   .dashboard :deep(.ant-spin-container) {
     gap: 16px;
   }
-
-  .guide-grid { grid-template-columns: 1fr; }
-  .hero-h1 { font-size: 22px; }
 
   .kpi-cards {
     gap: 12px;
