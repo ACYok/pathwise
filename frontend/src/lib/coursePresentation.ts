@@ -22,6 +22,11 @@ export function filterDiscoverCourses(courses: CourseItem[]): CourseItem[] {
   );
 }
 
+/** 归档课程列表：仅保留已归档状态（后端已按 owner/admin 范围过滤，这里作为兜底） */
+export function filterArchivedCourses(courses: CourseItem[]): CourseItem[] {
+  return courses.filter((course) => course.status === "archived");
+}
+
 /** 学员数可读格式：0 → "暂无学员"，1000 → "1k 学员"，1200 → "1.2k 学员" */
 export function formatLearnerCount(count: number): string {
   if (!Number.isFinite(count) || count <= 0) return "暂无学员";

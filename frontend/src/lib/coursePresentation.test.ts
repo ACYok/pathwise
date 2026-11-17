@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CourseItem } from "@/api/courses";
 import {
+  filterArchivedCourses,
   filterDiscoverCourses,
   filterMyCourses,
   formatCourseStatus,
@@ -89,6 +90,21 @@ describe("formatLearnerCount", () => {
   it("rounds large counts to whole k", () => {
     expect(formatLearnerCount(10000)).toBe("10k 学员");
     expect(formatLearnerCount(12345)).toBe("12k 学员");
+  });
+});
+
+describe("filterArchivedCourses", () => {
+  it("keeps only archived courses", () => {
+    const archived = makeCourse({ id: 1, status: "archived", is_owner: true });
+    const published = makeCourse({ id: 2, status: "published" });
+    const draft = makeCourse({ id: 3, status: "draft" });
+
+    expect(filterArchivedCourses([archived, published, draft])).toEqual([archived]);
+  });
+
+  it("returns an empty list when nothing is archived", () => {
+    expect(filterArchivedCourses([makeCourse({ status: "published" })])).toEqual([]);
+    expect(filterArchivedCourses([])).toEqual([]);
   });
 });
 

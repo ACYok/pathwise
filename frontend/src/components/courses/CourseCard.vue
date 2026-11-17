@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
- * 课程卡片：课程中心「我的课程」与「发现课程」两个场景共用
+ * 课程卡片：课程中心「我的课程」「发现课程」「归档课程」三个场景共用
  * - mine：展示学习进度与继续学习入口
  * - discover：展示学员数与选课入口
+ * - archived：展示恢复入口
  * 点击卡片跳转课程详情；按钮操作通过事件上抛，由页面处理
  */
 import { computed } from "vue";
@@ -10,6 +11,7 @@ import {
   BookOutlined,
   RightOutlined,
   TeamOutlined,
+  UndoOutlined,
   UserOutlined,
 } from "@ant-design/icons-vue";
 import type { CourseItem } from "@/api/courses";
@@ -18,8 +20,8 @@ import { formatCourseStatus, formatLearnerCount } from "@/lib/coursePresentation
 const props = withDefaults(
   defineProps<{
     course: CourseItem;
-    /** 卡片场景：我的课程 / 发现课程 */
-    mode?: "mine" | "discover";
+    /** 卡片场景：我的课程 / 发现课程 / 归档课程 */
+    mode?: "mine" | "discover" | "archived";
     /** 操作进行中（如选课请求），禁用卡片按钮 */
     busy?: boolean;
   }>(),
@@ -30,6 +32,7 @@ const emit = defineEmits<{
   (e: "open", courseId: number): void;
   (e: "enroll", courseId: number): void;
   (e: "continue-learning", courseId: number): void;
+  (e: "restore", courseId: number): void;
 }>();
 
 const statusLabel = computed(() => formatCourseStatus(props.course.status));
@@ -90,6 +93,17 @@ const excerpt = computed(() => props.course.description?.trim() || "暂无简介
           继续学习 <RightOutlined />
         </a-button>
         <a-button v-else block @click.stop="emit('open', course.id)">查看详情</a-button>
+      </template>
+      <template v-else-if="mode === 'archived'">
+        <a-button
+          type="primary"
+          block
+          :loading="busy"
+          @click.stop="emit('restore', course.id)"
+        >
+          <template #icon><UndoOutlined /></template>
+          恢复课程
+        </a-button>
       </template>
       <template v-else>
         <a-button

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
- * 课程中心：我的课程 / 发现课程
+ * 课程中心：我的课程 / 发现课程 / 归档课程
  * - 我的课程：我创建的或已选课的课程（不含归档），支持继续学习与创建课程
  * - 发现课程：公开已发布的社区课程，支持搜索、排序与分页，可直接选课
+ * - 归档课程：创建者归档的课程，支持恢复
  * 路径：/courses
  */
 import { onMounted, reactive, ref } from "vue";
@@ -17,13 +18,15 @@ import {
 import {
   createCourse,
   enrollCourse,
+  listArchivedCourses,
   listDiscoverCourses,
   listMyCourses,
+  restoreCourse,
   type CourseItem,
   type DiscoverCourseSort,
 } from "@/api/courses";
 import CourseCard from "@/components/courses/CourseCard.vue";
-import { filterMyCourses } from "@/lib/coursePresentation";
+import { filterArchivedCourses, filterMyCourses } from "@/lib/coursePresentation";
 import { useCourseStore } from "@/stores/course";
 import { notifyError, notifySuccess, notifyWarning } from "@/utils/notify";
 
@@ -32,7 +35,7 @@ const DISCOVER_PAGE_SIZE = 12;
 const router = useRouter();
 const courseStore = useCourseStore();
 
-const activeTab = ref<"mine" | "discover">("mine");
+const activeTab = ref<"mine" | "discover" | "archived">("mine");
 const myError = ref("");
 const discoverError = ref("");
 const discoverQuery = ref("");
@@ -141,6 +144,58 @@ function handleContinueLearning(courseId: number) {
   router.push(`/learning/${courseId}`);
 }
 
+/* ─── 归档课程 ─── */
+
+const archivedItems = ref<CourseItem[]>([]);
+const archivedError = ref("");
+const archivedLoading = ref(false);
+const restoreBusyId = ref<number | null>(null);
+
+async function loadArchivedCourses() {
+  archivedError.value = "";
+  archivedLoading.value = true;
+  try {
+    const { data } = await listArchivedCourses();
+    if (data.code !== 0 || !data.data) {
+      throw new Error(data.message || "归档课程加载失败");
+    }
+    archivedItems.value = filterArchivedCourses(data.data);
+  } catch (e) {
+    archivedItems.value = [];
+    archivedError.value = e instanceof Error ? e.message : "归档课程加载失败";
+  } finally {
+    archivedLoading.value = false;
+  }
+}
+
+/** 恢复归档课程：成功后从归档列表移除，并刷新我的课程 */
+async function handleRestore(courseId: number) {
+  restoreBusyId.value = courseId;
+  try {
+    const { data } = await restoreCourse(courseId);
+    if (data.code !== 0) {
+      throw new Error(data.message || "恢复失败");
+    }
+    notifySuccess("课程已恢复，可在我的课程中继续使用");
+    archivedItems.value = archivedItems.value.filter((course) => course.id !== courseId);
+    const mine = await listMyCourses();
+    if (mine.data.code === 0 && mine.data.data) {
+      syncMyCourses(mine.data.data);
+    }
+  } catch (e) {
+    notifyError(e, "恢复失败，请稍后重试");
+  } finally {
+    restoreBusyId.value = null;
+  }
+}
+
+/** 切换到归档 tab 时懒加载归档列表 */
+function handleTabChange(key: string | number) {
+  if (key === "archived") {
+    loadArchivedCourses();
+  }
+}
+
 function handleOpenDetail(courseId: number) {
   router.push(`/courses/${courseId}`);
 }
@@ -203,7 +258,7 @@ onMounted(() => {
       </a-button>
     </header>
 
-    <a-tabs v-model:activeKey="activeTab" class="cc-tabs">
+    <a-tabs v-model:activeKey="activeTab" class="cc-tabs" @change="handleTabChange">
       <!-- ═══════ 我的课程 ═══════ -->
       <a-tab-pane key="mine" tab="我的课程">
         <a-spin :spinning="courseStore.loading" class="cc-spin">
@@ -310,6 +365,35 @@ onMounted(() => {
               />
             </div>
           </template>
+        </a-spin>
+      </a-tab-pane>
+      <!-- ═══════ 归档课程 ═══════ -->
+      <a-tab-pane key="archived" tab="归档课程">
+        <a-spin :spinning="archivedLoading" class="cc-spin">
+          <section v-if="archivedError" class="cc-state error" role="alert">
+            <div class="state-icon"><ReloadOutlined /></div>
+            <h3>归档课程加载失败</h3>
+            <p>{{ archivedError }}</p>
+            <a-button type="primary" @click="loadArchivedCourses">重新加载</a-button>
+          </section>
+
+          <section v-else-if="!archivedLoading && !archivedItems.length" class="cc-state">
+            <div class="state-icon"><BookOutlined /></div>
+            <h3>暂无归档课程</h3>
+            <p>归档后的课程会出现在这里，可随时恢复继续使用。</p>
+          </section>
+
+          <div v-else-if="archivedItems.length" class="cc-grid">
+            <CourseCard
+              v-for="course in archivedItems"
+              :key="course.id"
+              :course="course"
+              mode="archived"
+              :busy="restoreBusyId === course.id"
+              @open="handleOpenDetail"
+              @restore="handleRestore"
+            />
+          </div>
         </a-spin>
       </a-tab-pane>
     </a-tabs>
