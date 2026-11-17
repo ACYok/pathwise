@@ -80,7 +80,7 @@
 
 ### 6.2 MySQL 表结构权威源
 
-全部 26 张业务表以 **SQLAlchemy 模型为唯一真相**，位于 `backend/app/models/`（10 个模型模块），表清单见 [docs/项目结构.md](docs/项目结构.md)。
+全部 27 张业务表以 **SQLAlchemy 模型为唯一真相**，位于 `backend/app/models/`（11 个模型模块），表清单见 [docs/项目结构.md](docs/项目结构.md)。
 
 **表结构变更流程（增表/改表，三步缺一不可）：**
 1. 改对应模型文件（`backend/app/models/*.py`）
@@ -252,6 +252,10 @@ docker compose --env-file .env.prod -f docker-compose.prod.yml -f docker-compose
 cd backend
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
+
+# 示例社区课程种子（需 MySQL/Milvus/Neo4j 已启动、DEEPSEEK_API_KEY/EMBEDDING_API_KEY 已配置、DEMO_ACCOUNT_PASSWORD 非空）
+cd backend
+python ../scripts/seed_demo_course.py          # 示例课程已存在时幂等跳过；--force 清理重建
 
 # 前端
 cd frontend
