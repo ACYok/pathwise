@@ -4,8 +4,8 @@
     python ../scripts/seed_demo_course.py [--force]
 
 行为：
-- 读取 settings.demo_username / settings.demo_account_password，密码为空直接退出（exit 1），
-  不创建任何数据；
+- 读取 settings.demo_username / settings.demo_account_password，密码为空或为占位值
+  CHANGE_ME / changeme（大小写不敏感）直接退出（exit 1），不创建任何数据；
 - 创建或复用 demo 用户（role=student，密码取自配置）；创建「机器学习入门」课程
   （private+draft → 导入教材 → 处理 → 构建知识图谱 → 发布为 public+published）；
 - 示例课程已存在且未指定 --force 时幂等返回 already_exists，不重复导入；
@@ -74,6 +74,12 @@ class SeedDependencies:
         knowledge_graph_service.delete_graph(course_id)
 
 
+def _is_missing_password(password: str | None) -> bool:
+    """密码缺失判定：空值或占位值 CHANGE_ME / changeme（大小写不敏感）都视为未配置。"""
+    normalized = (password or "").strip().lower()
+    return not normalized or normalized in ("change_me", "changeme")
+
+
 def seed_demo_course(
     db: Session,
     *,
@@ -87,8 +93,7 @@ def seed_demo_course(
     """
     deps = dependencies or SeedDependencies()
 
-    password = settings.demo_account_password or ""
-    if not password:
+    if _is_missing_password(settings.demo_account_password):
         return {
             "status": "missing_password",
             "course_id": None,
