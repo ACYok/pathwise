@@ -164,4 +164,28 @@ describe("course store in-flight request race", () => {
     expect(store.activeCourseId).toBe(sampleCourse.id);
     expect(store.loading).toBe(false);
   });
+
+  it("keeps the newest discover response when same-account requests resolve out of order", async () => {
+    const otherCourse: CourseItem = { ...sampleCourse, id: 4, name: "深度学习" };
+    const first = deferred<{ data: ApiResponse<DiscoverCoursesResult> }>();
+    const second = deferred<{ data: ApiResponse<DiscoverCoursesResult> }>();
+    apiMocks.listDiscoverCourses
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+
+    const store = useCourseStore();
+    const firstRequest = store.fetchDiscoverCourses({ page: 1 });
+    const secondRequest = store.fetchDiscoverCourses({ page: 2 });
+
+    second.resolve(discoverResponse([otherCourse], 20));
+    await secondRequest;
+    await flushPromises();
+
+    first.resolve(discoverResponse([sampleCourse], 12));
+    await firstRequest;
+    await flushPromises();
+
+    expect(store.discoverCourses).toEqual([otherCourse]);
+    expect(store.discoverTotal).toBe(20);
+  });
 });

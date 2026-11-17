@@ -49,6 +49,8 @@ export const useCourseStore = defineStore('course', () => {
 
   /** 请求纪元：reset() 时递增，在途请求的响应若纪元不匹配则丢弃，防止跨账号写回旧数据 */
   let fetchEpoch = 0
+  let coursesRequestSeq = 0
+  let discoverRequestSeq = 0
 
   /** 登出 / 切换账号时清空课程上下文，避免跨账号泄漏上一用户的数据 */
   function reset() {
@@ -67,35 +69,41 @@ export const useCourseStore = defineStore('course', () => {
       return
     }
     const requestEpoch = fetchEpoch
+    const requestSeq = ++coursesRequestSeq
     loading.value = true
     try {
       const res = await listMyCourses()
-      if (requestEpoch !== fetchEpoch) return // reset 后的迟到响应，丢弃
+      if (requestEpoch !== fetchEpoch || requestSeq !== coursesRequestSeq) return
       if (res.data.code === 0) {
         courses.value = res.data.data || []
         normalizeActiveCourse()
       }
     } catch (e) {
-      if (requestEpoch === fetchEpoch) console.warn('[courseStore] fetchCourses failed', e)
+      if (requestEpoch === fetchEpoch && requestSeq === coursesRequestSeq) {
+        console.warn('[courseStore] fetchCourses failed', e)
+      }
     } finally {
-      if (requestEpoch === fetchEpoch) loading.value = false
+      if (requestEpoch === fetchEpoch && requestSeq === coursesRequestSeq) loading.value = false
     }
   }
 
   async function fetchDiscoverCourses(params: DiscoverCoursesParams = {}) {
     const requestEpoch = fetchEpoch
+    const requestSeq = ++discoverRequestSeq
     discoverLoading.value = true
     try {
       const res = await listDiscoverCourses(params)
-      if (requestEpoch !== fetchEpoch) return // reset 后的迟到响应，丢弃
+      if (requestEpoch !== fetchEpoch || requestSeq !== discoverRequestSeq) return
       if (res.data.code === 0 && res.data.data) {
         discoverCourses.value = res.data.data.items || []
         discoverTotal.value = res.data.data.total
       }
     } catch (e) {
-      if (requestEpoch === fetchEpoch) console.warn('[courseStore] fetchDiscoverCourses failed', e)
+      if (requestEpoch === fetchEpoch && requestSeq === discoverRequestSeq) {
+        console.warn('[courseStore] fetchDiscoverCourses failed', e)
+      }
     } finally {
-      if (requestEpoch === fetchEpoch) discoverLoading.value = false
+      if (requestEpoch === fetchEpoch && requestSeq === discoverRequestSeq) discoverLoading.value = false
     }
   }
 
