@@ -47,8 +47,12 @@ export const useCourseStore = defineStore('course', () => {
     window.localStorage.removeItem(ACTIVE_COURSE_STORAGE_KEY)
   }
 
+  /** 请求纪元：reset() 时递增，在途请求的响应若纪元不匹配则丢弃，防止跨账号写回旧数据 */
+  let fetchEpoch = 0
+
   /** 登出 / 切换账号时清空课程上下文，避免跨账号泄漏上一用户的数据 */
   function reset() {
+    fetchEpoch += 1
     courses.value = []
     discoverCourses.value = []
     discoverTotal.value = 0
@@ -62,32 +66,36 @@ export const useCourseStore = defineStore('course', () => {
       normalizeActiveCourse()
       return
     }
+    const requestEpoch = fetchEpoch
     loading.value = true
     try {
       const res = await listMyCourses()
+      if (requestEpoch !== fetchEpoch) return // reset 后的迟到响应，丢弃
       if (res.data.code === 0) {
         courses.value = res.data.data || []
         normalizeActiveCourse()
       }
     } catch (e) {
-      console.warn('[courseStore] fetchCourses failed', e)
+      if (requestEpoch === fetchEpoch) console.warn('[courseStore] fetchCourses failed', e)
     } finally {
-      loading.value = false
+      if (requestEpoch === fetchEpoch) loading.value = false
     }
   }
 
   async function fetchDiscoverCourses(params: DiscoverCoursesParams = {}) {
+    const requestEpoch = fetchEpoch
     discoverLoading.value = true
     try {
       const res = await listDiscoverCourses(params)
+      if (requestEpoch !== fetchEpoch) return // reset 后的迟到响应，丢弃
       if (res.data.code === 0 && res.data.data) {
         discoverCourses.value = res.data.data.items || []
         discoverTotal.value = res.data.data.total
       }
     } catch (e) {
-      console.warn('[courseStore] fetchDiscoverCourses failed', e)
+      if (requestEpoch === fetchEpoch) console.warn('[courseStore] fetchDiscoverCourses failed', e)
     } finally {
-      discoverLoading.value = false
+      if (requestEpoch === fetchEpoch) discoverLoading.value = false
     }
   }
 
