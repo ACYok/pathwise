@@ -134,11 +134,11 @@ def get_knowledge_point(
     user = auth_service.get_current_user(cred.credentials, db)
     kp = db.get(CourseKnowledgePoint, point_id)
     if kp is None:
-        return ApiResponse(code=404, message="知识点不存在")
+        raise HTTPException(status_code=404, detail="知识点不存在")
     require_course_access(db, user.id, kp.course_id)
     result = knowledge_service.get_knowledge_point(db, point_id)
     if not result:
-        return ApiResponse(code=404, message="知识点不存在")
+        raise HTTPException(status_code=404, detail="知识点不存在")
     return ApiResponse(data=result)
 
 

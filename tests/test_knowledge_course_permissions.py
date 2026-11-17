@@ -311,6 +311,17 @@ def test_learner_can_read_points_other_cannot(
     assert resp.data["id"] == kp.id
 
 
+def test_get_missing_knowledge_point_returns_http_404(
+    db: Session, actors: dict[str, User], monkeypatch
+):
+    """知识点不存在与其他接口保持一致：抛 HTTP 404，而不是 200 + code=404。"""
+    auth_as(monkeypatch, actors["owner"])
+    with pytest.raises(HTTPException) as exc_info:
+        knowledge_api.get_knowledge_point(point_id=999999, cred=CRED, db=db)
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.detail == "知识点不存在"
+
+
 def test_extract_knowledge_points_requires_write(
     db: Session,
     actors: dict[str, User],
