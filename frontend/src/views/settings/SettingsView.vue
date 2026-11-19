@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, onMounted } from "vue";
+import { computed, ref } from "vue";
 import { message } from "ant-design-vue";
 import { useAuthStore } from "@/stores/auth";
 import {
-  SettingOutlined, BulbOutlined,
+  SettingOutlined,
 } from "@ant-design/icons-vue";
 import client from "@/api/client";
 import type { ApiResponse } from "@/types/auth";
@@ -18,13 +18,8 @@ const form = ref({
 });
 
 const saving = ref(false);
-const darkMode = ref(false);
 const userDisplayName = computed(() => getUserDisplayName(authStore.user));
 const userAvatarInitial = computed(() => userDisplayName.value.slice(0, 1).toUpperCase());
-
-onMounted(() => {
-  darkMode.value = document.documentElement.getAttribute("data-theme") === "dark";
-});
 
 async function handleSave() {
   saving.value = true;
@@ -40,12 +35,6 @@ async function handleSave() {
   } finally {
     saving.value = false;
   }
-}
-
-function toggleDarkMode() {
-  darkMode.value = !darkMode.value;
-  document.documentElement.setAttribute("data-theme", darkMode.value ? "dark" : "light");
-  message.info(darkMode.value ? "已切换到深色模式" : "已切换到浅色模式");
 }
 </script>
 
@@ -78,22 +67,6 @@ function toggleDarkMode() {
           <a-button type="primary" :loading="saving" @click="handleSave">保存修改</a-button>
         </a-form-item>
       </a-form>
-    </div>
-
-    <div class="settings-section">
-      <h3 class="section-title"><BulbOutlined /> 外观</h3>
-      <div class="theme-toggle-row">
-        <div class="theme-info">
-          <span class="theme-label">{{ darkMode ? '深色模式' : '浅色模式' }}</span>
-          <span class="theme-desc">切换界面主题风格</span>
-        </div>
-        <a-switch
-          :checked="darkMode"
-          checked-children="🌙"
-          un-checked-children="☀️"
-          @change="toggleDarkMode"
-        />
-      </div>
     </div>
 
     <div class="settings-section">
@@ -138,29 +111,5 @@ function toggleDarkMode() {
   align-items: center;
   gap: 16px;
   margin-bottom: 24px;
-}
-
-.theme-toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 0;
-}
-
-.theme-info {
-  display: flex;
-  flex-direction: column;
-}
-
-.theme-label {
-  font-size: var(--text-base);
-  font-weight: 500;
-  color: var(--color-text-primary);
-}
-
-.theme-desc {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  margin-top: 2px;
 }
 </style>

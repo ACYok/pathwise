@@ -107,21 +107,4 @@
   /* ── 聊天气泡 ── */
   --bubble-radius: 12px;
   --bubble-tail-radius: 4px;
-
-  /* ── 暗色模式补充（覆盖用） ── */
-  --color-code-bg-dark: #0d1117;
-}
-
-/* ── 暗色模式预留 ── */
-[data-theme="dark"] {
-  --color-bg-page: #1a1a1a;
-  --color-bg-card: #242424;
-  --color-bg-hover: #2a2a2a;
-  --color-text-primary: #e8e8e8;
-  --color-text-secondary: #999;
-  --color-text-muted: #666;
-  --color-border: #333;
-  --color-border-light: #2a2a2a;
-  --sider-bg: #1e1e1e;
-  --header-bg: #1e1e1e;
 }

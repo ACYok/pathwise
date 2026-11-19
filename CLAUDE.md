@@ -143,8 +143,7 @@ locked → active → [评估: 掌握] → passed → 解锁下一个 → ... �
 - 品牌色：Academic Green `#2d8c5e`
 - 背景：`#f5f6f7` 浅灰白，卡片：`#ffffff`
 - 字体：PingFang SC / Microsoft YaHei 系统字体栈
-- **单一颜色来源**：`styles/tokens.css`（CSS 自定义属性）→ `styles/antdTokens.ts`（读取 CSS 变量生成 Ant Design 主题 token）→ `App.vue` 的 `<a-config-provider :theme="getAntdThemeTokens()">`
-- 暗色模式通过 `[data-theme="dark"]` 覆盖 CSS 变量，修改颜色只改 `tokens.css`
+- **单一颜色来源**：`styles/tokens.css`（CSS 自定义属性）→ `styles/antdTokens.ts`（读取 CSS 变量生成 Ant Design 主题 token）→ `App.vue` 的 `<a-config-provider :theme="getAntdThemeTokens()">`；仅浅色主题，不提供深色/浅色切换，修改颜色只改 `tokens.css`
 
 ### 9.2 组件规范
 - 页面组件放在 `views/`，通用组件放在 `components/`
