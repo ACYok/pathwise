@@ -1,6 +1,5 @@
 """路径调整保留既有节点，补强分支复用同一副本。"""
 
-import json
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -13,9 +12,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.core.database import Base
-from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode
-from app.models.resource import ResourceItem
-from app.services.assessment import evaluate_node_with_llm
+from app.models.learning_path import LearningPath, LearningPathNode
 from app.services.path_planner import apply_path_adjustments
 
 

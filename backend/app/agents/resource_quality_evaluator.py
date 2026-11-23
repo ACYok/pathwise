@@ -16,7 +16,6 @@ from app.prompts.resource_quality_evaluator import (
     RESOURCE_QUALITY_EVALUATOR_USER_PROMPT,
 )
 
-
 DIMENSION_KEYS = (
     "factual_grounding",
     "knowledge_alignment",
@@ -65,10 +64,7 @@ def normalize_quality_evaluation(raw: dict[str, Any], evaluator_model: str) -> d
         key: _score(dimensions_raw.get(key), 0)
         for key in DIMENSION_KEYS
     }
-    if any(dimensions.values()):
-        default_overall = round(sum(dimensions.values()) / len(dimensions))
-    else:
-        default_overall = 0
+    default_overall = round(sum(dimensions.values()) / len(dimensions)) if any(dimensions.values()) else 0
     overall = _score(raw.get("overall_score"), default_overall)
     verdict = str(raw.get("verdict") or "").strip()
     if verdict not in {"pass", "needs_revision", "fail"}:

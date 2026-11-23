@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.assessment import CourseLearningAssessment
 from app.models.knowledge_point import CourseKnowledgePoint
-from app.models.learning_path import LearningPath, LearningPathNode, StudentCourseProgress
+from app.models.learning_path import LearningPath, StudentCourseProgress
 from app.models.mastery import StudentKnowledgeMastery
 from app.models.student_profile import StudentProfile
 from app.models.study_session import LearningGoal, StudySession
@@ -47,7 +47,7 @@ def _percent(value: float | int | None) -> int | None:
 def _naive_utc(value: datetime | None) -> datetime | None:
     if value is None or value.tzinfo is None:
         return value
-    return value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value.astimezone(UTC).replace(tzinfo=None)
 
 
 def _profile_dict(profile: StudentProfile | None) -> dict | None:
@@ -402,7 +402,7 @@ def get_profile_dashboard(
         "error_patterns": patterns,
         "goals": _build_goals(db, user_id, course_id, profile, progress, int(study_days)),
         "suggestion": _build_suggestion(profile, assessment, weaknesses, patterns),
-        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(UTC).isoformat(),
     }
 
 
@@ -451,7 +451,7 @@ def update_goal(
     if changes.get("status") in VALID_GOAL_STATUSES:
         goal.status = changes["status"]
         goal.completed_at = (
-            datetime.now(timezone.utc).replace(tzinfo=None)
+            datetime.now(UTC).replace(tzinfo=None)
             if goal.status == "completed"
             else None
         )

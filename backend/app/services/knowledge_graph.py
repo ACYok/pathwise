@@ -9,13 +9,14 @@ from sqlalchemy.orm import Session
 
 from app.core.graph import (
     KnowledgeEdgeData,
-    KnowledgeNodeData,
     create_edges,
     create_nodes,
     delete_course_graph,
-    get_session as get_graph_session,
     query_graph_with_direction,
     query_node_detail,
+)
+from app.core.graph import (
+    get_session as get_graph_session,
 )
 from app.models.course_material import CourseKnowledgeBase, CourseMaterial, CourseMaterialChunk
 from app.prompts.knowledge_graph import (
@@ -201,8 +202,7 @@ def _merge_mastery_into_graph(data: dict, db: Session | None, user_id: int | Non
             logger.warning("Query mastery failed; using defaults: %s", exc)
 
     # Build name→mastery lookup for fuzzy fallback
-    name_mastery: dict[str, dict] = {}
-    for _mid, mdata in mastery.items():
+    for _mid, _mdata in mastery.items():
         # We don't have the name here, so we skip — fuzzy fallback relies on
         # _reconcile_mastery_after_rebuild having already fixed the IDs.
         pass

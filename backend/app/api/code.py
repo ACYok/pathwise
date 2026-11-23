@@ -1,8 +1,8 @@
 """代码执行 API — 在线编写和运行 Python 代码。"""
 
 import logging
-import subprocess
 import re
+import subprocess
 
 from fastapi import APIRouter, Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer

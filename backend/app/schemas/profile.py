@@ -3,7 +3,6 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-
 LearningGoalStatus = Literal["not_started", "in_progress", "completed"]
 
 

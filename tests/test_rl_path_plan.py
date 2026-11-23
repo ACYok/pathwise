@@ -9,9 +9,8 @@ if str(BACKEND_DIR) not in sys.path:
 
 class RLPathPlanTests(unittest.TestCase):
     def test_plan_path_request_requires_explicit_course_id(self):
-        from pydantic import ValidationError
-
         from app.schemas.path_planner import PlanPathRequest
+        from pydantic import ValidationError
 
         with self.assertRaises(ValidationError):
             PlanPathRequest()
@@ -141,9 +140,8 @@ class RLPathPlanTests(unittest.TestCase):
         self.assertEqual(mastery.status, "mastered")
 
     def test_mastery_schema_upgrade_adds_new_columns_to_legacy_table(self):
-        from sqlalchemy import create_engine, inspect, text
-
         from app.models.mastery import ensure_mastery_schema
+        from sqlalchemy import create_engine, inspect, text
 
         engine = create_engine("sqlite:///:memory:")
         with engine.begin() as conn:
@@ -185,11 +183,10 @@ class RLPathPlanTests(unittest.TestCase):
 
 
     def test_mastery_update_inserts_into_legacy_table_with_required_columns(self):
-        from sqlalchemy import create_engine, text
-        from sqlalchemy.orm import sessionmaker
-
         from app.models.mastery import ensure_mastery_schema
         from app.services.mastery import update_mastery_from_eval
+        from sqlalchemy import create_engine, text
+        from sqlalchemy.orm import sessionmaker
 
         engine = create_engine("sqlite:///:memory:")
         with engine.begin() as conn:
@@ -404,7 +401,7 @@ class RLPathPlanTests(unittest.TestCase):
         self.assertTrue(project_task["failure_policy"]["creates_branch"])
 
     def test_goal_contract_keeps_only_goal_nodes_and_prerequisites_required(self):
-        from app.services.path_planner import build_goal_contract, apply_goal_contract_to_plan
+        from app.services.path_planner import apply_goal_contract_to_plan, build_goal_contract
 
         graph_data = {
             "nodes": [
@@ -1177,11 +1174,10 @@ class RLPathPlanTests(unittest.TestCase):
         self.assertEqual(result["nodes"][0]["mastery_score"], 0.0)
 
     def _sqlite_session(self):
-        from sqlalchemy import create_engine
-        from sqlalchemy.orm import sessionmaker
-
         from app.core.database import Base
         from app.models.mastery import StudentKnowledgeMastery
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
 
         engine = create_engine("sqlite:///:memory:")
         Base.metadata.create_all(engine, tables=[StudentKnowledgeMastery.__table__])
@@ -1189,16 +1185,21 @@ class RLPathPlanTests(unittest.TestCase):
         return session_local()
 
     def _sqlite_path_session(self):
-        from sqlalchemy import create_engine
-        from sqlalchemy.orm import sessionmaker
-
         from app.core.database import Base
         from app.models.assessment import FeedbackEvent, PathNodeResourceMap
-        from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode, PathAdjustmentLog, StudentCourseProgress
+        from app.models.learning_path import (
+            LearningPath,
+            LearningPathBranch,
+            LearningPathNode,
+            PathAdjustmentLog,
+            StudentCourseProgress,
+        )
         from app.models.mastery import StudentKnowledgeMastery
         from app.models.resource import ResourceItem
         from app.models.student_profile import StudentProfile
         from app.models.study_session import LearningGoal
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
 
         engine = create_engine("sqlite:///:memory:")
         Base.metadata.create_all(

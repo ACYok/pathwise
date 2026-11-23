@@ -4,6 +4,7 @@
 使用 queue.Queue 实现，无需额外的消息中间件。
 """
 
+import contextlib
 import queue
 import threading
 import time
@@ -283,10 +284,8 @@ class AgentEventBus:
         try:
             self._events.put_nowait(event)
         except queue.Full:
-            try:
+            with contextlib.suppress(queue.Empty):
                 self._events.get_nowait()
-            except queue.Empty:
-                pass
             self._events.put_nowait(event)
 
     def get_snapshot(self) -> dict:

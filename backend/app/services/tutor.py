@@ -2,8 +2,7 @@
 
 import json
 import logging
-from datetime import datetime, timezone
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -67,8 +66,9 @@ async def tutor_chat_stream(
     # 2. 查节点上下文
     node_context = "未指定具体学习节点"
     if node_id:
+        from app.core.graph import get_session as get_graph_session
+        from app.core.graph import query_node_detail
         from app.models.learning_path import LearningPathNode
-        from app.core.graph import get_session as get_graph_session, query_node_detail
 
         db_node = db.get(LearningPathNode, node_id)
         if db_node:

@@ -7,6 +7,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.graph import get_session as get_graph_session
+from app.core.graph import query_node_detail
 from app.models.resource import ResourceItem
 from app.schemas.auth import ApiResponse
 from app.schemas.resource import (
@@ -17,7 +19,6 @@ from app.schemas.resource import (
 from app.services import auth as auth_service
 from app.services import resource as resource_service
 from app.services.course_access import require_course_access, require_course_learning_access
-from app.core.graph import query_node_detail, get_session as get_graph_session
 
 router = APIRouter(prefix="/api/resource", tags=["资源生成"])
 security = HTTPBearer()

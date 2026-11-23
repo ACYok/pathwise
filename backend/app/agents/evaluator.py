@@ -7,12 +7,12 @@ import re
 from app.agents.base import AgentInput, AgentOutput, BaseAgent
 from app.agents.messages import AgentStatus
 from app.prompts.evaluator import (
+    COURSE_ASSESSMENT_SYSTEM_PROMPT,
+    COURSE_ASSESSMENT_USER_PROMPT,
     NODE_EVALUATION_SYSTEM_PROMPT,
     NODE_EVALUATION_USER_PROMPT,
     REINFORCEMENT_SYSTEM_PROMPT,
     REINFORCEMENT_USER_PROMPT,
-    COURSE_ASSESSMENT_SYSTEM_PROMPT,
-    COURSE_ASSESSMENT_USER_PROMPT,
 )
 from app.services.llm import chat
 

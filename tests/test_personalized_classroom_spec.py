@@ -12,13 +12,13 @@ BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.core.database import Base
 from app.agents.base import AgentInput
+from app.agents.classroom_agent import PersonalizedClassroomAgent
+from app.agents.messages import AgentStatus
+from app.core.database import Base
 from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode
 from app.models.resource import ResourceItem
 from app.models.student_profile import Course, StudentProfile
-from app.agents.classroom_agent import PersonalizedClassroomAgent
-from app.agents.messages import AgentStatus
 from app.schemas.classroom import (
     ClassroomEventRequest,
     ClassroomRunResponse,

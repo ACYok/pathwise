@@ -20,6 +20,10 @@ ignore = ["E501"]
 "tests/**" = ["E402"]
 "scripts/**" = ["E402"]
 
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI 依赖注入要求 Depends() 作为默认参数，属框架约定而非可变默认值隐患
+extend-immutable-calls = ["fastapi.Depends"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"

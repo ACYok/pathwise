@@ -1,7 +1,7 @@
 import json
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock, patch
 
 from sqlalchemy import create_engine
@@ -11,16 +11,21 @@ BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.core.database import Base
-from app.models.assessment import CourseLearningAssessment, FeedbackEvent
-from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode
-from app.models.knowledge_point import CourseKnowledgePoint  # noqa: F401
-from app.models.resource import ResourceItem, ResourceTask
-from app.models.student_profile import Course, StudentProfile
 from app.agents.base import AgentOutput
 from app.agents.messages import AgentStatus
-from app.services.assessment import assess_course, evaluate_branch_with_llm
+from app.core.database import Base
+from app.models.assessment import FeedbackEvent
+from app.models.knowledge_point import CourseKnowledgePoint  # noqa: F401
+from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode
+from app.models.resource import ResourceItem, ResourceTask
+from app.models.student_profile import Course, StudentProfile
 from app.services import resource as resource_service
+from app.services.assessment import assess_course, evaluate_branch_with_llm
+from app.services.path_planner import _build_path_response
+from app.services.remotion_video import (
+    build_video_spec,
+    render_video_resource,
+)
 from app.services.resource import (
     build_resource_profile_context,
     generate_resources_background,
@@ -30,11 +35,6 @@ from app.services.resource import (
     save_openmaic_classroom_resource,
     trigger_resource_generation,
 )
-from app.services.remotion_video import (
-    build_video_spec,
-    render_video_resource,
-)
-from app.services.path_planner import _build_path_response
 
 
 def test_node_resources_are_scoped_by_course():
@@ -1261,7 +1261,7 @@ def test_trigger_resource_generation_restarts_stale_missing_video_resource():
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
 
-    stale_time = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=2)
+    stale_time = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=2)
     with Session(engine) as db:
         completed_types = ["doc", "quiz", "mindmap", "code"]
         db.add_all([
@@ -1371,7 +1371,7 @@ def test_generation_status_marks_stale_running_task():
             course_id=2,
             resource_type="video",
             status="running",
-            created_at=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=20),
+            created_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=20),
         ))
         db.commit()
 
@@ -1511,7 +1511,7 @@ def test_background_generation_stores_external_quality_score_in_resource_metadat
 
 
 def test_personalized_resource_plan_excludes_docs_for_text_averse_profile():
-    from app.services.path_personalization import build_profile_resource_blueprint, build_personalized_node_plan
+    from app.services.path_personalization import build_personalized_node_plan, build_profile_resource_blueprint
 
     profile = {
         "learning_goal": "prepare for practical ML projects",

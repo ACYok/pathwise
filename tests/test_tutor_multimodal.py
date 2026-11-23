@@ -6,8 +6,8 @@ BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.services import tutor_multimodal
 from app.api.tutor import router as tutor_router
+from app.services import tutor_multimodal
 
 
 def test_enrich_tutor_attachments_adds_vision_summary_when_configured(monkeypatch):

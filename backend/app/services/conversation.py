@@ -1,6 +1,6 @@
 """对话管理服务。"""
 
-from sqlalchemy import select, func, desc
+from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
 from app.models.conversation import ChatConversation, ChatMessage

@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Iterable
+from collections.abc import Iterable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.learning_path import LearningPathNode
 from app.models.resource import ResourceItem
-
 
 SUPPORTED_QUESTION_TYPES = [
     {"key": "concept", "label": "概念理解", "description": "定义、条件、公式含义与适用范围"},

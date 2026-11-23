@@ -1,6 +1,6 @@
 """学习路径相关 ORM 模型。"""
 
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, UniqueConstraint, func, inspect, text
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func, inspect, text
 from sqlalchemy.engine import Engine
 
 from app.core.database import Base

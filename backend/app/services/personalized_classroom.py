@@ -12,10 +12,10 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode
 from app.models.resource import ResourceItem
 from app.models.student_profile import Course, StudentProfile
-from app.core.config import settings
 from app.services.openmaic_client import OpenmaicClient
 from app.services.resource import (
     OPENMAIC_CLASSROOM_RESOURCE_TYPE,

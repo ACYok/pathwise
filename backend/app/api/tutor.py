@@ -12,8 +12,8 @@ from app.schemas.tutor import TutorChatRequest, TutorImageRequest
 from app.services import auth as auth_service
 from app.services import tutor as tutor_service
 from app.services.course_access import require_course_access, require_course_learning_access
-from app.services.tutor_multimodal import generate_tutor_image
 from app.services.tutor_guidance import get_tutor_validation_cases
+from app.services.tutor_multimodal import generate_tutor_image
 
 router = APIRouter(prefix="/api/tutor", tags=["智能辅导"])
 security = HTTPBearer()

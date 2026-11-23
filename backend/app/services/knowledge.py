@@ -11,8 +11,8 @@ import requests
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.milvus import add_chunks, get_or_create_collection, search_chunks, get_collection_stats
 from app.core.config import settings
+from app.core.milvus import add_chunks, get_collection_stats, get_or_create_collection, search_chunks
 from app.models.course_material import CourseKnowledgeBase, CourseMaterial, CourseMaterialChunk
 from app.services.embedding import embed_query, embed_texts
 
@@ -190,8 +190,8 @@ def _extract_knowledge_points(material_id: int, course_id: int):
     """从教材 chunks 中 LLM 提取结构化知识点（S2 重构：按章节分批，并行调用）。"""
     import asyncio as _asyncio
     import json as _json
+
     from app.core.database import SessionLocal
-    from app.models.knowledge_point import CourseKnowledgePoint
     from app.services.llm import chat as llm_chat
 
     db = SessionLocal()
@@ -284,8 +284,9 @@ def _save_knowledge_point(
     data: dict, order: int, chapter_name: str,
 ):
     """保存单条知识点。"""
-    from app.models.knowledge_point import CourseKnowledgePoint
     import json as json_mod
+
+    from app.models.knowledge_point import CourseKnowledgePoint
 
     kp = CourseKnowledgePoint(
         course_id=course_id,
@@ -430,11 +431,10 @@ def delete_material(db: Session, material_id: int):
     if not material:
         return
 
-    course_id = material.course_id
-
     # 1. 删除知识点
-    from app.models.knowledge_point import CourseKnowledgePoint
     from sqlalchemy import delete as sql_delete
+
+    from app.models.knowledge_point import CourseKnowledgePoint
     db.execute(
         sql_delete(CourseKnowledgePoint).where(CourseKnowledgePoint.material_id == material_id)
     )
@@ -478,7 +478,6 @@ def list_knowledge_points(db: Session, course_id: int) -> list[dict]:
 
     # 按章节分组
     chapters: dict[str, list[dict]] = {}
-    order_idx = 0
     for r in rows:
         ch = r.chapter_name or "未分类"
         if ch not in chapters:
@@ -500,8 +499,9 @@ def list_knowledge_points(db: Session, course_id: int) -> list[dict]:
 
 def get_knowledge_point(db: Session, point_id: int) -> dict | None:
     """获取知识点详情。"""
-    from app.models.knowledge_point import CourseKnowledgePoint
     import json as json_mod
+
+    from app.models.knowledge_point import CourseKnowledgePoint
 
     kp = db.get(CourseKnowledgePoint, point_id)
     if not kp:
@@ -580,7 +580,7 @@ def _mineru_parse(file_path: str, file_name: str) -> str | None:
         if put_resp.status_code not in (200, 204):
             logger.error(f"MinerU step2 upload failed: HTTP {put_resp.status_code}")
             return None
-        logger.info(f"MinerU step2 upload ok")
+        logger.info("MinerU step2 upload ok")
 
         # 3. 轮询结果（最多等 120s）
         for attempt in range(24):

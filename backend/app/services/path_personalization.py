@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-
 PROJECT_KEYWORDS = ("项目", "工程", "实践", "实操", "代码", "应用", "案例", "项目实践", "project", "case", "practice")
 EXAM_KEYWORDS = ("考试", "考研", "测验", "题库", "刷题", "分数", "exam", "quiz", "test", "drill")
 RESOURCE_TYPE_ORDER = ["doc", "video", "mindmap", "quiz", "code"]

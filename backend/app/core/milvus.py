@@ -6,7 +6,7 @@ Collection 设计：
   - BGE-M3 dense vector 1024 维，COSINE 度量
 """
 
-from pymilvus import MilvusClient, DataType, MilvusException
+from pymilvus import DataType, MilvusClient, MilvusException
 from pymilvus.milvus_client.index import IndexParams
 
 from app.core.config import settings

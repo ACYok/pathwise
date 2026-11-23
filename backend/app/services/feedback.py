@@ -1,9 +1,9 @@
 """反馈闭环服务 — 画像更新、路径调整。"""
 
 import asyncio
+import contextlib
 import json
 import logging
-from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -129,7 +129,6 @@ def apply_feedback_to_profile(db: Session, user_id: int, course_id: int) -> dict
     db.add(version)
 
     # 记录反馈事件
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
     event = FeedbackEvent(
         user_id=user_id,
         course_id=course_id,
@@ -172,7 +171,6 @@ def adjust_learning_path(db: Session, user_id: int, course_id: int) -> dict | No
     if "error" in result:
         return {"adjusted": False, "reason": result.get("error", "路径规划失败")}
 
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
     path_adjusted_event = FeedbackEvent(
         user_id=user_id,
         course_id=course_id,
@@ -204,15 +202,11 @@ def get_feedback_events(
         source_data = None
         result_data = None
         if evt.source_data_json:
-            try:
+            with contextlib.suppress(json.JSONDecodeError):
                 source_data = json.loads(evt.source_data_json)
-            except json.JSONDecodeError:
-                pass
         if evt.result_data_json:
-            try:
+            with contextlib.suppress(json.JSONDecodeError):
                 result_data = json.loads(evt.result_data_json)
-            except json.JSONDecodeError:
-                pass
 
         result.append({
             "id": evt.id,

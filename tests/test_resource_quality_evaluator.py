@@ -4,10 +4,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-from app.core.config import Settings
+from app.agents import resource_quality_evaluator as evaluator_module
 from app.agents.base import AgentInput
 from app.agents.resource_quality_evaluator import ResourceQualityEvaluatorAgent
-from app.agents import resource_quality_evaluator as evaluator_module
+from app.core.config import Settings
 
 
 def test_resource_quality_evaluator_defaults_to_xfyun_x2_flash():

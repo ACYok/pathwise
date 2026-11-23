@@ -1,10 +1,11 @@
 """Learning path planning service."""
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -982,10 +983,8 @@ def get_path_adjustments(db: Session, path_id: int) -> list[dict]:
     for log in logs:
         adjustments = []
         if log.adjustments_json:
-            try:
+            with contextlib.suppress(json.JSONDecodeError):
                 adjustments = json.loads(log.adjustments_json)
-            except json.JSONDecodeError:
-                pass
 
         result.append({
             "id": log.id,
@@ -1160,7 +1159,7 @@ def _mark_node_branching_for_pending_branch(node: LearningPathNode) -> bool:
 
 def _pass_node(db: Session, user_id: int, node: LearningPathNode, path) -> dict:
     """Mark a node as passed and unlock the next step."""
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = datetime.now(UTC).replace(tzinfo=None)
     node.status = "passed"
     node.completed_at = now
     db.flush()
@@ -1498,7 +1497,7 @@ def _update_progress_counts(db: Session, user_id: int, path):
         if finished_at_threshold:
             progress.current_node_id = None
             progress.status = "completed"
-            progress.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            progress.completed_at = datetime.now(UTC).replace(tzinfo=None)
             return
 
         active = [node for node in counted_nodes if node.status == "active"]
@@ -1511,7 +1510,7 @@ def _update_progress_counts(db: Session, user_id: int, path):
 
         if not active and path.status != "active":
             progress.status = "completed"
-            progress.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            progress.completed_at = datetime.now(UTC).replace(tzinfo=None)
         else:
             progress.status = "in_progress"
             progress.completed_at = None

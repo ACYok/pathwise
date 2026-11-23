@@ -17,6 +17,7 @@ if str(BACKEND_DIR) not in sys.path:
 from app.core.database import Base
 from app.models.learning_path import LearningPath, LearningPathBranch, LearningPathNode
 
+
 def test_branch_table_rejects_duplicate_branch_per_node():
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)

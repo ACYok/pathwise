@@ -4,7 +4,9 @@ resource_task：资源生成任务
 resource_item：生成的资源实体
 """
 
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, func, inspect, text
+import contextlib
+
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text, func, inspect, text
 from sqlalchemy.dialects.mysql import JSON
 
 from app.core.database import Base
@@ -61,10 +63,8 @@ def ensure_resource_schema(engine):
         with engine.begin() as conn:
             conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {ddl}"))
             if index_sql:
-                try:
+                with contextlib.suppress(Exception):
                     conn.execute(text(index_sql))
-                except Exception:
-                    pass
 
     dialect = engine.dialect.name
     int_type = "INT" if dialect == "mysql" else "INTEGER"

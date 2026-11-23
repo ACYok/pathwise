@@ -6,12 +6,12 @@ import json
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select, case
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.assessment import CourseLearningAssessment, FeedbackEvent
 from app.models.knowledge_point import CourseKnowledgePoint
-from app.models.learning_path import (LearningPath, LearningPathNode, StudentCourseProgress)
+from app.models.learning_path import LearningPath, LearningPathNode
 from app.models.mastery import StudentKnowledgeMastery
 from app.models.study_session import DailyLearningGoal, StudySession
 
@@ -426,7 +426,6 @@ def get_goal_review(db: Session, user_id: int, course_id: int,
                     now: datetime | None = None) -> dict:
     """目标复盘 — 包含今日进度、连续达标、每日明细。"""
     now = now or datetime.now()
-    today_str = _date_key(now)
 
     # 获取用户目标
     goal = db.execute(

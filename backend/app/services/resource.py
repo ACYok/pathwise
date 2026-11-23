@@ -4,26 +4,26 @@ import asyncio
 import json
 import logging
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from sqlalchemy import select, func
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.agents.base import AgentInput
 from app.agents.resource_agents import (
-    DocGeneratorAgent,
-    QuizGeneratorAgent,
-    MindmapGeneratorAgent,
     CodeGeneratorAgent,
+    DocGeneratorAgent,
+    MindmapGeneratorAgent,
+    QuizGeneratorAgent,
     VideoGeneratorAgent,
 )
-from app.agents.base import AgentInput
 from app.agents.resource_quality_evaluator import ResourceQualityEvaluatorAgent
 from app.core.config import settings
 from app.core.database import SessionLocal
-from app.models.resource import ResourceTask, ResourceItem
 from app.models.assessment import FeedbackEvent, ResourceLearningEvent
+from app.models.resource import ResourceItem, ResourceTask
 from app.services.knowledge import search_knowledge
 from app.services.path_personalization import (
     RESOURCE_TYPE_ORDER,
@@ -380,7 +380,7 @@ def _is_stale_resource_task(task: ResourceTask, now: datetime | None = None) -> 
         return False
     if task.created_at is None:
         return True
-    current_time = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    current_time = now or datetime.now(UTC).replace(tzinfo=None)
     stale_after = (
         STALE_PENDING_RESOURCE_TASK_AFTER
         if task.status == "pending"
@@ -396,7 +396,7 @@ def _queue_resource_tasks(
     user_id: int | None,
     resource_types: list[str],
 ) -> None:
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = datetime.now(UTC).replace(tzinfo=None)
     for res_type in resource_types:
         task = db.execute(
             select(ResourceTask)
@@ -599,7 +599,7 @@ def generate_resources_background(knowledge_node_id: str, course_id: int,
             db.add(item_obj)
 
             task.status = "completed"
-            task.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            task.completed_at = datetime.now(UTC).replace(tzinfo=None)
             db.flush()
             logger.info(f"Generated {res_type} for node {knowledge_node_id}")
 
@@ -978,10 +978,10 @@ def _parse_openmaic_datetime_value(value) -> datetime:
     if isinstance(value, str):
         try:
             parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
         except ValueError:
             pass
-    return datetime.max.replace(tzinfo=timezone.utc)
+    return datetime.max.replace(tzinfo=UTC)
 
 
 def _parse_openmaic_created_at(data: dict) -> datetime:
@@ -1178,7 +1178,7 @@ def save_openmaic_classroom_resource(
         "source_resource_ids": source_resource_ids or [],
         "storage": "openmaic:data/classrooms",
         "status": "succeeded",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
     }
     if extra_metadata:
         metadata.update(extra_metadata)
@@ -1294,9 +1294,10 @@ def list_user_path_resources(
     db: Session, user_id: int, course_id: int, page: int, page_size: int
 ) -> dict:
     """Return generated resources for the current personalized path."""
-    from app.models.learning_path import LearningPath, LearningPathNode
-    from app.models.knowledge_point import CourseKnowledgePoint
     from sqlalchemy import and_
+
+    from app.models.knowledge_point import CourseKnowledgePoint
+    from app.models.learning_path import LearningPath, LearningPathNode
 
     # Step 1: ?active 
     path = db.execute(
@@ -1386,8 +1387,9 @@ def list_user_path_resources(
 
 def get_resource_by_id(db: Session, resource_id: int, user_id: int) -> dict | None:
     """按 id 获取当前用户名下的单个已发布资源（严格归属隔离）。"""
-    from app.models.knowledge_point import CourseKnowledgePoint
     from sqlalchemy import and_
+
+    from app.models.knowledge_point import CourseKnowledgePoint
 
     row = db.execute(
         select(ResourceItem, CourseKnowledgePoint.name).outerjoin(
@@ -1504,7 +1506,7 @@ def record_resource_learning_event(
     ):
         return {"error": "Resource not found", "status": "not_found"}
 
-    event_time = occurred_at or datetime.now(timezone.utc).replace(tzinfo=None)
+    event_time = occurred_at or datetime.now(UTC).replace(tzinfo=None)
     event = ResourceLearningEvent(
         user_id=user_id,
         course_id=resource.course_id,

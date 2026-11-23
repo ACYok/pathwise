@@ -79,7 +79,7 @@ def refresh_access_token(token_str: str) -> TokenResponse:
             raise HTTPException(status_code=401, detail="无效的刷新令牌")
         user_id = int(payload["sub"])
     except (JWTError, KeyError, ValueError):
-        raise HTTPException(status_code=401, detail="令牌无效或已过期")
+        raise HTTPException(status_code=401, detail="令牌无效或已过期") from None
 
     return TokenResponse(
         access_token=create_access_token(user_id),
@@ -94,7 +94,7 @@ def get_current_user(token_str: str, db: Session) -> User:
             raise HTTPException(status_code=401, detail="无效的访问令牌")
         user_id = int(payload["sub"])
     except (JWTError, KeyError, ValueError):
-        raise HTTPException(status_code=401, detail="令牌无效或已过期")
+        raise HTTPException(status_code=401, detail="令牌无效或已过期") from None
 
     user = db.get(User, user_id)
     if not user or not user.is_active:
@@ -128,10 +128,7 @@ def _normalize_account(account: str) -> tuple[str, str]:
 
 
 def _generate_username(db: Session, account_type: str, account: str) -> str:
-    if account_type == "email":
-        base = account.split("@", 1)[0]
-    else:
-        base = f"user_{account[-4:]}"
+    base = account.split("@", 1)[0] if account_type == "email" else f"user_{account[-4:]}"
     base = re.sub(r"[^A-Za-z0-9_]", "_", base).strip("_")[:40] or "user"
     candidate = base
     suffix = 1

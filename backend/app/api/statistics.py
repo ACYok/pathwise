@@ -1,10 +1,8 @@
 """学习统计 API — 完整版（支持总览/趋势/日历/诊断/排行/复盘）。"""
 
-from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db

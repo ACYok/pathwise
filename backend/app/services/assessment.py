@@ -1,9 +1,10 @@
 """评估服务 — 节点评估、补强生成、课程评估。"""
 
 import asyncio
+import contextlib
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -674,10 +675,8 @@ def assess_course(db: Session, user_id: int, course_id: int) -> dict:
 
             source = {}
             if evt.source_data_json:
-                try:
+                with contextlib.suppress(json.JSONDecodeError):
                     source = json.loads(evt.source_data_json)
-                except json.JSONDecodeError:
-                    pass
 
             node_results.append({
                 "node_name": node_name,
@@ -712,7 +711,7 @@ def assess_course(db: Session, user_id: int, course_id: int) -> dict:
         return {"error": result.error or "课程评估失败", "status": "agent_error"}
 
     data = result.data if result.data else {}
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = datetime.now(UTC).replace(tzinfo=None)
 
     assessment = CourseLearningAssessment(
         user_id=user_id,

@@ -1,5 +1,5 @@
-from contextlib import contextmanager
 import time
+from contextlib import contextmanager, suppress
 from typing import TypedDict
 
 from neo4j import Driver, GraphDatabase, Session
@@ -39,10 +39,8 @@ def get_driver() -> Driver:
         return _driver
     except Exception as exc:
         if candidate is not None:
-            try:
+            with suppress(Exception):
                 candidate.close()
-            except Exception:
-                pass
         _driver = None
         _driver_failure_until = time.monotonic() + settings.neo4j_failure_cache_seconds
         _driver_failure_message = str(exc)

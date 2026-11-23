@@ -6,9 +6,6 @@ BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
-
 from app.core.database import Base
 from app.models.assessment import CourseLearningAssessment
 from app.models.knowledge_point import CourseKnowledgePoint
@@ -22,6 +19,8 @@ from app.services.profile_dashboard import (
     get_profile_dashboard,
     update_goal,
 )
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 
 def test_profile_dashboard_uses_real_mastery_and_persists_goals():

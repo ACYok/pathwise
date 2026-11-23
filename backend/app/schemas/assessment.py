@@ -1,6 +1,6 @@
 """评估相关 Pydantic Schema。"""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 class CodePracticeResult(BaseModel):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -96,7 +97,7 @@ def update_mastery_from_eval(
     mastery.mastery_level = mastery.status
     mastery.score = mastery.mastery_score
     mastery.source = "assessment"
-    mastery.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    mastery.updated_at = datetime.now(UTC).replace(tzinfo=None)
     mastery.bkt_p_known = update_bkt(mastery.bkt_p_known or BKT_INITIAL, bool(eval_data.get("passed")))
     db.flush()
     return mastery
@@ -153,7 +154,7 @@ def save_self_assessment(
     items: list[dict],
 ) -> dict:
     assessed_count = 0
-    updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    updated_at = datetime.now(UTC).replace(tzinfo=None)
     for item in items:
         node_id = str(item.get("knowledge_node_id") or "").strip()
         if not node_id:
