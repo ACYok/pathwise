@@ -252,9 +252,9 @@ cd backend
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 
-# 示例社区课程种子（需 MySQL/Milvus/Neo4j 已启动、DEEPSEEK_API_KEY/EMBEDDING_API_KEY 已配置、DEMO_ACCOUNT_PASSWORD 非空）
+# 示例社区课程（配置 DEMO_ACCOUNT_PASSWORD 后启动自动生成；--force 手动清理重建）
 cd backend
-python ../scripts/seed_demo_course.py          # 示例课程已存在时幂等跳过；--force 清理重建
+python ../scripts/seed_demo_course.py --force  # 示例课程已存在时幂等跳过；--force 清理重建
 
 # 前端
 cd frontend

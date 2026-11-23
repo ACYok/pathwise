@@ -29,7 +29,13 @@ from app.models.course_enrollment import StudentCourseEnrollment
 from app.models.course_material import CourseKnowledgeBase, CourseMaterial
 from app.models.student_profile import Course
 from app.models.user import User
-from seed_demo_course import DEMO_COURSE_NAME, _is_missing_password, main, seed_demo_course
+from app.services.demo_course_seed import (
+    DEMO_COURSE_NAME,
+    _is_missing_password,
+    demo_course_seed_enabled,
+    seed_demo_course,
+)
+from seed_demo_course import main
 
 DEMO_PASSWORD = "demo-pass-123"
 
@@ -156,6 +162,15 @@ def test_is_missing_password_accepts_real_password():
     assert _is_missing_password(DEMO_PASSWORD) is False
 
 
+def test_demo_course_seed_enabled_reflects_password(monkeypatch):
+    monkeypatch.setattr(settings, "demo_account_password", "")
+    assert demo_course_seed_enabled() is False
+    monkeypatch.setattr(settings, "demo_account_password", "CHANGE_ME")
+    assert demo_course_seed_enabled() is False
+    monkeypatch.setattr(settings, "demo_account_password", DEMO_PASSWORD)
+    assert demo_course_seed_enabled() is True
+
+
 @pytest.mark.parametrize("placeholder", ["CHANGE_ME", "changeme", "ChangeMe"])
 def test_seed_rejects_change_me_placeholder_and_creates_nothing(
     db: Session, monkeypatch, placeholder: str
@@ -178,7 +193,7 @@ def test_seed_rejects_change_me_placeholder_and_creates_nothing(
 
 def test_cli_rejects_change_me_placeholder(db: Session, monkeypatch):
     monkeypatch.setattr("app.core.database.SessionLocal", lambda: db)
-    monkeypatch.setattr("seed_demo_course.SeedDependencies", FakeDependencies)
+    monkeypatch.setattr("app.services.demo_course_seed.SeedDependencies", FakeDependencies)
     monkeypatch.setattr(settings, "demo_account_password", "CHANGE_ME")
     assert main([]) != 0  # 占位密码 → 失败
 
@@ -303,7 +318,7 @@ def test_force_rebuilds_only_demo_course(db: Session, monkeypatch):
 
 def test_cli_exit_codes(db: Session, monkeypatch):
     monkeypatch.setattr("app.core.database.SessionLocal", lambda: db)
-    monkeypatch.setattr("seed_demo_course.SeedDependencies", FakeDependencies)
+    monkeypatch.setattr("app.services.demo_course_seed.SeedDependencies", FakeDependencies)
 
     monkeypatch.setattr(settings, "demo_account_password", "")
     assert main([]) != 0  # 缺密码 → 失败

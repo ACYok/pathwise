@@ -34,6 +34,7 @@ COPY frontend/remotion /workspace/frontend/remotion
 RUN cd /workspace/frontend && npm ci --registry=https://registry.npmmirror.com
 
 COPY backend/app ./app
+COPY scripts/seed_demo_course.py ./seed_demo_course.py
 
 RUN mkdir -p /workspace/backend/storage/videos /workspace/backend/storage/video_specs
 

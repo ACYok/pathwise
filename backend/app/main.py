@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -67,6 +68,7 @@ from app.models.student_profile import (  # noqa: F401
 from app.models.study_session import DailyLearningGoal, LearningGoal, StudySession  # noqa: F401
 from app.models.user import User, ensure_user_schema  # noqa: F401
 from app.services.course_bootstrap import bootstrap_multi_course
+from app.services.demo_course_seed import demo_course_seed_enabled, seed_demo_course
 
 # 閰嶇疆鏃ュ織绾у埆锛氬紑鍙戠幆澧冭緭鍑?INFO 鍙婁互涓?
 logging.basicConfig(
@@ -93,10 +95,25 @@ async def lifespan(app: FastAPI):
     # 多课程启动回填：标记管理员、回填课程归属与选课记录（幂等）
     with SessionLocal() as db:
         bootstrap_multi_course(db)
+    # 示例社区课程：配置了 demo 密码则后台自动生成（幂等，失败不阻塞启动）
+    if demo_course_seed_enabled():
+        threading.Thread(target=_seed_demo_course_background, daemon=True).start()
     # 棰勫姞杞?BGE-M3 鍚戦噺妯″瀷 + Milvus collection锛堥伩鍏嶉娆¤姹傝秴鏃讹級
     loop = asyncio.get_event_loop()
     await loop.run_in_executor(None, _preload_models)
     yield
+
+
+def _seed_demo_course_background() -> None:
+    """后台自动生成示例社区课程：失败仅记日志，不阻塞启动、不重试。"""
+    try:
+        with SessionLocal() as db:
+            result = seed_demo_course(db)
+        logging.getLogger("app.main").info("示例课程自动生成结果: %s", result.get("status"))
+    except Exception:
+        logging.getLogger("app.main").exception(
+            "示例课程自动生成失败（依赖未就绪时可稍后执行 scripts/seed_demo_course.py）"
+        )
 
 
 def _preload_models():
