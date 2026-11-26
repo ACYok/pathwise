@@ -249,6 +249,8 @@ docker compose --env-file .env.prod -f docker-compose.prod.yml -f docker-compose
 
 # 后端（先复制 backend/.env.example → backend/.env 并替换 CHANGE_ME）
 cd backend
+python -m venv .venv                                    # 虚拟环境位于 backend/.venv
+# Windows: .\.venv\Scripts\activate   Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 

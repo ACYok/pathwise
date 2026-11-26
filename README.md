@@ -31,8 +31,13 @@ SERVER=root@<服务器IP> ./scripts/deploy.sh          # 构建、上传、启�
 
 ```bash
 docker compose up -d                                    # 本地 Milvus + Neo4j
-cd backend && cp .env.example .env && pip install -r requirements.txt \
-  && uvicorn app.main:app --reload --port 8000          # 后端
+
+cd backend                                              # 后端
+python -m venv .venv                                    # 虚拟环境位于 backend/.venv
+# Windows: .\.venv\Scripts\activate   Linux/macOS: source .venv/bin/activate
+cp .env.example .env && pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8000
+
 cd frontend && npm install && npm run dev               # 前端 → http://localhost:5173
 ```
 
