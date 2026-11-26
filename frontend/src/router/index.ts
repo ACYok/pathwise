@@ -1,8 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { getToken } from "@/utils/token";
 import { clearRouteLoadRecoveryMarker, recoverFromRouteLoadError } from "@/lib/routeLoadRecovery";
-import { useOnboardingStore } from "@/stores/onboarding";
-import { resolveGuardRedirectWithRefresh, type RouteGuardInput } from "@/lib/onboardingRoute";
 
 const router = createRouter({
   history: createWebHistory(),
@@ -113,25 +111,11 @@ const router = createRouter({
   ],
 });
 
-router.beforeEach(async (to, _from, next) => {
+router.beforeEach((to) => {
   const token = getToken();
-  const onboardingStore = useOnboardingStore();
-  const guardInput: RouteGuardInput = {
-    token,
-    requiresAuth: to.meta.requiresAuth === true,
-    guest: to.meta.guest === true,
-    targetPath: to.path,
-    status: onboardingStore.status,
-  };
-
-  // 状态未知先拉取；引导重定向基于 store 缓存（可能陈旧）时刷新重算一次；
-  // 每次导航最多刷新一次，网络失败不阻塞导航
-  const redirect = await resolveGuardRedirectWithRefresh(guardInput, () => onboardingStore.refresh());
-  if (redirect !== null) {
-    next(redirect);
-  } else {
-    next();
-  }
+  if (to.meta.requiresAuth === true && !token) return { path: "/login" };
+  if (to.meta.guest === true && token) return { path: "/dashboard" };
+  return true;
 });
 
 router.afterEach(() => {
