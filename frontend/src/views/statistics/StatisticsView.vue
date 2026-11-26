@@ -8,6 +8,7 @@ import {
   ThunderboltOutlined,
   WarningOutlined,
   BulbOutlined,
+  BookOutlined,
   FireOutlined,
   RightOutlined,
 } from "@ant-design/icons-vue";
@@ -23,6 +24,7 @@ import {
   VisualMapComponent,
 } from "echarts/components";
 import { useCourseStore } from "@/stores/course";
+import { useRouter } from "vue-router";
 import client from "@/api/client";
 import type { ApiResponse } from "@/types/auth";
 
@@ -39,6 +41,12 @@ use([
 ]);
 
 const courseStore = useCourseStore();
+const router = useRouter();
+const hasCourses = computed(() => courseStore.courses.length > 0);
+
+function goToCourses() {
+  router.push("/courses");
+}
 
 /* ── 类型定义 ── */
 interface OverviewData {
@@ -435,6 +443,7 @@ onMounted(() => {
 <template>
   <div class="stats-root">
     <a-spin :spinning="loading">
+      <template v-if="hasCourses || courseStore.loading">
       <!-- 页面标题 -->
       <div class="page-header">
         <h2 class="page-title">学习统计</h2>
@@ -736,6 +745,14 @@ onMounted(() => {
           <a-empty v-else description="暂无复盘数据" />
         </div>
       </div>
+      </template>
+
+      <section v-else class="empty-course">
+        <BookOutlined class="empty-course__icon" />
+        <h2>还没有选择课程</h2>
+        <p>选择课程后查看学习统计。</p>
+        <a-button type="primary" size="large" @click="goToCourses">去课程中心</a-button>
+      </section>
     </a-spin>
   </div>
 
@@ -803,6 +820,35 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-section-gap);
+}
+
+.empty-course {
+  display: flex;
+  min-height: 320px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px;
+  text-align: center;
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
+  border-radius: 16px;
+}
+
+.empty-course__icon {
+  color: var(--color-primary-500);
+  font-size: 44px;
+}
+
+.empty-course h2 {
+  margin: 4px 0 0;
+  font-size: 20px;
+}
+
+.empty-course p {
+  margin: 0 0 12px;
+  color: var(--color-text-secondary);
 }
 
 .page-header {
