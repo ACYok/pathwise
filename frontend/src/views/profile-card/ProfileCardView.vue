@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import type { Component } from "vue";
 import { useRouter } from "vue-router";
 import { Modal, message } from "ant-design-vue";
@@ -38,17 +38,17 @@ import { useCourseStore } from "@/stores/course";
 import {
   createLearningGoal,
   deleteLearningGoal,
+  getMyProfile,
   getProfileDashboard,
   updateLearningGoal,
   type LearningGoalStatus,
+  type MyProfileData,
   type ProfileDashboardData,
   type ProfileDashboardGoal,
 } from "@/api/profile";
 import { getUserDisplayName } from "@/views/login/loginAccount";
-import {
-  isLearningProfileComplete,
-  resolveDashboardProfile,
-} from "@/lib/profileCompletionGate";
+import { isLearningProfileComplete } from "@/lib/profileCompletionGate";
+import { resolveProfileCourseId } from "@/lib/profileCourseView";
 
 use([RadarChart, TooltipComponent, CanvasRenderer]);
 
@@ -59,6 +59,10 @@ const router = useRouter();
 
 const loading = ref(true);
 const loadError = ref("");
+const myProfile = ref<MyProfileData | null>(null);
+const selectedCourseId = ref<number | null>(null);
+const courseLoadError = ref("");
+const courseLoading = ref(false);
 const dashboard = ref<ProfileDashboardData | null>(null);
 const radarFilter = ref("all");
 const goalModalOpen = ref(false);
@@ -69,11 +73,14 @@ const goalForm = reactive({
   deadline: "",
 });
 
-const courseId = computed(() => courseStore.activeCourseId);
-const profile = computed(() =>
-  resolveDashboardProfile(dashboard.value?.profile, profileStore.profile, dashboard.value !== null),
-);
+let dashboardRequestSeq = 0;
+
+const profile = computed(() => myProfile.value ?? profileStore.profile);
 const profileReady = computed(() => isLearningProfileComplete(profile.value));
+const courseOptions = computed(() =>
+  courseStore.courses.map((course) => ({ value: course.id, label: course.name || "未命名课程" })),
+);
+const hasCourses = computed(() => courseStore.courses.length > 0);
 const displayName = computed(() => getUserDisplayName(authStore.user) || "同学");
 const avatarLetter = computed(() => displayName.value.slice(0, 1).toUpperCase());
 const joinedAt = computed(() => {
@@ -118,7 +125,9 @@ const overviewItems = computed<ProfileItem[]>(() => [
   {
     icon: ExperimentOutlined,
     label: "实践水平",
-    value: dashboard.value?.summary.practice_level || "待评估",
+    value: dashboard.value
+      ? dashboard.value.summary.practice_level || "待评估"
+      : "选择课程后查看",
     tone: "violet",
   },
   {
@@ -171,15 +180,19 @@ const detailItems = computed<ProfileItem[]>(() => [
   {
     icon: CalendarOutlined,
     label: "活跃天数",
-    value: dashboard.value?.summary.study_days
-      ? `${dashboard.value.summary.study_days} 天`
-      : "暂无记录",
+    value: dashboard.value
+      ? dashboard.value.summary.study_days
+        ? `${dashboard.value.summary.study_days} 天`
+        : "暂无记录"
+      : "选择课程后查看",
     tone: "blue",
   },
   {
     icon: ExperimentOutlined,
     label: "实践水平",
-    value: dashboard.value?.summary.practice_level || "待评估",
+    value: dashboard.value
+      ? dashboard.value.summary.practice_level || "待评估"
+      : "选择课程后查看",
     tone: "violet",
   },
 ]);
@@ -320,7 +333,7 @@ function masteryBarColor(value: number) {
   return "#2d8c5e";
 }
 
-async function loadProfileData() {
+async function loadUserProfile() {
   loadError.value = "";
   if (!authStore.user) await authStore.fetchUser();
   if (!authStore.user) {
@@ -328,36 +341,59 @@ async function loadProfileData() {
     return;
   }
 
-  await courseStore.fetchCourses();
-  if (!courseId.value) {
-    throw new Error("请先创建或选择课程");
-  }
-  const response = await getProfileDashboard(courseId.value);
-  if (response.data.code !== 0 || !response.data.data) {
-    throw new Error(response.data.message || "学习画像加载失败");
-  }
-  dashboard.value = response.data.data;
-  if (isLearningProfileComplete(response.data.data.profile)) {
-    profileStore.setProfile(response.data.data.profile);
-  } else {
-    profileStore.clearProfile();
+  try {
+    const response = await getMyProfile();
+    if (response.data.code !== 0) throw new Error(response.data.message || "学习画像加载失败");
+    myProfile.value = response.data.data;
+    if (myProfile.value && isLearningProfileComplete(myProfile.value)) {
+      profileStore.setProfile(myProfile.value);
+    } else {
+      profileStore.clearProfile();
+    }
+  } catch (error) {
+    myProfile.value = null;
+    loadError.value = error instanceof Error ? error.message : "学习画像加载失败";
   }
 }
 
-async function reloadDashboard() {
-  const response = await getProfileDashboard(courseId.value);
-  if (response.data.code !== 0 || !response.data.data) {
-    throw new Error(response.data.message || "学习画像刷新失败");
+async function loadCourseDashboard(courseId: number) {
+  const seq = ++dashboardRequestSeq;
+  courseLoadError.value = "";
+  courseLoading.value = true;
+  try {
+    const response = await getProfileDashboard(courseId);
+    if (seq !== dashboardRequestSeq) return;
+    if (response.data.code !== 0 || !response.data.data) {
+      throw new Error(response.data.message || "课程学习表现加载失败");
+    }
+    dashboard.value = response.data.data;
+    if (isLearningProfileComplete(response.data.data.profile)) {
+      profileStore.setProfile(response.data.data.profile);
+    }
+  } catch (error) {
+    if (seq !== dashboardRequestSeq) return;
+    dashboard.value = null;
+    courseLoadError.value =
+      error instanceof Error ? error.message : "课程学习表现加载失败";
+  } finally {
+    if (seq === dashboardRequestSeq) courseLoading.value = false;
   }
-  dashboard.value = response.data.data;
+}
+
+function goToCourses() {
+  router.push("/courses");
+}
+
+async function reloadDashboard() {
+  if (!selectedCourseId.value) return;
+  await loadCourseDashboard(selectedCourseId.value);
 }
 
 async function retryLoad() {
   loading.value = true;
   try {
-    await loadProfileData();
-  } catch (error) {
-    loadError.value = error instanceof Error ? error.message : "学习画像加载失败";
+    await loadUserProfile();
+    if (selectedCourseId.value) await loadCourseDashboard(selectedCourseId.value);
   } finally {
     loading.value = false;
   }
@@ -375,9 +411,10 @@ async function submitGoal() {
     message.warning("请输入学习目标");
     return;
   }
+  if (!selectedCourseId.value) return;
   goalSaving.value = true;
   try {
-    const response = await createLearningGoal(courseId.value, {
+    const response = await createLearningGoal(selectedCourseId.value, {
       title: goalForm.title.trim(),
       note: goalForm.note.trim() || null,
       deadline: goalForm.deadline
@@ -432,13 +469,27 @@ function removeGoal(goal: ProfileDashboardGoal) {
 }
 
 onMounted(async () => {
+  loading.value = true;
   try {
-    await loadProfileData();
-  } catch (error) {
-    loadError.value = error instanceof Error ? error.message : "学习画像加载失败";
+    await courseStore.fetchCourses();
+    await loadUserProfile();
+    selectedCourseId.value = resolveProfileCourseId(
+      courseStore.courses,
+      courseStore.activeCourseId,
+    );
   } finally {
     loading.value = false;
   }
+});
+
+// 页内切换课程时重新加载课程级学习表现，只接受最新一次响应
+watch(selectedCourseId, (courseId) => {
+  if (courseId === null) {
+    dashboard.value = null;
+    courseLoadError.value = "";
+    return;
+  }
+  void loadCourseDashboard(courseId);
 });
 </script>
 
@@ -483,11 +534,11 @@ onMounted(async () => {
               </div>
               <div class="identity-name">
                 {{ displayName }}
-                <span class="level-badge">Lv.{{ dashboard?.summary.level || 1 }}</span>
+                <span v-if="dashboard" class="level-badge">Lv.{{ dashboard.summary.level || 1 }}</span>
               </div>
               <div class="identity-meta">学号：{{ authStore.user?.id || "暂无" }}</div>
               <div class="identity-meta">加入时间：{{ joinedAt }}</div>
-              <div class="identity-progress">
+              <div v-if="dashboard" class="identity-progress">
                 <div class="identity-progress__label">
                   <span>学习进度</span>
                   <strong>{{ learningProgress }}%</strong>
@@ -535,7 +586,40 @@ onMounted(async () => {
           </div>
         </section>
 
-        <div class="content-grid content-grid--analysis">
+        <div class="course-section-head">
+          <h2 class="panel-title panel-title--small">
+            <span class="title-mark" />
+            课程学习表现
+            <InfoCircleOutlined class="title-info" />
+          </h2>
+          <a-select
+            v-if="hasCourses"
+            v-model:value="selectedCourseId"
+            class="course-select"
+            :options="courseOptions"
+            placeholder="选择课程"
+          />
+        </div>
+
+        <section v-if="!hasCourses" class="empty-state">
+          <div class="empty-state__icon"><BookOutlined /></div>
+          <h2>还没有选择课程</h2>
+          <p>学习表现按课程展示，请先在课程中心创建或选择课程。</p>
+          <a-button type="primary" size="large" @click="goToCourses">
+            前往课程中心
+          </a-button>
+        </section>
+
+        <section v-else-if="courseLoadError" class="load-error" role="alert">
+          <div>
+            <strong>课程学习表现暂时无法加载</strong>
+            <span>{{ courseLoadError }}</span>
+          </div>
+          <a-button type="primary" @click="reloadDashboard">重新加载</a-button>
+        </section>
+
+        <a-spin v-else :spinning="courseLoading">
+          <div class="content-grid content-grid--analysis">
           <section class="panel dashboard-panel">
             <div class="panel-heading panel-heading--compact">
               <h2 class="panel-title panel-title--small">
@@ -613,7 +697,7 @@ onMounted(async () => {
                 <a-button
                   size="small"
                   class="study-button"
-                  @click="router.push(`/learning/${courseId}`)"
+                  @click="router.push(`/learning/${selectedCourseId}`)"
                 >
                   针对性学习
                 </a-button>
@@ -735,7 +819,7 @@ onMounted(async () => {
                 <ul v-if="suggestionActions.length">
                   <li v-for="action in suggestionActions" :key="action">{{ action }}</li>
                 </ul>
-                <a-button block class="plan-button" @click="router.push(`/learning/${courseId}`)">
+                <a-button block class="plan-button" @click="router.push(`/learning/${selectedCourseId}`)">
                   <template #icon><RocketOutlined /></template>
                   生成个性化学习计划
                 </a-button>
@@ -743,6 +827,7 @@ onMounted(async () => {
             </div>
           </section>
         </div>
+        </a-spin>
       </template>
     </a-spin>
 
@@ -1093,6 +1178,22 @@ onMounted(async () => {
 
 .trait-item--wide {
   grid-column: span 2;
+}
+
+.course-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 6px 0 12px;
+}
+
+.course-section-head .panel-title--small {
+  margin: 0;
+}
+
+.course-select {
+  width: 200px;
 }
 
 .content-grid {
