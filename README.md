@@ -41,6 +41,12 @@ uvicorn app.main:app --reload --port 8000
 cd frontend && npm install && npm run dev               # 前端 → http://localhost:5173
 ```
 
+互动课堂 OpenMAIC 独立仓库维护，需单独克隆到项目根目录（可选）：
+
+```bash
+git clone https://gitee.com/jiang-feng-yok/openmaic.git OpenMAIC
+```
+
 详见 [docs/本地开发.md](docs/本地开发.md)。
 
 ## 文档

@@ -263,7 +263,8 @@ cd frontend
 npm install
 npm run dev
 
-# AI 互动课堂 (OpenMAIC) — 可选
+# AI 互动课堂 (OpenMAIC) — 可选，独立仓库，首次克隆到项目根目录
+git clone https://gitee.com/jiang-feng-yok/openmaic.git OpenMAIC
 cd OpenMAIC
 pnpm install
 pnpm dev
