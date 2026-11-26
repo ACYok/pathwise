@@ -79,6 +79,16 @@ export interface LearningGoalPayload {
   deadline?: string | null;
 }
 
+/** 用户级画像（GET /api/profile/me 响应），与课程无关 */
+export interface MyProfileData extends ProfileData {
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export function getMyProfile() {
+  return client.get<ApiResponse<MyProfileData | null>>("/api/profile/me");
+}
+
 export function getProfileDashboard(courseId: number) {
   return client.get<ApiResponse<ProfileDashboardData>>("/api/profile/dashboard", {
     params: { course_id: courseId },
