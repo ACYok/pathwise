@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import dayjs from "dayjs";
 import {
+  BookOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
   ExclamationCircleOutlined,
@@ -114,7 +115,6 @@ async function loadHistory() {
     activeCourseId.value = courseId;
     if (!courseId) {
       history.value = null;
-      message.warning("请先选择课程");
       return;
     }
     const [historyResponse, pathResponse] = await Promise.all([
@@ -143,6 +143,10 @@ function openNode(item: AssessmentHistoryItem) {
 }
 
 onMounted(loadHistory);
+
+function goToCourses() {
+  router.push("/courses");
+}
 </script>
 
 <template>
@@ -159,6 +163,14 @@ onMounted(loadHistory);
       </a-button>
     </section>
 
+    <section v-if="!loading && !activeCourseId" class="empty-course">
+      <BookOutlined class="empty-course__icon" />
+      <h2>还没有选择课程</h2>
+      <p>选择课程后查看评估记录。</p>
+      <a-button type="primary" size="large" @click="goToCourses">去课程中心</a-button>
+    </section>
+
+    <template v-else>
     <section class="metric-strip">
       <div v-for="metric in metricCards" :key="metric.label" class="metric-cell" :class="`tone-${metric.tone}`">
         <span>{{ metric.label }}</span>
@@ -242,6 +254,7 @@ onMounted(loadHistory);
         <a-empty v-else description="选择一条评估记录" />
       </aside>
     </section>
+    </template>
   </div>
 </template>
 
@@ -251,6 +264,35 @@ onMounted(loadHistory);
   padding: 24px;
   background: #f5f7f4;
   color: #1f2a24;
+}
+
+.empty-course {
+  display: flex;
+  min-height: 340px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px;
+  text-align: center;
+  background: #fff;
+  border: 1px solid var(--color-border-light);
+  border-radius: 16px;
+}
+
+.empty-course__icon {
+  color: var(--color-primary-500);
+  font-size: 44px;
+}
+
+.empty-course h2 {
+  margin: 4px 0 0;
+  font-size: 20px;
+}
+
+.empty-course p {
+  margin: 0 0 12px;
+  color: var(--color-text-secondary);
 }
 
 .history-hero {
