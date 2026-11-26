@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import {
   BookOutlined,
   BuildOutlined,
@@ -11,7 +12,7 @@ import {
   ReloadOutlined,
 } from "@ant-design/icons-vue";
 import { message } from "ant-design-vue";
-import { listCourses, type CourseItem } from "@/api/courses";
+import { useCourseStore } from "@/stores/course";
 import {
   buildGraph,
   deleteGraph,
@@ -26,8 +27,15 @@ import { layoutChapterGrouped, type ChapterGroupedLayout } from "@/lib/graphLayo
 import { summarizeGraphRelations } from "@/lib/graphStats";
 import KnowledgeGraphChart from "./KnowledgeGraphChart.vue";
 
-const courses = ref<CourseItem[]>([]);
-const selectedCourseId = ref(1);
+const router = useRouter();
+const courseStore = useCourseStore();
+const courses = computed(() => courseStore.courses);
+const selectedCourseId = ref(courseStore.activeCourseId);
+const hasCourses = computed(() => courseStore.courses.length > 0);
+
+function goToCourses() {
+  router.push("/courses");
+}
 const graphData = ref<GraphData>({ nodes: [], edges: [] });
 const selectedNode = ref<NodeDetail | null>(null);
 const loading = ref(false);
@@ -133,20 +141,20 @@ const showEmpty = computed(() =>
 );
 
 async function fetchCourses() {
-  try {
-    const { data } = await listCourses();
-    if (data.code === 0 && data.data) {
-      courses.value = data.data;
-      if (courses.value.length && !courses.value.some((course) => course.id === selectedCourseId.value)) {
-        selectedCourseId.value = courses.value[0].id;
-      }
-    }
-  } catch {
-    // Course selector is optional
+  await courseStore.fetchCourses();
+  if (!courseStore.courses.some((course) => course.id === selectedCourseId.value)) {
+    selectedCourseId.value = courseStore.courses[0]?.id ?? 0;
   }
 }
 
 async function fetchGraph() {
+  if (!selectedCourseId.value) {
+    graphData.value = { nodes: [], edges: [] };
+    selectedNode.value = null;
+    error.value = null;
+    loading.value = false;
+    return;
+  }
   loading.value = true;
   error.value = null;
   selectedNode.value = null;
@@ -247,12 +255,11 @@ function requestGraphFullscreen() {
   document.querySelector(".kg-graph-stage")?.requestFullscreen?.();
 }
 
-watch([selectedCourseId, masteryMode], () => fetchGraph());
+watch([selectedCourseId, masteryMode], () => fetchGraph(), { immediate: true });
 
 onMounted(async () => {
   selectedNode.value = null;
   await fetchCourses();
-  fetchGraph();
 });
 </script>
 
@@ -323,7 +330,14 @@ onMounted(async () => {
     <!-- Main Content -->
     <div class="kg-main">
       <div class="kg-graph-stage">
-        <a-empty v-if="showEmpty" description="尚未构建知识图谱" class="kg-center" />
+        <a-empty
+          v-if="!courseStore.loading && !hasCourses"
+          description="还没有选择课程"
+          class="kg-center"
+        >
+          <a-button type="primary" @click="goToCourses">去课程中心</a-button>
+        </a-empty>
+        <a-empty v-else-if="showEmpty" description="尚未构建知识图谱" class="kg-center" />
         <a-result v-else-if="error === 'connect'" status="warning" title="无法连接 Neo4j" sub-title="请确认后端图数据库可用" />
         <a-spin v-else-if="loading || building" size="large" class="kg-center" />
         <KnowledgeGraphChart
