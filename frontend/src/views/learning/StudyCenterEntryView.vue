@@ -10,7 +10,12 @@ const router = useRouter();
 const courseStore = useCourseStore();
 const loading = ref(true);
 const empty = ref(false);
+const noCourse = ref(false);
 const activeCourseId = ref<number | null>(null);
+
+function goToCourses() {
+  router.push("/courses");
+}
 
 function findCurrentNode(nodes: PathNode[]) {
   return nodes.find((node) => node.status === "active" || node.status === "branching")
@@ -22,7 +27,12 @@ onMounted(async () => {
   try {
     const courseId = await courseStore.ensureActiveCourseId();
     activeCourseId.value = courseId;
-    if (!courseId) throw new Error("No active course");
+    if (!courseId) {
+      noCourse.value = true;
+      loading.value = false;
+      empty.value = true;
+      return;
+    }
     const { data } = await getCurrentPath(courseId);
     const current = data.code === 0 && data.data ? findCurrentNode(data.data.nodes) : null;
     if (current) {
@@ -42,11 +52,20 @@ onMounted(async () => {
     <a-spin v-if="loading" size="large" tip="正在进入智径课堂..." />
     <div v-else-if="empty" class="entry-card">
       <BookOutlined class="entry-icon" />
-      <h2>还没有进行中的学习内容</h2>
-      <p>请先在课程学习中生成路径并选择一个知识点。</p>
-      <a-button type="primary" size="large" @click="router.push(activeCourseId ? `/learning/${activeCourseId}` : '/knowledge')">
-        前往课程学习
-      </a-button>
+      <template v-if="noCourse">
+        <h2>还没有选择课程</h2>
+        <p>请先去课程中心创建或选择课程，再进入智径课堂。</p>
+        <a-button type="primary" size="large" @click="goToCourses">
+          去课程中心
+        </a-button>
+      </template>
+      <template v-else>
+        <h2>还没有进行中的学习内容</h2>
+        <p>请先在课程学习中生成路径并选择一个知识点。</p>
+        <a-button type="primary" size="large" @click="router.push(activeCourseId ? `/learning/${activeCourseId}` : '/knowledge')">
+          前往课程学习
+        </a-button>
+      </template>
     </div>
   </div>
 </template>

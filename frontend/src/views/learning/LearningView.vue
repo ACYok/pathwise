@@ -49,6 +49,11 @@ const router = useRouter();
 const courseStore = useCourseStore();
 const courseId = ref(Number(route.params.courseId) || 0);
 const courses = ref<CourseItem[]>([]);
+const hasCourses = computed(() => courses.value.length > 0);
+
+function goToCourses() {
+  router.push("/courses");
+}
 const path = ref<LearningPath | null>(null);
 const progress = ref<CourseProgress | null>(null);
 const graph = ref<GraphData>({ nodes: [], edges: [] });
@@ -665,6 +670,13 @@ onMounted(async () => {
         </div>
         <button class="regenerate" @click="regeneratePath"><EditOutlined />重新规划路径</button>
       </template>
+
+      <section v-else-if="!loading && !hasCourses" class="empty-path surface">
+        <BookOutlined />
+        <h2>还没有选择课程</h2>
+        <p>请先去课程中心创建或选择课程，再生成学习路径。</p>
+        <a-button type="primary" size="large" @click="goToCourses">去课程中心</a-button>
+      </section>
 
       <section v-else-if="!loading && pathLoadFailed" class="empty-path surface">
         <ReloadOutlined />
