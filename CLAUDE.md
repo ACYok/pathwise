@@ -235,7 +235,7 @@ locked → active → [评估: 掌握] → passed → 解锁下一个 → ... �
 ## 13. 常用命令
 
 ```bash
-# 基础设施（Milvus：etcd + minio + milvus 三个容器）
+# 本地基础设施（Milvus：etcd + minio + milvus；Neo4j：neo4j，共 4 个容器）
 docker compose up -d          # 停止用 docker compose down
 
 # 生产部署（推荐：本地构建 + 镜像包上传，服务器无需源码；先准备 .env.prod）

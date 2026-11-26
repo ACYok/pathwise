@@ -30,7 +30,7 @@ SERVER=root@<服务器IP> ./scripts/deploy.sh          # 构建、上传、启�
 ### 本地开发：源码运行
 
 ```bash
-docker compose up -d                                    # 本地 Milvus
+docker compose up -d                                    # 本地 Milvus + Neo4j
 cd backend && cp .env.example .env && pip install -r requirements.txt \
   && uvicorn app.main:app --reload --port 8000          # 后端
 cd frontend && npm install && npm run dev               # 前端 → http://localhost:5173
