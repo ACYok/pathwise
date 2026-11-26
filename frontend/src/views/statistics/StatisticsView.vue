@@ -443,7 +443,7 @@ onMounted(() => {
 <template>
   <div class="stats-root">
     <a-spin :spinning="loading">
-      <template v-if="hasCourses || courseStore.loading">
+      <template v-if="hasCourses">
       <!-- 页面标题 -->
       <div class="page-header">
         <h2 class="page-title">学习统计</h2>
@@ -747,6 +747,24 @@ onMounted(() => {
       </div>
       </template>
 
+      <section v-else-if="courseStore.coursesError" class="empty-course">
+        <BookOutlined class="empty-course__icon" />
+        <h2>课程列表加载失败</h2>
+        <p>请检查网络连接后重试。</p>
+        <a-button
+          type="primary"
+          size="large"
+          :loading="courseStore.loading"
+          @click="courseStore.fetchCourses()"
+        >
+          重新加载
+        </a-button>
+      </section>
+
+      <div v-else-if="!courseStore.coursesLoaded" class="course-loading">
+        <a-spin size="large" tip="正在加载课程..." />
+      </div>
+
       <section v-else class="empty-course">
         <BookOutlined class="empty-course__icon" />
         <h2>还没有选择课程</h2>
@@ -849,6 +867,12 @@ onMounted(() => {
 .empty-course p {
   margin: 0 0 12px;
   color: var(--color-text-secondary);
+}
+
+.course-loading {
+  display: grid;
+  min-height: 320px;
+  place-items: center;
 }
 
 .page-header {

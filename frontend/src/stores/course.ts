@@ -26,6 +26,9 @@ export const useCourseStore = defineStore('course', () => {
   const activeCourseId = ref<number>(readStoredCourseId())
   const loading = ref(false)
   const discoverLoading = ref(false)
+  // 页面据此区分「课程列表未加载完」「加载失败」「确实没有课程」
+  const coursesLoaded = ref(false)
+  const coursesError = ref(false)
 
   const activeCourse = computed(() =>
     courses.value.find(c => c.id === activeCourseId.value) || null
@@ -60,12 +63,15 @@ export const useCourseStore = defineStore('course', () => {
     discoverTotal.value = 0
     loading.value = false
     discoverLoading.value = false
+    coursesLoaded.value = false
+    coursesError.value = false
     clearActiveCourse()
   }
 
   async function fetchCourses() {
     if (courses.value.length > 0) {
       normalizeActiveCourse()
+      coursesLoaded.value = true
       return
     }
     const requestEpoch = fetchEpoch
@@ -77,9 +83,14 @@ export const useCourseStore = defineStore('course', () => {
       if (res.data.code === 0) {
         courses.value = res.data.data || []
         normalizeActiveCourse()
+        coursesLoaded.value = true
+        coursesError.value = false
+      } else {
+        coursesError.value = true
       }
     } catch (e) {
       if (requestEpoch === fetchEpoch && requestSeq === coursesRequestSeq) {
+        coursesError.value = true
         console.warn('[courseStore] fetchCourses failed', e)
       }
     } finally {
@@ -126,6 +137,8 @@ export const useCourseStore = defineStore('course', () => {
     activeCourse,
     loading,
     discoverLoading,
+    coursesLoaded,
+    coursesError,
     fetchCourses,
     fetchDiscoverCourses,
     ensureActiveCourseId,

@@ -49,6 +49,8 @@ const router = useRouter();
 const courseStore = useCourseStore();
 const courseId = ref(Number(route.params.courseId) || 0);
 const courses = ref<CourseItem[]>([]);
+const coursesLoaded = ref(false);
+const coursesError = ref(false);
 const hasCourses = computed(() => courses.value.length > 0);
 
 function goToCourses() {
@@ -305,9 +307,24 @@ async function fetchCourses() {
       if (courses.value.length && !courses.value.some((course) => course.id === courseId.value)) {
         courseId.value = courses.value[0].id;
       }
+      coursesLoaded.value = true;
+      coursesError.value = false;
+    } else {
+      coursesError.value = true;
     }
   } catch {
     courses.value = [];
+    coursesError.value = true;
+  }
+}
+
+async function retryCourses() {
+  loading.value = true;
+  try {
+    await fetchCourses();
+    await fetchAll();
+  } finally {
+    loading.value = false;
   }
 }
 
@@ -671,7 +688,14 @@ onMounted(async () => {
         <button class="regenerate" @click="regeneratePath"><EditOutlined />重新规划路径</button>
       </template>
 
-      <section v-else-if="!loading && !hasCourses" class="empty-path surface">
+      <section v-else-if="!loading && coursesError" class="empty-path surface">
+        <ReloadOutlined />
+        <h2>课程列表加载失败</h2>
+        <p>请检查网络连接后重试。</p>
+        <a-button type="primary" size="large" :loading="loading" @click="retryCourses">重新加载</a-button>
+      </section>
+
+      <section v-else-if="!loading && coursesLoaded && !hasCourses" class="empty-path surface">
         <BookOutlined />
         <h2>还没有选择课程</h2>
         <p>请先去课程中心创建或选择课程，再生成学习路径。</p>

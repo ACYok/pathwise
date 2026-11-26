@@ -10,4 +10,9 @@ describe("AssessmentHistoryView empty course state", () => {
     expect(viewSource).toContain('router.push("/courses")');
     expect(viewSource).not.toContain('message.warning("请先选择课程")');
   });
+
+  it("distinguishes a failed course list from an empty one", () => {
+    expect(viewSource).toContain("coursesLoaded");
+    expect(viewSource).toContain("课程列表加载失败");
+  });
 });

@@ -11,6 +11,7 @@ const courseStore = useCourseStore();
 const loading = ref(true);
 const empty = ref(false);
 const noCourse = ref(false);
+const courseError = ref(false);
 const activeCourseId = ref<number | null>(null);
 
 function goToCourses() {
@@ -23,12 +24,17 @@ function findCurrentNode(nodes: PathNode[]) {
     || nodes.find((node) => node.status === "passed" || node.status === "completed");
 }
 
-onMounted(async () => {
+async function loadEntry() {
+  loading.value = true;
+  empty.value = false;
+  noCourse.value = false;
+  courseError.value = false;
   try {
     const courseId = await courseStore.ensureActiveCourseId();
     activeCourseId.value = courseId;
     if (!courseId) {
-      noCourse.value = true;
+      courseError.value = courseStore.coursesError;
+      noCourse.value = !courseError.value;
       loading.value = false;
       empty.value = true;
       return;
@@ -44,7 +50,9 @@ onMounted(async () => {
   }
   loading.value = false;
   empty.value = true;
-});
+}
+
+onMounted(loadEntry);
 </script>
 
 <template>
@@ -52,7 +60,14 @@ onMounted(async () => {
     <a-spin v-if="loading" size="large" tip="正在进入智径课堂..." />
     <div v-else-if="empty" class="entry-card">
       <BookOutlined class="entry-icon" />
-      <template v-if="noCourse">
+      <template v-if="courseError">
+        <h2>课程列表加载失败</h2>
+        <p>请检查网络连接后重试。</p>
+        <a-button type="primary" size="large" :loading="loading" @click="loadEntry">
+          重新加载
+        </a-button>
+      </template>
+      <template v-else-if="noCourse">
         <h2>还没有选择课程</h2>
         <p>请先去课程中心创建或选择课程，再进入智径课堂。</p>
         <a-button type="primary" size="large" @click="goToCourses">

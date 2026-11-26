@@ -14,4 +14,10 @@ describe("KnowledgeGraphView course handling", () => {
     expect(viewSource).toContain("还没有选择课程");
     expect(viewSource).toContain('router.push("/courses")');
   });
+
+  it("distinguishes a failed course list and disables course actions without one", () => {
+    expect(viewSource).toContain("coursesLoaded");
+    expect(viewSource).toContain("课程列表加载失败");
+    expect(viewSource).toContain('disabled="!selectedCourseId"');
+  });
 });

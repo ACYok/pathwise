@@ -173,6 +173,7 @@ async function fetchGraph() {
 }
 
 async function handleBuild() {
+  if (!selectedCourseId.value) return;
   building.value = true;
   error.value = null;
   try {
@@ -204,6 +205,7 @@ async function handleBuild() {
 }
 
 async function handleDelete() {
+  if (!selectedCourseId.value) return;
   try {
     await deleteGraph(selectedCourseId.value);
     graphData.value = { nodes: [], edges: [] };
@@ -283,14 +285,14 @@ onMounted(async () => {
     <!-- Toolbar -->
     <div class="kg-toolbar">
       <div class="kg-toolbar-group">
-        <a-button type="primary" :loading="building" @click="handleBuild">
+        <a-button type="primary" :loading="building" :disabled="!selectedCourseId" @click="handleBuild">
           <BuildOutlined /> 构建图谱
         </a-button>
-        <a-button :loading="loading" @click="fetchGraph">
+        <a-button :loading="loading" :disabled="!selectedCourseId" @click="fetchGraph">
           <ReloadOutlined /> 刷新
         </a-button>
         <a-popconfirm title="确定清除当前课程的知识图谱吗？" @confirm="handleDelete">
-          <a-button danger><DeleteOutlined /> 清除</a-button>
+          <a-button danger :disabled="!selectedCourseId"><DeleteOutlined /> 清除</a-button>
         </a-popconfirm>
       </div>
 
@@ -330,8 +332,17 @@ onMounted(async () => {
     <!-- Main Content -->
     <div class="kg-main">
       <div class="kg-graph-stage">
+        <a-empty v-if="courseStore.coursesError" description="课程列表加载失败" class="kg-center">
+          <a-button
+            type="primary"
+            :loading="courseStore.loading"
+            @click="courseStore.fetchCourses()"
+          >
+            重新加载
+          </a-button>
+        </a-empty>
         <a-empty
-          v-if="!courseStore.loading && !hasCourses"
+          v-else-if="courseStore.coursesLoaded && !hasCourses"
           description="还没有选择课程"
           class="kg-center"
         >

@@ -17,4 +17,10 @@ describe("ProfileCardView multi-course layout", () => {
     expect(viewSource).toContain("还没有选择课程");
     expect(viewSource).toContain('router.push("/courses")');
   });
+
+  it("clears stale course data and handles missing dashboards", () => {
+    expect(viewSource).toContain("dashboard.value = null");
+    expect(viewSource).toContain("选择课程后查看");
+    expect(viewSource).toContain("courseStore.fetchCourses");
+  });
 });

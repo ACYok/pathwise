@@ -163,7 +163,21 @@ function goToCourses() {
       </a-button>
     </section>
 
-    <section v-if="!loading && !activeCourseId" class="empty-course">
+    <section v-if="!loading && courseStore.coursesError" class="empty-course">
+      <BookOutlined class="empty-course__icon" />
+      <h2>课程列表加载失败</h2>
+      <p>请检查网络连接后重试。</p>
+      <a-button
+        type="primary"
+        size="large"
+        :loading="loading"
+        @click="loadHistory"
+      >
+        重新加载
+      </a-button>
+    </section>
+
+    <section v-else-if="!loading && courseStore.coursesLoaded && !activeCourseId" class="empty-course">
       <BookOutlined class="empty-course__icon" />
       <h2>还没有选择课程</h2>
       <p>选择课程后查看评估记录。</p>

@@ -11,8 +11,13 @@ describe("learning entries without a course", () => {
     expect(entrySource).toContain('router.push("/courses")');
   });
 
+  it("study center distinguishes a failed course list from an empty one", () => {
+    expect(entrySource).toContain("课程列表加载失败");
+  });
+
   it("learning view prompts for a course instead of the planning button", () => {
     expect(learningSource).toContain("hasCourses");
     expect(learningSource).toContain("还没有选择课程");
+    expect(learningSource).toContain("coursesLoaded");
   });
 });

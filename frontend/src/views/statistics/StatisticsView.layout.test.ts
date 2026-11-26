@@ -10,4 +10,9 @@ describe("StatisticsView empty course state", () => {
     expect(viewSource).toContain("还没有选择课程");
     expect(viewSource).toContain('router.push("/courses")');
   });
+
+  it("distinguishes a loading or failed course list from an empty one", () => {
+    expect(viewSource).toContain("coursesLoaded");
+    expect(viewSource).toContain("课程列表加载失败");
+  });
 });

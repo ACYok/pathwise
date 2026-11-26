@@ -104,6 +104,50 @@ describe("course store reset", () => {
   });
 });
 
+describe("course store load status", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.stubGlobal("window", { localStorage: createLocalStorageMock() });
+    apiMocks.listMyCourses.mockReset();
+    apiMocks.listDiscoverCourses.mockReset();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("marks courses as loaded after a successful fetch", async () => {
+    const store = useCourseStore();
+    apiMocks.listMyCourses.mockResolvedValue(myCoursesResponse([sampleCourse]));
+
+    await store.fetchCourses();
+
+    expect(store.coursesLoaded).toBe(true);
+    expect(store.coursesError).toBe(false);
+  });
+
+  it("records a load error without marking courses as loaded", async () => {
+    const store = useCourseStore();
+    apiMocks.listMyCourses.mockRejectedValue(new Error("network"));
+
+    await store.fetchCourses();
+
+    expect(store.coursesLoaded).toBe(false);
+    expect(store.coursesError).toBe(true);
+  });
+
+  it("clears load status on reset", () => {
+    const store = useCourseStore();
+    store.coursesLoaded = true;
+    store.coursesError = true;
+
+    store.reset();
+
+    expect(store.coursesLoaded).toBe(false);
+    expect(store.coursesError).toBe(false);
+  });
+});
+
 describe("course store in-flight request race", () => {
   beforeEach(() => {
     setActivePinia(createPinia());

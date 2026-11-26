@@ -133,7 +133,12 @@ const overviewItems = computed<ProfileItem[]>(() => [
   {
     icon: StarFilled,
     label: "综合评估",
-    value: overallScore.value !== null ? `${overallScore.value} 分` : "待评估",
+    value:
+      overallScore.value !== null
+        ? `${overallScore.value} 分`
+        : dashboard.value
+          ? "待评估"
+          : "选择课程后查看",
     tone: "red",
   },
 ]);
@@ -360,6 +365,7 @@ async function loadCourseDashboard(courseId: number) {
   const seq = ++dashboardRequestSeq;
   courseLoadError.value = "";
   courseLoading.value = true;
+  dashboard.value = null;
   try {
     const response = await getProfileDashboard(courseId);
     if (seq !== dashboardRequestSeq) return;
@@ -392,7 +398,14 @@ async function reloadDashboard() {
 async function retryLoad() {
   loading.value = true;
   try {
+    await courseStore.fetchCourses();
     await loadUserProfile();
+    if (selectedCourseId.value === null) {
+      selectedCourseId.value = resolveProfileCourseId(
+        courseStore.courses,
+        courseStore.activeCourseId,
+      );
+    }
     if (selectedCourseId.value) await loadCourseDashboard(selectedCourseId.value);
   } finally {
     loading.value = false;
@@ -601,7 +614,17 @@ watch(selectedCourseId, (courseId) => {
           />
         </div>
 
-        <section v-if="!hasCourses" class="empty-state">
+        <section v-if="!hasCourses && courseStore.coursesError" class="load-error" role="alert">
+          <div>
+            <strong>课程列表加载失败</strong>
+            <span>请检查网络连接后重试。</span>
+          </div>
+          <a-button type="primary" :loading="courseStore.loading" @click="retryLoad">
+            重新加载
+          </a-button>
+        </section>
+
+        <section v-else-if="!hasCourses" class="empty-state">
           <div class="empty-state__icon"><BookOutlined /></div>
           <h2>还没有选择课程</h2>
           <p>学习表现按课程展示，请先在课程中心创建或选择课程。</p>
