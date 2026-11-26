@@ -83,7 +83,7 @@ if [[ "$CONFIG_ONLY" != "1" ]]; then
       *,milvus,*)
         INFRA_IMAGES+=(
           quay.io/coreos/etcd:v3.5.5
-          minio/minio:RELEASE.2023-03-20T20-16-18Z
+          milvusdb/minio:RELEASE.2025-04-08T15-41-24Z
           milvusdb/milvus:v2.4.0
         )
         ;;
